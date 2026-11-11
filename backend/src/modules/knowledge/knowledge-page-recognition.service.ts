@@ -808,6 +808,8 @@ export async function syncThermalRowsFromConfirmedPage(
         evidenceSource: "knowledge_page_recognition",
         evidenceRef,
         evidenceLevel: "B",
+        calculationMode: system.calculationMode === "EQUIVALENT" || system.calculationMode === "LAYERED" ? system.calculationMode : null,
+        recommendPriority: typeof system.recommendPriority === "number" && system.recommendPriority >= 0 ? system.recommendPriority : null,
         createdById: actor.id,
         updatedById: actor.id
       });
@@ -956,9 +958,11 @@ export function assessBatchConfirmSafety(structured: PageRecognitionResult): { s
   const reasons: string[] = [];
   if (structured.schemaVersion === 2) {
     const evidence = validatePageRecognitionEvidence(structured);
-    reasons.push(...evidence.issues, ...(evidence.data.warnings ?? []));
+    // warnings also contains the model's prose extraction notes. Only deterministic
+    // evidence failures may prevent automatic confirmation.
+    reasons.push(...evidence.issues);
   }
-  if (!structured.fullText?.trim()) reasons.push("缺少页面全文（fullText/parsedText）");
+  if (!structured.fullText?.trim()) reasons.push("这一页还没有识别出正文，无法批量确认");
   for (const system of structured.systems ?? []) {
     const options = system.options ?? [];
     const code = system.constructionCode?.trim() || system.systemName || "未命名构造";
@@ -968,7 +972,7 @@ export function assessBatchConfirmSafety(structured: PageRecognitionResult): { s
       || opt.kValue != null
       || opt.rValue != null);
     if (hasThermal && !system.constructionCode?.trim()) {
-      reasons.push(`系统「${system.systemName ?? "未命名"}」缺少 constructionCode，存在构造映射歧义`);
+      reasons.push(`构造「${system.systemName ?? "未命名"}」没有编号，对不上图集里的构造编号，请补填后再确认`);
     }
     const thicknesses = options.map((opt) => opt.thicknessMm).filter((value): value is number => value != null && Number.isFinite(value));
     if (new Set(thicknesses).size !== thicknesses.length) reasons.push(`构造 ${code} 存在重复厚度选项`);
@@ -985,7 +989,7 @@ export function assessBatchConfirmSafety(structured: PageRecognitionResult): { s
       const resolved = resolveOptionThermalResistances(opt);
       if ([opt.thicknessMm, opt.productThermalResistance, opt.totalThermalResistance, opt.kValue]
         .some((value) => value != null && (!Number.isFinite(value) || value <= 0))) {
-        reasons.push(`构造 ${code} 存在非正数或无效热工数值`);
+        reasons.push(`构造 ${code} 有厚度 / 热阻 / K 填了 0 或负数，请核对`);
       }
       if (resolved.skipFormalWrite) {
         reasons.push(...resolved.warnings);
@@ -1002,7 +1006,7 @@ export async function assessBatchConfirmMapping(
   thermalSetId: string | null
 ): Promise<string[]> {
   if (!structured.systems.some((system) => (system.options?.length ?? 0) > 0)) return [];
-  if (!thermalSetId) return ["存在热工选项，但尚未选择可编辑的热工参考集"];
+  if (!thermalSetId) return ["这些档位还没选好要写入哪个图集选用表"];
   const [set] = await db.select().from(thermalReferenceSets).where(eq(thermalReferenceSets.id, thermalSetId)).limit(1);
   if (!set || !isThermalReferenceSetEditable(set.status) || set.atlasDocumentId !== page.documentId) {
     return ["所选热工参考集不存在、不可编辑或不属于当前资料"];

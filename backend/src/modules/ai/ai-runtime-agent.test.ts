@@ -117,7 +117,8 @@ describe("能力路由只做预路由，不卡死 Tool 选择", () => {
       "thermal",
       "compare_products",
       "compare_solutions",
-      "generate_report"
+      "generate_report",
+      "search_collected_records"
     ]);
   });
 

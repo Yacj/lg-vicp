@@ -4,6 +4,9 @@ import type { ToolRuntimeContext } from "./tools/tool-runtime.js";
 import { saveConversationTaskState } from "./ai-conversation-state.service.js";
 import type { LastReferenceLookup } from "./conversation-task.js";
 import { recordCandidateResult, assertSolutionAccess } from "./solution-state.service.js";
+import { loadActiveTask, selectionTaskDto } from "../selection/selection-task.service.js";
+import { taskParts } from "../../db/schema.js";
+import { eq } from "drizzle-orm";
 import { hasPublishedReferenceSource } from "./published-reference-source.js";
 import { getConversationTaskState } from "./ai-conversation-state.service.js";
 import { referenceRowsStillCurrent } from "./reference-candidate-source.service.js";
@@ -18,7 +21,8 @@ export function candidateResultDto(lookup: LastReferenceLookup, latestQuery?: Th
       : candidate.referenceKind !== "KNOWLEDGE_PAGE" && Boolean(candidate.sourcePageId && candidate.sourceVersionId && candidate.optionId || hasPublishedReferenceSource(candidate)),
     candidateId: candidate.id, position: index + 1, sourceType: candidate.sourceType ?? "REFERENCE",
     referenceKind: candidate.referenceKind ?? "THERMAL_ROW", sourceVersionId: candidate.sourceVersionId,
-    constructionCode: candidate.constructionCode ?? candidate.schemeCode, schemeName: candidate.schemeName, systemName: candidate.systemName,
+    // 空字符串不能用 ?? 兜底，否则构造编号会以「未标注」出现在客户面前
+    constructionCode: candidate.constructionCode?.trim() || candidate.schemeCode?.trim() || null, schemeName: candidate.schemeName, systemName: candidate.systemName,
     substrateMaterial: candidate.substrateMaterial, substrateThickness: candidate.substrateThickness,
     inputThicknessLayerName: candidate.inputThicknessLayerName, productThermalResistanceScope: candidate.productThermalResistanceScope,
     productName: candidate.productName, thicknessMm: candidate.thicknessMm,
@@ -59,7 +63,13 @@ export async function publishCandidateResult(ctx: CandidateResultContext, snapsh
     await saveConversationTaskState(ctx.app, ctx.conversation.id, { ...(ctx.taskState ?? { taskType: "GENERAL" }), lastReferenceLookup: lookup,
       pendingAdviceGoal: undefined, adviceBusinessContext: undefined });
   } else if (ctx.user.clientType === "C_APP" || ctx.user.clientType === "PC_AI") {
+    const active = await loadActiveTask(ctx.app.db, ctx.user.id, ctx.conversation.id);
+    if (active && !selectionTaskDto(active.task, active.parts).progress.canEnterStep4) {
+      ctx.onEvent?.("solution_state", { selectionTask: selectionTaskDto(active.task, active.parts) });
+      return { lookup: snapshot, solutionState: null };
+    }
     const recorded = await recordCandidateResult(ctx, snapshot, append);
+    if (active) await settleSelectionPart(ctx.app.db, active, snapshot.candidates.length > 0 ? "READY" : "NO_MATCH");
     lookup = recorded.lookup;
     solutionState = recorded.solutionState;
   } else {
@@ -72,4 +82,15 @@ export async function publishCandidateResult(ctx: CandidateResultContext, snapsh
   ctx.onEvent?.("reference_candidates", candidateResultDto(lookup));
   if (solutionState) ctx.onEvent?.("solution_state", { solutionState });
   return { lookup, solutionState };
+}
+
+async function settleSelectionPart(
+  db: CandidateResultContext["app"]["db"],
+  active: NonNullable<Awaited<ReturnType<typeof loadActiveTask>>>,
+  outcome: "READY" | "NO_MATCH"
+) {
+  const part = active.parts.find(item => item.id === active.task.activePartId)
+    ?? (active.parts.length === 1 ? active.parts[0] : undefined);
+  if (!part) return;
+  await db.update(taskParts).set({ readiness: outcome, invalidReason: null, updatedAt: new Date() }).where(eq(taskParts.id, part.id));
 }

@@ -7,6 +7,7 @@ import { domainDecision } from "./ai-domain-turn-decision.js";
 import { applyDomainPolicy } from "./ai-domain-policy.js";
 import { domainSemanticFixture } from "./domain-semantic.fixture.js";
 import { isCurrentReportUiAction } from "./report-authorization.js";
+import { AppError } from "../../shared/errors.js";
 const m = vi.hoisted(() => ({ access: vi.fn(), active: vi.fn(), snapshot: vi.fn(), generate: vi.fn() }));
 vi.mock("./solution-state.service.js", () => ({ assertSolutionAccess: m.access, loadActiveSolution: m.active, getSolutionSnapshot: m.snapshot }));
 vi.mock("../reports/report-snapshot.service.js", () => ({ generateTemplateReport: m.generate }));
@@ -57,6 +58,17 @@ it("服务本身拒绝只读请求，即使拥有历史确认快照", async () =
   const context = { ...ctx(), reportAuthorization: undefined, domainDecision: domainDecision("REPORT_REQUEST", "生成正式技术方案报告") };
   expect(await generateConfirmedSolutionReport(context)).toMatchObject({ ok: false, code: "REPORT_AUTHORIZATION_REQUIRED" });
   expect(m.generate).not.toHaveBeenCalled();
+});
+it("已看原表的显示提示不能绕过报告授权或快照检查", async () => {
+  const context = ctx();
+  expect(await generateConfirmedSolutionReport({ ...context, reportAuthorization: undefined }, undefined, { hasReadOnlyReferences: true }))
+    .toMatchObject({ ok: false, code: "REPORT_AUTHORIZATION_REQUIRED" });
+  expect(m.generate).not.toHaveBeenCalled();
+  m.active.mockResolvedValue(null);
+  m.generate.mockRejectedValue(new AppError("SOLUTION_SNAPSHOT_REQUIRED", "需要确认方案", 400));
+  expect(await generateConfirmedSolutionReport(context, undefined, { hasReadOnlyReferences: true }))
+    .toMatchObject({ ok: false, code: "SOLUTION_SNAPSHOT_REQUIRED", message: expect.stringContaining("可以查看原表") });
+  expect(context.onEvent).not.toHaveBeenCalled();
 });
 it("经过Domain Policy核验的本轮请求可以调用正式创建服务", async () => {
   const context = ctx();

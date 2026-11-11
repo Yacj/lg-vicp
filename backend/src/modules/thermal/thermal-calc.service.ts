@@ -45,8 +45,8 @@ import {
  * - 计算失败返回字段级 errors（{field, code, message}），不吞来源、版本、适用条件与错误信息。
  */
 
-/** 计算审计动作（audit_logs.action 为 varchar，直接使用稳定字符串） */
-const THERMAL_CALC_EXECUTED = "thermal.calc_executed";
+/** 计算审计动作：统一引用 AUDIT_ACTIONS，避免与审计文案映射表漂移 */
+const THERMAL_CALC_EXECUTED = AUDIT_ACTIONS.THERMAL_CALC_EXECUTED;
 
 // 模块加载时注册版本化实体元数据（复用 masterdata 状态机）
 registerVersionedEntity("thermalCalcRule", {
@@ -76,6 +76,19 @@ const LIMIT_META = () => ({
   label: "地区标准限值",
   editable: ["DRAFT", "PENDING_REVIEW", "REJECTED"] as MdReviewStatus[]
 });
+
+/**
+ * 部位与建筑类型必须同时有或同时无。
+ * 只填一半会让下游无法判断「这条限值到底适用什么」——按未核验处理又掩盖了录入错误，
+ * 所以在入口直接拒绝。
+ */
+function assertLimitScope(input: { applicationPart?: string | null; buildingType?: string | null }) {
+  const hasPart = input.applicationPart != null && input.applicationPart !== "";
+  const hasType = input.buildingType != null && input.buildingType !== "";
+  if (hasPart !== hasType) {
+    throw new ThermalError("THERMAL_LIMIT_SCOPE_INCOMPLETE", "适用部位与建筑类型必须同时填写，或同时留空表示尚未核验");
+  }
+}
 
 // ---------------------------------------------------------------- 计算规则 CRUD
 
@@ -303,6 +316,12 @@ export interface StandardLimitInput {
   basisName: string;
   clauseRef: string;
   limitKValue: number;
+  /** 适用部位与建筑类型：同时给或同时空；空=未核验，不得用于断言达标 */
+  applicationPart?: "EXTERNAL_WALL" | "ROOF" | null;
+  buildingType?: "RESIDENTIAL" | "PUBLIC" | null;
+  /** K 限值是否为严格小于（原文「低于」） */
+  limitKExclusive?: boolean;
+  sourcePageLabel?: string | null;
   changeNote?: string | null;
   evidenceSource?: string | null;
   evidenceRef?: string | null;
@@ -313,12 +332,19 @@ export interface StandardLimitInput {
 
 export async function listStandardLimits(
   app: FastifyInstance,
-  query: { page: number; pageSize: number; status?: string; regionCode?: string; keyword?: string }
+  query: {
+    page: number; pageSize: number; status?: string; regionCode?: string; keyword?: string;
+    applicationPart?: "EXTERNAL_WALL" | "ROOF"; buildingType?: "RESIDENTIAL" | "PUBLIC";
+  }
 ) {
   const { skip, take } = getPagination(query.page, query.pageSize);
   const where = and(
     query.status ? eq(thermalStandardLimits.status, query.status as never) : undefined,
     query.regionCode ? eq(thermalStandardLimits.regionCode, query.regionCode) : undefined,
+    query.applicationPart ? eq(thermalStandardLimits.applicationPart, query.applicationPart) : undefined,
+    query.buildingType ? eq(thermalStandardLimits.buildingType, query.buildingType) : undefined,
+    query.applicationPart ? eq(thermalStandardLimits.applicationPart, query.applicationPart) : undefined,
+    query.buildingType ? eq(thermalStandardLimits.buildingType, query.buildingType) : undefined,
     query.keyword
       ? or(
           ilike(thermalStandardLimits.regionName, `%${query.keyword}%`),
@@ -344,15 +370,27 @@ export async function createStandardLimit(
   app: FastifyInstance, request: FastifyRequest, actor: AuthUser, input: StandardLimitInput
 ) {
   const meta = LIMIT_META();
+  assertLimitScope(input);
+  // 唯一键包含部位与建筑类型：同一标准版本下外墙与屋面各自独立成行
   await assertKeyAvailable(app.db, {
     table: thermalStandardLimits,
     idColumn: thermalStandardLimits.id,
     statusColumn: thermalStandardLimits.status,
     versionColumn: thermalStandardLimits.version,
-    keyColumns: [thermalStandardLimits.regionCode, thermalStandardLimits.basisCode],
+    keyColumns: [
+      thermalStandardLimits.regionCode,
+      thermalStandardLimits.basisCode,
+      thermalStandardLimits.applicationPart,
+      thermalStandardLimits.buildingType
+    ],
     kind: "thermal_standard_limit",
     label: meta.label
-  }, { regionCode: input.regionCode, basisCode: input.basisCode });
+  }, {
+    regionCode: input.regionCode,
+    basisCode: input.basisCode,
+    applicationPart: input.applicationPart ?? null,
+    buildingType: input.buildingType ?? null
+  });
   return app.db.transaction(async (tx) => {
     const [created] = await tx.insert(thermalStandardLimits).values({
       regionCode: input.regionCode,
@@ -362,6 +400,10 @@ export async function createStandardLimit(
       basisName: input.basisName,
       clauseRef: input.clauseRef,
       limitKValue: input.limitKValue,
+      applicationPart: input.applicationPart ?? null,
+      buildingType: input.buildingType ?? null,
+      limitKExclusive: input.limitKExclusive ?? false,
+      sourcePageLabel: input.sourcePageLabel ?? null,
       changeNote: input.changeNote ?? null,
       evidenceSource: input.evidenceSource ?? null,
       evidenceRef: input.evidenceRef ?? null,
@@ -378,7 +420,20 @@ export async function createStandardLimit(
       afterJson: { regionCode: created!.regionCode, basisCode: created!.basisCode, version: created!.version }
     });
     return created!;
+  // 并发下 assertKeyAvailable 可能双双通过，最终由数据库唯一索引兜底；
+  // 这里把 23505 翻成业务错误码，避免用户看到「服务器内部错误」。
+  }).catch((error: unknown) => {
+    if (isUniqueViolation(error)) {
+      throw new ThermalError("THERMAL_DUPLICATE_KEY", "同键标准限值已存在（城市 + 标准 + 部位 + 建筑类型）");
+    }
+    throw error;
   });
+}
+
+/** postgres-js 会把驱动错误包在 cause 里，两处都要看 */
+function isUniqueViolation(error: unknown): boolean {
+  const candidate = error as { code?: string; cause?: { code?: string } } | null;
+  return candidate?.code === "23505" || candidate?.cause?.code === "23505";
 }
 
 export async function updateStandardLimit(
@@ -389,12 +444,21 @@ export async function updateStandardLimit(
   const [existing] = await app.db.select().from(thermalStandardLimits).where(eq(thermalStandardLimits.id, id)).limit(1);
   if (!existing) throw new ThermalError("THERMAL_ENTITY_NOT_FOUND", "地区标准限值不存在");
   assertEditable(existing as Record<string, unknown>, meta.label, meta.editable);
+  // 允许只改一半字段，但合并后的结果必须自洽（部位与类型同时有或同时无）
+  assertLimitScope({
+    applicationPart: input.applicationPart === undefined ? existing.applicationPart : input.applicationPart,
+    buildingType: input.buildingType === undefined ? existing.buildingType : input.buildingType
+  });
   return app.db.transaction(async (tx) => {
     const [updated] = await tx.update(thermalStandardLimits).set({
       regionName: input.regionName ?? existing.regionName,
       basisName: input.basisName ?? existing.basisName,
       clauseRef: input.clauseRef ?? existing.clauseRef,
       limitKValue: input.limitKValue ?? existing.limitKValue,
+      applicationPart: input.applicationPart === undefined ? existing.applicationPart : input.applicationPart,
+      buildingType: input.buildingType === undefined ? existing.buildingType : input.buildingType,
+      limitKExclusive: input.limitKExclusive === undefined ? existing.limitKExclusive : input.limitKExclusive,
+      sourcePageLabel: input.sourcePageLabel === undefined ? existing.sourcePageLabel : input.sourcePageLabel,
       changeNote: input.changeNote === undefined ? existing.changeNote : input.changeNote,
       evidenceSource: input.evidenceSource === undefined ? existing.evidenceSource : input.evidenceSource,
       evidenceRef: input.evidenceRef === undefined ? existing.evidenceRef : input.evidenceRef,
@@ -514,6 +578,11 @@ export interface ThermalCalcInput {
   structureType?: string;
   ruleCode?: string;
   projectId?: string | null;
+  /**
+   * 仅 REFERENCE_TABLE 生效：是否附带「系统验算值」用于和参考值对账。
+   * 验算只读已发布规则与参数、不改写参考值、不参与判定；不需要时关闭可省去若干查询。
+   */
+  includeVerification?: boolean;
 }
 
 export interface ThermalCalcFieldError {
@@ -527,6 +596,87 @@ export interface ThermalCalcExecution {
   errors: ThermalCalcFieldError[];
   notes: string[];
   record: ReturnType<typeof toRecordDto> | null;
+}
+
+type CalcRuleRow = typeof thermalCalcRules.$inferSelect;
+
+/** 规则行 → calculator 需要的 ResolvedRules（只做字段搬运，不做任何默认值兜底）。 */
+function toResolvedRules(rule: CalcRuleRow): ResolvedRules {
+  return {
+    ruleId: rule.id,
+    ruleVersion: rule.version,
+    ruleCode: rule.code,
+    formulaVersion: rule.formulaVersion,
+    interiorSurfaceResistance: rule.interiorSurfaceResistance,
+    exteriorSurfaceResistance: rule.exteriorSurfaceResistance,
+    precision: rule.precision,
+    roundingMode: rule.roundingMode,
+    compareField: rule.compareField,
+    compareOperator: rule.compareOperator,
+    includeNonProductLayers: rule.includeNonProductLayers,
+    includeSurfaceResistances: rule.includeSurfaceResistances
+  };
+}
+
+/**
+ * 解析产品当量参数（λ_eq / a_eq）。
+ * 取值链：知识库事实 > 产品目录 > 已发布产品参数（按规则来源优先级），
+ * 结果为空表示缺少可发布的当量参数，由调用方决定报错还是放弃验算。
+ */
+async function resolveEquivalentProductParams(
+  app: FastifyInstance,
+  specId: string,
+  rule: Pick<CalcRuleRow, "parameterCodes" | "usage" | "paramSourcePriority">
+): Promise<{ conductivity: number; correctionFactor: number; snapshots: Record<string, unknown>[] } | null> {
+  const conductivityRows = await resolveThermalParameter(app.db, {
+    specId,
+    parameterCode: rule.parameterCodes.equivalentConductivity,
+    usage: rule.usage ?? undefined
+  });
+  const correctionRows = await resolveThermalParameter(app.db, {
+    specId,
+    parameterCode: rule.parameterCodes.correctionFactor,
+    usage: rule.usage ?? undefined
+  });
+  const [specLink] = await app.db.select({ catalogProductId: productSpecs.catalogProductId })
+    .from(productSpecs).where(eq(productSpecs.id, specId)).limit(1);
+  const catalog = specLink?.catalogProductId
+    ? (await app.db.select({
+      id: catalogProducts.id,
+      thermalConductivity: catalogProducts.thermalConductivity,
+      correctionFactor: catalogProducts.correctionFactor
+    }).from(catalogProducts).where(eq(catalogProducts.id, specLink.catalogProductId)).limit(1))[0] ?? null
+    : null;
+  const factConductivity = conductivityRows.find((row) => row.resolverSource === "KNOWLEDGE_FACT");
+  const factCorrection = correctionRows.find((row) => row.resolverSource === "KNOWLEDGE_FACT");
+  const parameterConductivity = pickParameter(
+    conductivityRows.filter((row) => row.resolverSource !== "KNOWLEDGE_FACT"),
+    rule.paramSourcePriority
+  );
+  const parameterCorrection = pickParameter(
+    correctionRows.filter((row) => row.resolverSource !== "KNOWLEDGE_FACT"),
+    rule.paramSourcePriority
+  );
+  const chosen = chooseEquivalentParams({
+    factConductivity: factConductivity?.value,
+    factCorrection: factCorrection?.value,
+    catalogConductivity: catalog?.thermalConductivity,
+    catalogCorrection: catalog?.correctionFactor,
+    parameterConductivity: parameterConductivity?.value,
+    parameterCorrection: parameterCorrection?.value
+  });
+  if (!chosen) return null;
+  const snapshots = chosen.source === "CATALOG"
+    ? [{
+      id: catalog?.id, source: "CATALOG",
+      thermalConductivity: chosen.conductivity, correctionFactor: chosen.correctionFactor
+    }]
+    : [factConductivity ?? parameterConductivity, factCorrection ?? parameterCorrection].filter(Boolean).map((p) => ({
+      id: p!.id, version: p!.version, parameterCode: p!.parameterCode, parameterName: p!.parameterName,
+      paramSource: p!.paramSource, value: p!.value, unit: p!.unit,
+      evidenceSource: p!.evidenceSource, evidenceRef: p!.evidenceRef, evidenceLevel: p!.evidenceLevel
+    }));
+  return { conductivity: chosen.conductivity, correctionFactor: chosen.correctionFactor, snapshots };
 }
 
 /**
@@ -607,7 +757,7 @@ export async function executeThermalCalc(
 
   // 3) REFERENCE_TABLE：直接返回已发布图集行（精确匹配，不重复计算、不插值）
   if (input.mode === "REFERENCE_TABLE") {
-    return executeReferenceTable(app, request, actor, input, rule, limit, notes);
+    return executeReferenceTable(app, request, actor, input, scheme, rule, limit, notes);
   }
 
   // 4) 材料参数（LAYERED 与 EQUIVALENT 其余层）：已发布材料参数版本
@@ -644,65 +794,15 @@ export async function executeThermalCalc(
     } else if (!productLayer) {
       errors.push({ field: "schemeId", code: "CALC_SCHEME_INVALID", message: "构造方案没有产品层，无法进行整体当量法计算" });
     } else {
-      const conductivityRows = await resolveThermalParameter(app.db, {
-        specId: input.productSpecId,
-        parameterCode: rule.parameterCodes.equivalentConductivity,
-        usage: rule.usage ?? undefined
-      });
-      const correctionRows = await resolveThermalParameter(app.db, {
-        specId: input.productSpecId,
-        parameterCode: rule.parameterCodes.correctionFactor,
-        usage: rule.usage ?? undefined
-      });
-      const [specLink] = await app.db.select({ catalogProductId: productSpecs.catalogProductId })
-        .from(productSpecs).where(eq(productSpecs.id, input.productSpecId)).limit(1);
-      const catalog = specLink?.catalogProductId
-        ? (await app.db.select({
-          id: catalogProducts.id,
-          thermalConductivity: catalogProducts.thermalConductivity,
-          correctionFactor: catalogProducts.correctionFactor
-        }).from(catalogProducts).where(eq(catalogProducts.id, specLink.catalogProductId)).limit(1))[0] ?? null
-        : null;
-      const factConductivity = conductivityRows.find((row) => row.resolverSource === "KNOWLEDGE_FACT");
-      const factCorrection = correctionRows.find((row) => row.resolverSource === "KNOWLEDGE_FACT");
-      const parameterConductivity = pickParameter(
-        conductivityRows.filter((row) => row.resolverSource !== "KNOWLEDGE_FACT"),
-        rule.paramSourcePriority
-      );
-      const parameterCorrection = pickParameter(
-        correctionRows.filter((row) => row.resolverSource !== "KNOWLEDGE_FACT"),
-        rule.paramSourcePriority
-      );
-      const chosen = chooseEquivalentParams({
-        factConductivity: factConductivity?.value,
-        factCorrection: factCorrection?.value,
-        catalogConductivity: catalog?.thermalConductivity,
-        catalogCorrection: catalog?.correctionFactor,
-        parameterConductivity: parameterConductivity?.value,
-        parameterCorrection: parameterCorrection?.value
-      });
-      if (!chosen) {
+      const resolved = await resolveEquivalentProductParams(app, input.productSpecId, rule);
+      if (!resolved) {
         errors.push({
           field: "equivalentParams",
           code: "CALC_PARAM_MISSING",
           message: `产品规格 ${input.productSpecId} 缺少已发布且用途允许的当量导热系数（${rule.parameterCodes.equivalentConductivity}）或修正系数（${rule.parameterCodes.correctionFactor}）参数，请先在后台配置并发布`
         });
       } else {
-        const snapshots = chosen.source === "CATALOG"
-          ? [{
-            id: catalog?.id, source: "CATALOG",
-            thermalConductivity: chosen.conductivity, correctionFactor: chosen.correctionFactor
-          }]
-          : [factConductivity ?? parameterConductivity, factCorrection ?? parameterCorrection].filter(Boolean).map((p) => ({
-            id: p!.id, version: p!.version, parameterCode: p!.parameterCode, parameterName: p!.parameterName,
-            paramSource: p!.paramSource, value: p!.value, unit: p!.unit,
-            evidenceSource: p!.evidenceSource, evidenceRef: p!.evidenceRef, evidenceLevel: p!.evidenceLevel
-          }));
-        equivalentParams = {
-          conductivity: chosen.conductivity,
-          correctionFactor: chosen.correctionFactor,
-          snapshots
-        };
+        equivalentParams = resolved;
       }
     }
   }
@@ -754,20 +854,7 @@ export async function executeThermalCalc(
     return { valid: false, errors, notes, record: null };
   }
 
-  const resolvedRules: ResolvedRules = {
-    ruleId: rule!.id,
-    ruleVersion: rule!.version,
-    ruleCode: rule!.code,
-    formulaVersion: rule!.formulaVersion,
-    interiorSurfaceResistance: rule!.interiorSurfaceResistance,
-    exteriorSurfaceResistance: rule!.exteriorSurfaceResistance,
-    precision: rule!.precision,
-    roundingMode: rule!.roundingMode,
-    compareField: rule!.compareField,
-    compareOperator: rule!.compareOperator,
-    includeNonProductLayers: rule!.includeNonProductLayers,
-    includeSurfaceResistances: rule!.includeSurfaceResistances
-  };
+  const resolvedRules: ResolvedRules = toResolvedRules(rule!);
 
   const outcome = calculateThermal({
     mode: input.mode,
@@ -866,12 +953,127 @@ export async function executeThermalCalc(
   return { valid: true, errors: [], notes, record: toRecordDto(record) };
 }
 
+/**
+ * 参考值对账：按当前已发布规则 / 材料参数把同一构造重算一遍，只作为「系统验算值」，
+ * 不写入 candidates、不参与合格判定、不替代参考值。
+ *
+ * 两种模式的选择只看构造方案自身：
+ * - 产品层都配置了材料且厚度齐全 → 分层法（用方案里各层厚度，**不用**输入厚度，避免把产品总厚当成芯材）；
+ * - 否则 → 整体当量法（产品层用输入厚度，正好等于产品总厚）。
+ * 缺少任何必需参数时返回 null（界面显示「暂不可验算」而不是给一个错的数字）。
+ */
+async function buildReferenceVerification(
+  app: FastifyInstance,
+  input: ThermalCalcInput,
+  scheme: { layers: Array<{ layerOrder: number; layerType: string; layerName: string; materialId: string | null; thickness: number | null }> },
+  rule: CalcRuleRow,
+  candidate: { productThermalResistance: number; totalThermalResistance: number; kValue: number }
+) {
+  const ordered = [...scheme.layers].sort((a, b) => a.layerOrder - b.layerOrder);
+  const productLayers = ordered.filter((layer) => layer.layerType === "PRODUCT_LAYER");
+  if (productLayers.length === 0) return null;
+  const canLayered = productLayers.every((layer) => layer.materialId && (layer.thickness ?? 0) > 0);
+  const mode: "EQUIVALENT" | "LAYERED" = canLayered ? "LAYERED" : "EQUIVALENT";
+
+  const facts = new Map<string, { lambda: number; correctionFactor: number | null }>();
+  const calcLayers: CalcLayer[] = [];
+  for (const layer of ordered) {
+    const isProduct = layer.layerType === "PRODUCT_LAYER";
+    if (isProduct && mode === "EQUIVALENT") {
+      calcLayers.push({
+        layerOrder: layer.layerOrder,
+        layerType: "PRODUCT_LAYER",
+        layerName: layer.layerName,
+        materialId: layer.materialId,
+        thicknessM: input.thicknessMm / 1000,
+        lambda: null,
+        correctionFactor: null
+      });
+      continue;
+    }
+    if (!layer.materialId) return null;
+    if (!facts.has(layer.materialId)) {
+      const [latest] = await resolveMaterialFacts(app.db, { materialId: layer.materialId });
+      if (!latest) return null;
+      facts.set(layer.materialId, {
+        lambda: latest.thermalConductivity,
+        correctionFactor: latest.correctionFactor
+      });
+    }
+    const fact = facts.get(layer.materialId)!;
+    const thicknessM = (layer.thickness ?? 0) / 1000;
+    if (thicknessM <= 0) return null;
+    calcLayers.push({
+      layerOrder: layer.layerOrder,
+      layerType: layer.layerType as CalcLayer["layerType"],
+      layerName: layer.layerName,
+      materialId: layer.materialId,
+      thicknessM,
+      lambda: fact.lambda,
+      correctionFactor: fact.correctionFactor
+    });
+  }
+
+  const equivalent = mode === "EQUIVALENT"
+    ? await resolveEquivalentProductParams(app, input.productSpecId, rule)
+    : null;
+  if (mode === "EQUIVALENT" && !equivalent) return null;
+
+  const outcome = calculateThermal({
+    mode,
+    rules: toResolvedRules(rule),
+    layers: calcLayers,
+    equivalentParams: equivalent
+      ? { conductivity: equivalent.conductivity, correctionFactor: equivalent.correctionFactor }
+      : undefined,
+    standardLimit: null
+  });
+  if (!outcome.valid || outcome.totalResistance == null || outcome.kValue == null) return null;
+
+  const rByOrder = new Map<number, number>();
+  for (const step of outcome.steps) {
+    const matched = /^(?:layer|product)_(\d+)$/.exec(step.key);
+    if (matched) rByOrder.set(Number(matched[1]), step.value);
+  }
+
+  return {
+    mode,
+    /** 分层法用方案层厚度；整体当量法用输入厚度（= 产品总厚） */
+    thicknessBasis: mode === "LAYERED" ? "SCHEME_LAYERS" : "PRODUCT_TOTAL",
+    ruleCode: rule.code,
+    ruleVersion: rule.version,
+    formulaVersion: rule.formulaVersion,
+    productResistance: outcome.productResistance,
+    totalResistance: outcome.totalResistance,
+    kValue: outcome.kValue,
+    layers: calcLayers.map((layer) => ({
+      layerOrder: layer.layerOrder,
+      layerName: layer.layerName,
+      layerType: layer.layerType,
+      thicknessMm: layer.thicknessM * 1000,
+      lambda: layer.lambda,
+      correctionFactor: layer.correctionFactor,
+      r: rByOrder.get(layer.layerOrder) ?? null
+    })),
+    compare: {
+      referenceProductResistance: candidate.productThermalResistance,
+      referenceTotalResistance: candidate.totalThermalResistance,
+      referenceKValue: candidate.kValue,
+      productResistanceDelta: (outcome.productResistance ?? 0) - candidate.productThermalResistance,
+      totalResistanceDelta: outcome.totalResistance - candidate.totalThermalResistance,
+      kValueDelta: outcome.kValue - candidate.kValue,
+      kValueDeltaPercent: candidate.kValue === 0 ? null : ((outcome.kValue - candidate.kValue) / candidate.kValue) * 100
+    }
+  };
+}
+
 /** REFERENCE_TABLE：查已发布集精确行，返回候选 + 逐候选判定；无匹配返回空候选 + 提示（不插值） */
 async function executeReferenceTable(
   app: FastifyInstance,
   request: FastifyRequest,
   actor: AuthUser,
   input: ThermalCalcInput,
+  scheme: Parameters<typeof buildReferenceVerification>[2],
   rule: (typeof thermalCalcRules.$inferSelect) | null,
   limit: ResolvedStandardLimit | null,
   notes: string[]
@@ -905,6 +1107,7 @@ async function executeReferenceTable(
     return {
       setId: row.setId,
       setCode: set?.code ?? null,
+      setName: set?.name ?? null,
       setVersion: set?.version ?? null,
       schemeId: row.schemeId,
       productSpecId: row.productSpecId,
@@ -924,6 +1127,18 @@ async function executeReferenceTable(
       compliant
     };
   });
+
+  // 参考值对账（可选）：只在有参考行且有已发布规则时才有意义；失败不阻断查表，只是没有验算值。
+  const verification = input.includeVerification && rule && candidates.length > 0
+    ? await buildReferenceVerification(app, input, scheme, rule, {
+      productThermalResistance: candidates[0]!.productThermalResistance,
+      totalThermalResistance: candidates[0]!.totalThermalResistance,
+      kValue: candidates[0]!.kValue
+    })
+    : null;
+  if (input.includeVerification && candidates.length > 0 && !verification) {
+    notes.push("已发布数据不足以做系统验算（缺少材料参数 / 当量参数 / 已发布规则），本次只返回参考值");
+  }
 
   const record = await app.db.transaction(async (tx) => {
     const [created] = await tx.insert(thermalCalcRecords).values({
@@ -945,7 +1160,15 @@ async function executeReferenceTable(
       },
       layersJson: [],
       parametersJson: [],
-      ruleJson: rule ? { id: rule.id, version: rule.version, code: rule.code, formulaVersion: rule.formulaVersion } : null,
+      ruleJson: rule
+        ? {
+            id: rule.id, version: rule.version, code: rule.code, name: rule.name,
+            formulaVersion: rule.formulaVersion,
+            interiorSurfaceResistance: rule.interiorSurfaceResistance,
+            exteriorSurfaceResistance: rule.exteriorSurfaceResistance,
+            precision: rule.precision, roundingMode: rule.roundingMode
+          }
+        : null,
       standardJson: limit
         ? {
             id: limit.id, version: limit.version, regionCode: limit.regionCode, basisCode: limit.basisCode,
@@ -959,6 +1182,7 @@ async function executeReferenceTable(
         valid: true,
         mode: "REFERENCE_TABLE",
         candidates,
+        verification,
         compliant: candidates.some((c) => c.compliant === true)
           ? true
           : candidates.length > 0 && candidates.every((c) => c.compliant === false)

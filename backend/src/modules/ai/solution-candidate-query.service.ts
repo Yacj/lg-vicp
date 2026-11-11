@@ -1,4 +1,10 @@
+import { inArray } from "drizzle-orm";
+import { catalogProducts } from "../../db/schema.js";
 import { queryThermalCandidates } from "../thermal/thermal-candidate.service.js";
+import { resolveMinThicknessBySystem, resolveMinThickness } from "../construction/thickness-rule.service.js";
+import { loadActiveTask } from "../selection/selection-task.service.js";
+import { keepThinnestCompliant, layeredFallbackNote } from "../selection/selection-recommendation.js";
+import type { CandidateResult } from "../thermal/thermal-candidate-matcher.js";
 import { rankByPreferences, traceQueryState, validateCandidateAgainstQueryState, type ThermalQueryState } from "../thermal/thermal-query-state.js";
 import { compactCandidateResult } from "./tools/thermal-lookup.js";
 import type { SolutionContext } from "./solution-state.service.js";
@@ -23,14 +29,98 @@ export { DEFAULT_SOLUTION_QUERY_POLICY } from "./solution-candidate-query-policy
 /** 内部覆写必须写明业务用途，不能让不同入口静默改变默认口径。 */
 export type SolutionQueryOverride = { reason: string; policy: Partial<Pick<SolutionCandidateQueryPolicy, "neighborTolerance" | "maxCandidates" | "nearbyLimit" | "identityLimit">> };
 
+async function querySelectionAwareCandidates(
+  ctx: SolutionContext,
+  query: ThermalQueryState,
+  neighborTolerance: number
+) {
+  const queryWithoutPlace = { ...query };
+  delete queryWithoutPlace.regionCode;
+  delete queryWithoutPlace.buildingType;
+  const base = {
+    ...queryWithoutPlace,
+    intent: "REFERENCE_LOOKUP" as const,
+    targetResistance: query.targetR,
+    neighborTolerance,
+    projectId: ctx.conversation.projectId ?? undefined
+  };
+  const run = (scope: { calculationMode?: "EQUIVALENT" | "LAYERED"; systemIds?: string[] } = {}) => queryThermalCandidates(ctx.app, ctx.request, ctx.user, {
+    ...base,
+    ...(scope.systemIds?.length ? { systemIds: scope.systemIds } : {}),
+    ...(scope.calculationMode ? { calculationMode: scope.calculationMode } : {})
+  });
+  const context = await selectionContextForRecommendation(ctx);
+  if (!context) return queryThermalCandidates(ctx.app, ctx.request, ctx.user, base);
+  const merged: CandidateResult[] = [];
+  const notes: string[] = ["推荐按您选的体系和传热系数来查，不会拿其他体系的档位来顶。"];
+  let outcome!: Awaited<ReturnType<typeof run>>;
+  for (const part of context.parts) {
+    if (!part.systemScope?.length) {
+      notes.push("这一部位还没有选定体系，不会拿其他体系的传热系数来顶。");
+      continue;
+    }
+    const requested = part.calculationMode === "EQUIVALENT" || part.calculationMode === "LAYERED" ? part.calculationMode : undefined;
+    let current = await run({ calculationMode: requested, systemIds: part.systemScope });
+    let mode = requested ?? null;
+    if (requested === "LAYERED" && (current.candidates.length ?? 0) === 0) {
+      current = await run({ calculationMode: "EQUIVALENT", systemIds: part.systemScope });
+      mode = "EQUIVALENT";
+      notes.push(layeredFallbackNote);
+    }
+    // 按系统分别取最低厚度：同部位多体系时各自下限不同，不能共用一个值
+    let minBySystem = new Map<string, number>();
+    if ((part.applicationPart === "EXTERNAL_WALL" || part.applicationPart === "ROOF") && mode) {
+      minBySystem = await resolveMinThicknessBySystem(ctx.app.db, part.systemScope, part.applicationPart, mode);
+    }
+    const allowed = new Set(part.systemScope);
+    const productIds = [...new Set(current.candidates.flatMap(item => item.catalogProductId ? [item.catalogProductId] : []))];
+    const productRows = productIds.length
+      ? await ctx.app.db.select({
+        id: catalogProducts.id,
+        thicknessOptionsMm: catalogProducts.thicknessOptionsMm,
+        thermalConductivity: catalogProducts.thermalConductivity
+      }).from(catalogProducts).where(inArray(catalogProducts.id, productIds))
+      : [];
+    const products = new Map(productRows.map(item => [item.id, {
+      thicknessOptionsMm: item.thicknessOptionsMm ?? [],
+      thermalConductivity: item.thermalConductivity
+    }]));
+    const partRows = current.candidates.filter(item => allowed.has(item.system.id)
+      && (!part.applicationPart || item.system.applicationPart === part.applicationPart || item.system.applicationPart == null));
+    merged.push(...keepThinnestCompliant(partRows, {
+      targetK: Number(part.targetK),
+      comparator: part.targetKComparator === "LT" ? "LT" : "LTE",
+      minThicknessBySystem: minBySystem,
+      products
+    }));
+    outcome = current;
+  }
+  if (!outcome) return { ...(await queryThermalCandidates(ctx.app, ctx.request, ctx.user, base)), candidates: [], notes };
+  return { ...outcome, candidates: merged, notes: [...(outcome.notes ?? []), ...notes] };
+}
+
+async function selectionContextForRecommendation(ctx: SolutionContext) {
+  if (typeof ctx.app?.db?.select !== "function" || !ctx.user?.id || !ctx.conversation?.id) return null;
+  try {
+    const active = await loadActiveTask(ctx.app.db, ctx.user.id, ctx.conversation.id);
+    if (!active) return null;
+    const parts = active.parts.filter(part => part.targetK != null && part.targetKSource != null);
+    if (!parts.length) return null;
+    return {
+      regionCode: active.task.regionResolution === "RESOLVED" ? active.task.regionCode : null,
+      buildingType: active.task.buildingType,
+      parts
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Chat/REST/Agent/refine/refresh 共用。正式库读取、硬条件、偏好、排序、截断与说明候选只在这里处理。 */
 export async function querySolutionCandidates(ctx: SolutionContext & Pick<ToolRuntimeContext, "onEvent">, query: ThermalQueryState, override?: SolutionQueryOverride) {
   const policy = { ...DEFAULT_SOLUTION_QUERY_POLICY, ...override?.policy };
   if (override && !override.reason.trim()) throw new Error("候选查询策略覆写必须说明业务用途");
-  const outcome = query.unresolved?.length ? null : await queryThermalCandidates(ctx.app, ctx.request, ctx.user, {
-    ...query, intent: "REFERENCE_LOOKUP", targetResistance: query.targetR,
-    neighborTolerance: policy.neighborTolerance, projectId: ctx.conversation.projectId ?? undefined
-  });
+  const outcome = query.unresolved?.length ? null : await querySelectionAwareCandidates(ctx, query, policy.neighborTolerance);
   const queryState = traceQueryState({ ...query, ...outcome?.queryState });
   const formal = rankByPreferences((outcome?.candidates ?? []).map(compactCandidateResult)
     .filter(candidate => validateCandidateAgainstQueryState(candidate, queryState).passed), queryState);
@@ -115,7 +205,8 @@ export async function querySolutionCandidates(ctx: SolutionContext & Pick<ToolRu
     extremum: confirmedFactExtremum(readOnlyMatched, queryState) }) : undefined;
   const formalAnswer = matchedCandidates.length ? `找到 ${matchedCandidates.length} 套符合条件、可以继续选用的参考做法：\n${matchedCandidates.map(candidate =>
     `${renderReferenceCandidate(candidate, false)}${candidate.optionId ? `[[KP:${candidate.optionId}:thicknessMm,productThermalResistance,totalThermalResistance,kValue]]` : ""}`).join("\n\n")}` : undefined;
-  let answer = diagnostics.matchedCount ? [formalAnswer, readOnlyAnswer ? `${formalAnswer ? "另外，原表中还有这些参考档位" : "资料里可参考这些做法"}，可以查看对应原表；它们目前不能直接确认为方案：\n${readOnlyAnswer}` : undefined,
+  const selectionNotes = (outcome?.notes ?? []).filter(note => note === layeredFallbackNote);
+  let answer = diagnostics.matchedCount ? [selectionNotes[0], formalAnswer, readOnlyAnswer ? `${formalAnswer ? "另外，原表中还有这些参考档位" : "资料里可参考这些做法"}，可以查看对应原表；它们目前不能直接确认为方案：\n${readOnlyAnswer}` : undefined,
     sourceConflicts.length ? sourceConflicts.filter(conflict => !conflict.observations).map(renderSourceConflict).join("\n") : undefined,
     bindingGaps.length ? `另有 ${bindingGaps.length} 条正式参照行已关联确认原页，但还没有完成档位身份核对，暂不能作为可确认候选；上面保留的是可核验的只读参考。` : undefined,
     unreadableSources.length ? `另有 ${unreadableSources.length} 条来源页当前不可读（未发布、已失效或无权访问），已排除。` : undefined,

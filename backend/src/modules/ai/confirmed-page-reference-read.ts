@@ -11,7 +11,7 @@ import { renderConfirmedPageComparison } from "./confirmed-page-comparison.js";
 export async function readHistoricalConfirmedPage(ctx: ReferenceReadContext) {
   const decision = ctx.domainDecision, items = decision?.semantic?.reference.items;
   const currentLookup = currentConfirmedPageLookup(ctx.taskState?.confirmedPageLookup, ctx.conversation);
-  const latestPage = items?.length === 0 && decision?.semantic?.relation === "CONTINUE" && decision.semantic.referenceTime === "CURRENT"
+  const latestPage = items?.length === 0 && decision?.semantic?.relation === "CONTINUE" && (decision.semantic.referenceTime == null || decision.semantic.referenceTime === "CURRENT")
     && decision.semantic.reference.scope === "LAST_VISIBLE_CANDIDATES" && !!currentLookup?.query.documentIds?.length && !!currentLookup.query.knowledgeVersionIds?.length;
   // 序号引用不能走此路径：它必须绑定候选 revision，不能从历史页块重建（见既有边界用例）。
   if (!decision || !["REFERENCE_VIEW", "REFERENCE_DETAIL", "COMPARE_CANDIDATES"].includes(decision.intent) || decision.mutation !== "NONE" || ctx.taskState?.lastReferenceLookup?.candidates.length

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { listSystemCoverage } from "./system-coverage.service.js";
 import { z } from "zod";
 import { getCurrentUser } from "../../shared/current-user.js";
 import { THERMAL_PERMISSIONS } from "../../shared/thermal-permissions.js";
@@ -22,6 +23,7 @@ import {
   listThermalRows,
   listThermalSets,
   updateThermalRow,
+  batchUpdateRowSettings,
   updateThermalSet,
   validateThermalSet,
   collectThermalSetViolations
@@ -91,6 +93,7 @@ import {
   thermalRowCreateSchema,
   thermalRowDto,
   thermalRowListQuerySchema,
+  thermalRowBatchSettingsSchema,
   thermalRowUpdateSchema,
   thermalSetCreateSchema,
   thermalSetDto,
@@ -163,6 +166,12 @@ export async function thermalRoutes(app: FastifyInstance) {
   } as const;
 
   // ================================================================ 参考集（版本化 + 结构校验）
+  /** 系统口径覆盖表：客户看得到「这套系统有没有当量/分层数据」 */
+  route.get("/system-coverage", {
+    preHandler: [app.authenticate],
+    schema: { tags: [THERMAL_TAG], summary: "列出保温系统及其当量/分层数据覆盖情况" }
+  }, async (request) => ok(request, { items: await listSystemCoverage(app.db) }));
+
   route.get("/sets", {
     preHandler: [app.authenticate],
     schema: {
@@ -278,6 +287,18 @@ export async function thermalRoutes(app: FastifyInstance) {
   }, async (request) => {
     const actor = requirePermission(request, SET_PERMS.update);
     return ok(request, await createThermalRow(app, request, actor, request.params.setId, request.body));
+  });
+
+  route.post("/rows/batch-settings", {
+    preHandler: [app.authenticate],
+    schema: {
+      tags: [THERMAL_TAG], summary: "批量维护记录设置（计算方式/优先级/页次核验）",
+      body: thermalRowBatchSettingsSchema,
+      response: { 200: z.object({ success: z.boolean(), data: z.object({ updated: z.number() }), requestId: z.string() }) }
+    }
+  }, async (request) => {
+    const actor = requirePermission(request, SET_PERMS.update);
+    return ok(request, await batchUpdateRowSettings(app, request, actor, request.body));
   });
 
   route.patch("/rows/:id", {

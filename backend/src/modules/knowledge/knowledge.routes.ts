@@ -338,7 +338,9 @@ export async function knowledgeRoutes(app: FastifyInstance) {
         effectiveDate: z.string().trim().max(20).nullable().optional(),
         evidenceLevel: evidenceLevelSchema.nullable().optional(),
         allowedPurposes: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
-        categoryId: z.uuid("分类 ID 格式不正确").nullable().optional()
+        categoryId: z.uuid("分类 ID 格式不正确").nullable().optional(),
+        calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).nullable().optional(),
+        recommendPriority: z.number().int().min(0, "优先推荐从 0 起").max(2147483647).nullable().optional()
       })
     }
   }, async (request) => {

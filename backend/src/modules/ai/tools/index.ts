@@ -7,6 +7,7 @@ import { createCompareSolutionsTool } from "./compare-solutions.tool.js";
 import { createGenerateReportTool } from "./generate-report.tool.js";
 import { createGetProductDataTool } from "./get-product-data.tool.js";
 import { createGetProjectStateTool } from "./get-project-state.tool.js";
+import { createSearchCollectedRecordsTool } from "./search-collected-records.tool.js";
 import { createSearchKnowledgeTool } from "./search-knowledge.tool.js";
 import { createThermalTool } from "./thermal-calculate.tool.js";
 import type { ToolRuntimeContext } from "./tool-runtime.js";
@@ -31,7 +32,8 @@ export function createAgentTools(ctx: ToolRuntimeContext, allowed: AgentToolName
     thermal: createThermalTool(ctx),
     compare_products: createCompareProductsTool(ctx),
     compare_solutions: createCompareSolutionsTool(ctx),
-    generate_report: createGenerateReportTool(ctx)
+    generate_report: createGenerateReportTool(ctx),
+    search_collected_records: createSearchCollectedRecordsTool(ctx)
   };
 
   return Object.fromEntries(

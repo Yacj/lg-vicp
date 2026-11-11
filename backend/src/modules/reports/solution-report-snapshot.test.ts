@@ -15,3 +15,15 @@ it("Solution DocumentModel路径只读取模板与企业展示配置，不查询
   model.solutions[0]!.kValue=99;expect((result.dataJson as any).selection.candidate[0].kValue).toBe(.1245);
   expect(renderTemplateHtml(result.dataJson as any)).toContain("0.1245");
 });
+
+it("正式方案报告优先用客户改过的名称，没给才回落到封面标题", async () => {
+  const db = reportMemoryDb();
+  db.rows(reportTemplates).push({ id: "t2", code: "standard_report", name: "方案", version: 1, status: "PUBLISHED", sectionsJson: [{ key: "selection", title: "确认方案", sourceType: "DATA", enabled: true, order: 1 }] });
+  const model = toSolutionDocumentModel(confirmedSolutionFixture());
+  model.project = { name: "滨江花园项目" };
+  const custom = await assembleReportSnapshot({ db } as any, { reportType: "technical_scheme", solutionDocumentModel: model, title: "滨江花园项目外墙保温系统方案报告（2套体系）" });
+  expect(custom.dataJson.title).toBe("滨江花园项目外墙保温系统方案报告（2套体系）");
+  expect(renderTemplateHtml(custom.dataJson as any)).toContain("滨江花园项目外墙保温系统方案报告（2套体系）");
+  const fallback = await assembleReportSnapshot({ db } as any, { reportType: "technical_scheme", solutionDocumentModel: model });
+  expect(String(fallback.dataJson.title)).not.toBe("滨江花园项目外墙保温系统方案报告（2套体系）");
+});

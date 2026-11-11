@@ -16,6 +16,17 @@ const metric = (evidence: string, operator: "EXACT" | "APPROX" | "MAX_LIMIT" | "
   ({ type: "METRIC", operation: "SET", field: null, entityText: null, resolvedText: null, metric: name, operator, value, evidence, hard: true, confidence: 0.99 });
 const parsed = (constraints: SemanticQuery["constraints"], queryMode: SemanticQuery["queryMode"] = "NEW_QUERY"): SemanticQuery => ({ queryMode, intent: "REFERENCE_LOOKUP", constraints, preferences: [], unresolved: [], confidence: 0.99 });
 
+it("品牌配置别名不能把知识库查询缩成某一材料全名；型号、厚度和正倒置条件仍保留", () => {
+  const message = "I型VICP平屋面，正置和倒置的20mm档", entity = (field: "systemHint" | "specClass" | "roofForm" | "placement", value: string, operation: "SET" | "APPEND" = "SET") =>
+    ({ ...metric(value), type: "ENTITY" as const, field, entityText: value, metric: null, value: null, operator: null, operation });
+  const q = applySemanticQuery(message, parsed([entity("systemHint", "VICP"), entity("specClass", "I型"), entity("roofForm", "平屋面"),
+    entity("placement", "正置"), entity("placement", "倒置", "APPEND"), { ...metric("20mm", "EXACT", 20), type: "THICKNESS", metric: null }]),
+    { entities: [], aliases: [{ alias: "VICP", term: "真空绝热复合保温板" }] });
+  expect(q).toMatchObject({ systemHint: "VICP", specClass: "I", thicknessMm: 20, roofForm: "FLAT", placements: ["UPRIGHT", "INVERTED"], unresolved: [] });
+  for (const placement of ["UPRIGHT", "INVERTED"] as const) expect(validateCandidateAgainstQueryState({ systemName: "I型VICP平屋面", specClass: "I",
+    thicknessMm: 20, applicationPart: "ROOF", roofForm: "FLAT", placement }, q).failed).toEqual([]);
+});
+
 it.each([160, 200, 240])("基层%s的字段证据适用于厚/mm/毫米，不能吞掉同句板厚或继承旧问", base => {
   for (const unit of ["厚", "mm", "毫米"]) {
     const evidence = `${base}${unit}的基层`;

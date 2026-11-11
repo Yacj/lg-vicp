@@ -33,7 +33,7 @@ const MATERIALS = [
   { code: "VICP-LEVELING", name: "找平层", lambda: 0.93, correction: 1 },
   { code: "VICP-BOND", name: "粘结砂浆", lambda: 0.93, correction: 1 },
   { code: "VICP-PLASTER", name: "抹面胶浆", lambda: 0.93, correction: 1 },
-  { code: "VICP-COATING", name: "包裹浆料", lambda: 0.08, correction: 1.25 },
+  { code: "VICP-COATING", name: "包覆浆料", lambda: 0.08, correction: 1.25 },
   { code: "VICP-VACUUM", name: "真空绝热板", lambda: 0.0025, correction: 1.25 }
 ] as const;
 
@@ -64,7 +64,7 @@ export async function seedThermalDefaults(db: Database) {
     productType: "复合保温板",
     thermalConductivity: 0.005,
     correctionFactor: 1.25,
-    thicknessOptionsMm: [25],
+    thicknessOptionsMm: [25, 35],
     status: "ACTIVE"
   }).returning({ id: catalogProducts.id });
 
@@ -82,6 +82,19 @@ export async function seedThermalDefaults(db: Database) {
     thicknessMm: 25,
     ...published
   }).returning({ id: productSpecs.id });
+  /**
+   * 35mm 规格：对应甲方热工表右例「热阻分层计算」的**产品总厚**（包覆 10 + 芯材 15 + 包覆 10）。
+   * 分层构造的参考行按产品总厚 35mm 匹配，所以分层构造绑 35mm 规格、整体构造绑 25mm 规格，
+   * 避免出现「参考行 35mm 却挂在 25mm 规格上」这种客户必然追问的矛盾。
+   */
+  const [spec35] = await db.insert(productSpecs).values({
+    seriesId: series!.id,
+    catalogProductId: catalog!.id,
+    specCode: "VICP-BOARD-35",
+    specClass: null,
+    thicknessMm: 35,
+    ...published
+  }).returning({ id: productSpecs.id });
   await db.insert(productParameters).values([
     {
       specId: spec!.id,
@@ -94,6 +107,23 @@ export async function seedThermalDefaults(db: Database) {
     },
     {
       specId: spec!.id,
+      parameterCode: "a_eq",
+      parameterName: "修正系数",
+      paramSource: "ATLAS",
+      value: 1.25,
+      ...published
+    },
+    {
+      specId: spec35!.id,
+      parameterCode: "lambda_eq",
+      parameterName: "当量导热系数",
+      paramSource: "ATLAS",
+      value: 0.005,
+      unit: "W/(m·K)",
+      ...published
+    },
+    {
+      specId: spec35!.id,
       parameterCode: "a_eq",
       parameterName: "修正系数",
       paramSource: "ATLAS",
@@ -164,7 +194,7 @@ export async function seedThermalDefaults(db: Database) {
   });
   await db.insert(constructionLayers).values([
     {
-      schemeId: layered!.id, layerOrder: 5, layerType: "FIXING_LAYER", layerName: "包裹浆料",
+      schemeId: layered!.id, layerOrder: 5, layerType: "FIXING_LAYER", layerName: "包覆浆料",
       materialId: materialIds.get("VICP-COATING")!, thickness: 10, ...evidence
     },
     {
@@ -172,7 +202,7 @@ export async function seedThermalDefaults(db: Database) {
       materialId: materialIds.get("VICP-VACUUM")!, thickness: 15, ...evidence
     },
     {
-      schemeId: layered!.id, layerOrder: 7, layerType: "FIXING_LAYER", layerName: "包裹浆料",
+      schemeId: layered!.id, layerOrder: 7, layerType: "FIXING_LAYER", layerName: "包覆浆料",
       materialId: materialIds.get("VICP-COATING")!, thickness: 10, ...evidence
     },
     {
@@ -182,7 +212,8 @@ export async function seedThermalDefaults(db: Database) {
   ]);
   await db.insert(schemeProductOptions).values([
     { schemeId: overall!.id, productSpecId: spec!.id, minThickness: 25, maxThickness: 25, defaultThickness: 25, ...evidence },
-    { schemeId: layered!.id, productSpecId: spec!.id, minThickness: 15, maxThickness: 35, defaultThickness: 15, ...evidence }
+    // 分层构造的厚度语义是「产品总厚」，参考行即 35mm；15–35 是芯材厚度区间
+    { schemeId: layered!.id, productSpecId: spec35!.id, minThickness: 15, maxThickness: 35, defaultThickness: 15, ...evidence }
   ]);
 
   await db.insert(thermalCalcRules).values({
@@ -228,7 +259,8 @@ export async function seedThermalDefaults(db: Database) {
     {
       setId: set!.id,
       schemeId: layered!.id,
-      productSpecId: spec!.id,
+      // 分层参考行按「产品总厚 35mm」匹配，规格必须是 35mm 档，否则查表口径与规格不一致
+      productSpecId: spec35!.id,
       catalogProductId: catalog!.id,
       thicknessMm: 35,
       productThermalResistance: 5,

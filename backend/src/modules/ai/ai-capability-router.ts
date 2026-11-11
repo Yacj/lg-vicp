@@ -49,7 +49,8 @@ export const AGENT_TOOL_NAMES = [
   "thermal",
   "compare_products",
   "compare_solutions",
-  "generate_report"
+  "generate_report",
+  "search_collected_records"
 ] as const;
 
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
@@ -87,7 +88,15 @@ export function selectAllowedToolNames(input: {
   const tools: AgentToolName[] = [];
   if (input.allowKnowledgeSearch) tools.push("search_knowledge");
   if (input.hasProject) tools.push("get_project_state");
-  tools.push("get_product_data", "thermal", "compare_products", "compare_solutions", "generate_report");
+  tools.push(
+    "get_product_data",
+    "thermal",
+    "compare_products",
+    "compare_solutions",
+    "generate_report",
+    // 只读站外采集检索：仅返回被显式允许且当前用户可见的记录
+    "search_collected_records"
+  );
   return tools;
 }
 

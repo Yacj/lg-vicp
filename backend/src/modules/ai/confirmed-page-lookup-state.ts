@@ -3,7 +3,7 @@ import { thermalQueryStateSchema } from "../thermal/thermal-query-state.js";
 
 export const confirmedPageLookupSchema = z.object({
   query: thermalQueryStateSchema, requestQuery: thermalQueryStateSchema.optional(), createdAt: z.string(), conversationId: z.string(), userId: z.string(),
-  projectId: z.string().nullable(), clientApp: z.string()
+  projectId: z.string().nullable(), clientApp: z.string(), matchedCount: z.number().int().nonnegative().optional(), sourceMessageId: z.string().min(1).optional()
 });
 export type ConfirmedPageLookup = z.infer<typeof confirmedPageLookupSchema>;
 export function currentConfirmedPageLookup(value: unknown, conversation: { id: string; userId: string; projectId: string | null; clientApp: string }, now = Date.now()) {

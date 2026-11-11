@@ -130,6 +130,7 @@ interface CandidateQueryInput extends ThermalLookupQuery, Omit<ThermalQueryState
   /** K 容差（APPROX/EXACT 有效）；缺省由 thermal-lookup-mode 集中默认值解析 */
   kTolerance?: number;
   targetResistance?: number;
+  calculationMode?: "EQUIVALENT" | "LAYERED";
   neighborTolerance: number;
   projectId?: string;
   asOfDate?: Date;
@@ -182,6 +183,8 @@ function toCandidateRow(row: Record<string, unknown>): CandidateRow {
     setVersion: Number(row.setVersion),
     setPriority: Number(row.setPriority),
     setBuildingTypes: Array.isArray(row.setBuildingTypes) ? (row.setBuildingTypes as string[]) : [],
+    recommendPriority: pickNumber(row.rowRecommendPriority, row.setRecommendPriority),
+    calculationMode: pickMode(row.rowCalculationMode, row.setCalculationMode),
     schemeId: String(row.schemeId),
     schemeCode: String(row.schemeCode),
     schemeName: typeof row.schemeName === "string" ? row.schemeName : undefined,
@@ -276,7 +279,8 @@ export async function queryThermalCandidates(
     kMode: lookupMode,
     kTolerance: kTolerance ?? undefined,
     targetResistance: input.targetResistance,
-    buildingType: input.buildingType
+    buildingType: input.buildingType,
+    calculationMode: input.calculationMode
   };
 
   // 3) 已发布且生效中的参考集
@@ -336,7 +340,15 @@ export async function queryThermalCandidates(
       setCode: thermalReferenceSets.code,
       setVersion: thermalReferenceSets.version,
       setPriority: thermalReferenceSets.priority,
-      setBuildingTypes: thermalReferenceSets.buildingTypes
+      setBuildingTypes: thermalReferenceSets.buildingTypes,
+      /**
+       * 推荐优先级与计算口径：记录级优先，为空时继承文档级（每张选用表一份配置）。
+       * 同一体系可能当量/分层各一条，行级仍可覆盖。
+       */
+      rowRecommendPriority: thermalReferenceRows.recommendPriority,
+      rowCalculationMode: thermalReferenceRows.calculationMode,
+      setRecommendPriority: thermalReferenceSets.recommendPriority,
+      setCalculationMode: thermalReferenceSets.calculationMode
     })
     .from(thermalReferenceRows)
     .leftJoin(knowledgePages, eq(thermalReferenceRows.sourcePageId, knowledgePages.id))
@@ -639,4 +651,15 @@ export async function listCandidateSelections(
     page: query.page,
     pageSize: query.pageSize
   };
+}
+
+/** 行级配置优先；行级为空时继承文档级（选用表级） */
+function pickNumber(rowValue: unknown, setValue: unknown): number | null {
+  const value = rowValue === null || rowValue === undefined ? setValue : rowValue;
+  return value === null || value === undefined ? null : Number(value);
+}
+
+function pickMode(rowValue: unknown, setValue: unknown): "EQUIVALENT" | "LAYERED" | null {
+  const value = rowValue === null || rowValue === undefined ? setValue : rowValue;
+  return value === "EQUIVALENT" || value === "LAYERED" ? value : null;
 }

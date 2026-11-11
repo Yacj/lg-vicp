@@ -7,6 +7,12 @@ it("通俗表达不删除用户所要的参数；参数续问仍使用事实读�
   decision.semantic.productContinuation.action = "REPHRASE";
   expect(resolveProductAnswerMode(decision)).toEqual({ mode: "INTRODUCTION", audience: "GENERAL" });
 });
+it("泛指目录仍可要求参数，已核验的阅读风格优先于销售受众和概览分类", () => {
+  for (const readStyle of ["PARAMETERS", "COMPARISON"]) {
+    const decision = { intent: "PRODUCT_DISCOVERY", semantic: { audience: "SALES", readGoal: "PRODUCTS", productQuery: { readStyle } } } as any;
+    expect(resolveProductAnswerMode(decision)).toEqual({ mode: "TECHNICAL", audience: "SALES" });
+  }
+});
 
 /**
  * 真实失败：`你们 VICP 产品主要有什么？我不是工程师，简单介绍`
@@ -58,6 +64,24 @@ describe("产品表达形态只由 Semantic 决策决定", () => {
 });
 
 describe("确定性仅事实回答", () => {
+  it("面向客户的介绍先给可转述事实，只问一个后续问题，不凭热工表编造优势", () => {
+    const f = facts({ intent: "PRODUCT_DISCOVERY", semantic: { audience: "SALES" } } as never, { summary: null });
+    const original = structuredClone(f), answer = formatProductFactsAnswer(f);
+    expect(answer).toContain("可以这样向客户介绍");
+    expect(answer.indexOf("VICP 复合保温板")).toBeLessThan(answer.indexOf("您准备"));
+    expect(answer).toContain("板厚、导热系数、修正系数都有资料可以核对");
+    expect(answer.match(/？/g)).toHaveLength(1);
+    expect(answer).not.toMatch(/预算|面积|资料还不完整|行业领先|节能|达标|λ=|VICP-25/);
+    expect(f).toEqual(original);
+  });
+  it("仅有原表名称时不冒充可售产品，参数存在性不从其他条目借用", () => {
+    const f = facts({ intent: "PRODUCT_DISCOVERY", semantic: { audience: "SALES" } } as never);
+    f.products = []; f.knowledgeItems = [{ id: "k", name: "原表甲板", kind: "KNOWLEDGE_LAYER", sources: [], warnings: [], attributes: [] }];
+    const answer = formatProductFactsAnswer(f);
+    expect(answer).toContain("资料里有原表甲板的原表记录");
+    expect(answer).not.toContain("这款是"); expect(answer).not.toContain("都有资料");
+    expect(answer).not.toContain("供货");
+  });
   it("介绍形态说清是什么产品，不罗列 λ、α 与型号分类", () => {
     const text = formatProductFactsAnswer(facts({ intent: "PRODUCT_DISCOVERY" } as never));
     expect(text).toContain("VICP 复合保温板");

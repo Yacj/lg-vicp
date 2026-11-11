@@ -13,6 +13,8 @@ import { resolveStructuredReferenceQuery } from "./structured-reference-query.js
 import { currentConfirmedPageLookup } from "./confirmed-page-lookup-state.js";
 import { reviewMissingQuerySource } from "./source-query-review.js";
 import { needsThicknessRoleReview, reviewQueryThicknessRoles } from "./query-thickness-role.js";
+import { dictionaryWithNameBindings } from "./consultation-name.js";
+import { readProductKnowledgeItems, knowledgeNameVocabulary } from "./product-knowledge-facts.js";
 
 export const SEMANTIC_QUERY_PROMPT = [
   "建筑部位/坡平/正倒置/型号已拆为独立属性时，VICP只是产品技术称谓，不另造目录体系条件，不向目录中的薄抹灰等其他体系映射。仅用户另明确指定独立体系名称时才设systemHint。目录不含某屋面体系不妨碍读取已确认页的屋面属性。缺省applicationPart不能由目录猜；原话明确屋面就提取ROOF对应原话片段。",
@@ -79,7 +81,9 @@ export async function parseSemanticQuery(ctx: Context, input: ThermalQueryState 
     return { query, lifecycle: query.queryMode!, conflict: false, attributeQuestion: false, needsClarification: structured.needsClarification,
       confidence: structured.needsClarification ? 0 : 1, parserSource: "FAST_PATH", normalizedText: message, numberRoles: describeNumberRoles(message) };
   }
-  const dictionary = dictionaryInput ?? await loadThermalQueryDictionary(ctx.app.db);
+  const knowledgeNames = ctx.domainDecision?.nameBindings?.length && ctx.user
+    ? knowledgeNameVocabulary(await readProductKnowledgeItems(ctx as import("./reference-candidate-resolver.service.js").ReferenceReadContext)) : [];
+  const dictionary = dictionaryWithNameBindings(dictionaryInput ?? await loadThermalQueryDictionary(ctx.app.db), ctx.domainDecision?.nameBindings, knowledgeNames);
   if (proposed) {
     const relation = ctx.domainDecision?.semantic?.relation;
     const queryMode = ctx.domainDecision?.queryContextMessageId ? proposed.queryMode

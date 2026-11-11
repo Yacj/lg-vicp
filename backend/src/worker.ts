@@ -18,6 +18,7 @@ import { createThermalImportProcessor } from "./workers/thermal-import.worker.js
 import { createCollectionFetchProcessor } from "./workers/collection-fetch.worker.js";
 import { createPageRecognitionProcessor } from "./workers/page-recognition.worker.js";
 import { ensureCollectionAutoScanScheduler } from "./modules/collection/collection.service.js";
+import { ensureSiteScanScheduler } from "./modules/collection/site/collection-site.service.js";
 import { runCrawlerSource } from "./modules/knowledge/knowledge-ingest.service.js";
 import { reconcilePageRecognitionJobs } from "./modules/knowledge/knowledge-page-index.service.js";
 import { runStandardCrawl } from "./modules/standard/standard-crawl.service.js";
@@ -44,6 +45,7 @@ await logDocxRendererAvailability();
 
 try {
   await ensureCollectionAutoScanScheduler(queues.collectionFetch);
+  await ensureSiteScanScheduler(queues.collectionFetch);
 } catch (error) {
   console.warn("注册自动采集扫描任务失败，Worker 继续启动", error);
 }

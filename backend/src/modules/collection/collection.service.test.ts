@@ -202,3 +202,31 @@ describe("确认入库", () => {
     await expect(getCollectionTask({ db } as never, "missing")).rejects.toBeInstanceOf(NotFoundError);
   });
 });
+
+describe("网站采集源不进自动采集扫描", () => {
+  it("SITE 源创建自动任务会被拒绝，避免落到 AI Agent 分支", async () => {
+    const { db, inserts } = makeDb({});
+    await expect(
+      createAutoCollectionTask(
+        { db: db as never, storage: {} as never, queues: { collectionFetch: { add: vi.fn() } } as never },
+        { id: "src-site", kind: "SITE", enabled: true, name: "安徽省公共资源交易监管网", sourceUrl: "https://ggzy.ah.gov.cn/kyqcr/list", createdById: actor.id } as never,
+        actor.id
+      )
+    ).rejects.toMatchObject({ code: "COLLECTION_SOURCE_DISABLED" });
+    // 拒绝发生在建任务之前，不留下垃圾任务
+    expect(inserts).toHaveLength(0);
+  });
+
+  it("FILE 源照常创建 AUTO 任务并入队", async () => {
+    const { db, inserts } = makeDb({ insertReturning: [{ id: "task-auto-1", mode: "AUTO" }] });
+    const add = vi.fn(async () => undefined);
+    const task = await createAutoCollectionTask(
+      { db: db as never, storage: {} as never, queues: { collectionFetch: { add } } as never },
+      { id: "src-file", kind: "FILE", enabled: true, name: "图集 PDF", sourceUrl: "https://example.com/a.pdf", createdById: actor.id } as never,
+      actor.id
+    );
+    expect(task.id).toBe("task-auto-1");
+    expect(inserts[0]).toMatchObject({ mode: "AUTO" });
+    expect(add).toHaveBeenCalled();
+  });
+});

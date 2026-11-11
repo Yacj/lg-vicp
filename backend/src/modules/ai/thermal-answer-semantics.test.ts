@@ -95,7 +95,8 @@ describe("给模型的事实清单（REFERENCE_LOOKUP 恢复自然表达）", ()
     expect(sheet).toContain("0.12");
     expect(sheet).toContain("60");
     expect(sheet).toContain("33");
-    expect(sheet).toContain("A4-1");
+    expect(sheet).toContain("方案名称");
+    expect(sheet).not.toContain("A4-1"); // 没有原页身份依据的编码不进入回答上下文。
   });
   it("System Prompt 明确「允许自然表达、数值必须一致」", () => {
     expect(REFERENCE_LOOKUP_ANSWER_SYSTEM_PROMPT).toContain("允许自然");

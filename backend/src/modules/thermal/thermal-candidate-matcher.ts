@@ -1,4 +1,5 @@
 import type { ConstraintMatch } from "./thermal-query-state.js";
+import { comparePriorityDescNullLast, normalizedPriority } from "./thermal-ranking.js";
 /**
  * 候选方案条件匹配引擎——纯函数（无 IO、无随机、无外部依赖）。
  * - 条件匹配返回命中/未命中/数据缺失三态明细，不抛异常、不吞来源与版本信息。
@@ -65,6 +66,8 @@ export interface CandidateQueryConditions extends ThermalLookupQuery {
   kTolerance?: number;
   targetResistance?: number;
   buildingType?: string;
+  /** 用户指定的算法。只保留同一算法的记录；未标注算法的记录不拿来凑数。 */
+  calculationMode?: "EQUIVALENT" | "LAYERED";
 }
 
 /** 图集参考行 + 关联的方案/系统/规格/集冗余字段（服务层 join 已发布数据后构造） */
@@ -76,6 +79,10 @@ export interface CandidateRow {
   setVersion: number;
   setPriority: number;
   setBuildingTypes: string[];
+  /** 该档位的推荐优先级（大值优先）；null/undefined = 未配置 */
+  recommendPriority?: number | null;
+  /** 该档位数值口径：当量 / 分层；null/undefined = 未核验 */
+  calculationMode?: "EQUIVALENT" | "LAYERED" | null;
   schemeId: string;
   schemeCode: string;
   schemeName?: string;
@@ -108,6 +115,10 @@ export interface CandidateResult {
   constraintMatch?: ConstraintMatch;
   structureType?: string; regionCode?: string; standardLimitId?: string; sourceVersionId?: string | null;
   candidateId: string;
+  /** 该档位的推荐优先级（大值优先）；null = 未配置，排序置底 */
+  recommendPriority?: number | null;
+  /** 该档位数值口径；null = 未核验 */
+  calculationMode?: "EQUIVALENT" | "LAYERED" | null;
   matchType: MatchType;
   /** 相邻档位距离（matchType=NEIGHBOR 时有值；同组厚度升序序列中与目标厚度的档位间隔） */
   neighborGap: number | null;
@@ -149,6 +160,16 @@ export interface MatchOptions {
 
 /** 文本规范化：去除首尾空白与内部空白、统一小写（容忍「200mm钢筋混凝土」类写法差异） */
 const normalizeText = (value: string): string => value.replace(/\s+/g, "").toLowerCase();
+
+const BUILDING_TYPE_ALIASES: Record<string, readonly string[]> = {
+  RESIDENTIAL: ["RESIDENTIAL", "居住", "住宅", "民用"],
+  PUBLIC: ["PUBLIC", "公共", "公建"]
+};
+
+function buildingTypeMatches(rowValues: readonly string[], query: string) {
+  const aliases = BUILDING_TYPE_ALIASES[query] ?? [query];
+  return rowValues.some(value => aliases.some(alias => containsMatch(value, alias)));
+}
 
 /** 双向包含匹配（行值包含查询值或查询值包含行值） */
 const containsMatch = (rowValue: string, queryValue: string): boolean => {
@@ -252,7 +273,7 @@ export function evaluateConditions(row: CandidateRow, q: CandidateQueryCondition
   }
   if (q.buildingType !== undefined) {
     if (row.setBuildingTypes.length === 0) missing.push("buildingType");
-    else row.setBuildingTypes.some((t) => containsMatch(t, q.buildingType!)) ? matched.push("buildingType") : unmatched.push("buildingType");
+    else buildingTypeMatches(row.setBuildingTypes, q.buildingType) ? matched.push("buildingType") : unmatched.push("buildingType");
   }
 
   return { matched, unmatched, missing };
@@ -270,6 +291,8 @@ function neighborGapBetween(sorted: number[], rowThickness: number, target: numb
 function toCandidateResult(row: CandidateRow, matchType: MatchType, state: ConditionState, neighborGap: number | null): CandidateResult {
   return {
     candidateId: row.rowId,
+    recommendPriority: row.recommendPriority ?? null,
+    calculationMode: row.calculationMode ?? null,
     matchType,
     neighborGap,
     matchedConditions: state.matched,
@@ -306,26 +329,34 @@ function toCandidateResult(row: CandidateRow, matchType: MatchType, state: Condi
  * 候选排序器（按查询条件构造，保持纯函数可测试）：
  * 1. EXACT 优先于 NEIGHBOR；
  * 2. 命中条件数降序；
- * 3. 提供 targetK 时按模式距离升序：
+ * 3. 知识库 recommendPriority 降序（大值优先；未配置置底，两者都未配置时不参与比较）；
+ * 4. 提供 targetK 时按模式距离升序：
  *    - MAX_LIMIT：targetK - kValue 升序（甲方规则：满足 K ≤ 目标且最接近上限者优先）；
  *    - MIN_LIMIT：kValue - targetK 升序（最接近下限者优先）；
  *    - APPROX / EXACT：|kValue - targetK| 升序（最接近目标者优先）；
- * 4. 无 targetK 时跳过该层，维持厚度升序 → 集 priority → 集版本降序的原有排序。
+ * 5. 无 targetK 时跳过该层，维持厚度升序 → 集 priority → 集版本降序的原有排序。
+ *
+ * 排序只在硬约束筛选后进行：不满足 K / 最低厚度 / 来源资格的候选不允许因优先级高而留在列表里。
  */
 export function buildCandidateSorter(q: CandidateQueryConditions) {
   const typeRank = (m: MatchType) => (m === "EXACT" ? 0 : 1);
   const lookup = normalizeThermalLookupQuery(q);
-  return (a: CandidateResult, b: CandidateResult): number => (
-    typeRank(a.matchType) - typeRank(b.matchType) ||
-    b.matchedConditions.length - a.matchedConditions.length ||
-    (lookup.metric !== undefined && lookup.targetValue !== undefined
-      ? metricRankingGap(getCandidateMetricValue(a.result, lookup.metric)!, lookup.targetValue, lookup.mode)
-        - metricRankingGap(getCandidateMetricValue(b.result, lookup.metric)!, lookup.targetValue, lookup.mode)
-      : 0) ||
-    a.result.thicknessMm - b.result.thicknessMm ||
-    a.set.priority - b.set.priority ||
-    b.set.version - a.set.version
-  );
+  return (a: CandidateResult, b: CandidateResult): number => {
+    // 双方都配置了优先级时，甲方规则是「同优先级按厚度升序」，
+    // 因此跳过遗留的「K 距离最接近优先」层；任一方未配置则保留旧层，
+    // 保证参考库尚未配置优先级时排序结果与接入前完全一致。
+    const bothPrioritized = normalizedPriority(a) !== null && normalizedPriority(b) !== null;
+    return typeRank(a.matchType) - typeRank(b.matchType) ||
+      b.matchedConditions.length - a.matchedConditions.length ||
+      comparePriorityDescNullLast(a, b) ||
+      (!bothPrioritized && lookup.metric !== undefined && lookup.targetValue !== undefined
+        ? metricRankingGap(getCandidateMetricValue(a.result, lookup.metric)!, lookup.targetValue, lookup.mode)
+          - metricRankingGap(getCandidateMetricValue(b.result, lookup.metric)!, lookup.targetValue, lookup.mode)
+        : 0) ||
+      a.result.thicknessMm - b.result.thicknessMm ||
+      a.set.priority - b.set.priority ||
+      b.set.version - a.set.version;
+  };
 }
 
 /**
@@ -355,6 +386,7 @@ export function matchThermalCandidates(rows: CandidateRow[], q: CandidateQueryCo
     const hasExactThickness = group.some((r) => thicknessMatches(r, q));
 
     for (const row of group) {
+      if (q.calculationMode && row.calculationMode !== q.calculationMode) continue;
       // 数据可用性汇总（用于全局缺失标注）
       if (q.substrateThickness !== undefined && row.substrateThickness !== null) rowsWithData.add("substrateThickness");
       if (q.buildingType !== undefined && row.setBuildingTypes.length > 0) rowsWithData.add("buildingType");

@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { projects, thermalStandardLimits } from "../../db/schema.js";
+import { projects, regions, regionStandardTexts, thermalStandardLimits } from "../../db/schema.js";
 import { publishedReferenceConditions } from "../construction/construction-structure.service.js";
 import { loadThermalQueryDictionary } from "../thermal/thermal-query-dictionary.service.js";
 import { resolveQueryEntities } from "../thermal/thermal-entity-resolver.js";
@@ -20,8 +20,8 @@ export async function resolveComplianceRead(ctx: ReferenceReadContext) {
   };
   if (conversation.projectId !== ctx.conversation.projectId) return reply("UNAVAILABLE", "会话所属项目已变化，请重新核验。");
   const dictionary = await loadThermalQueryDictionary(ctx.app.db);
-  if (dictionary.hasPublishedLimits === false)
-    return reply("UNAVAILABLE", "当前没有已发布且生效的正式标准限值，无法核验该方案是否达标，也不能作所有地区通用的合规承诺。技术参考与正式合规结论需要区分。");
+  // 限值表可能是空的：不在这里提前返回，交给下面统一解析地区/建筑类型后，
+  // 由「限值缺失但地区标准存在」的分支给出标准名称，避免客户以为什么都查不到。
   const project = conversation.projectId ? (await ctx.app.db.select().from(projects).where(eq(projects.id, conversation.projectId)).limit(1))[0] : null;
   const lookup = ctx.taskState?.lastReferenceLookup;
   const history = lookup?.projectId === conversation.projectId && !lookup.candidateResultInvalid ? lookup.query : undefined;
@@ -34,12 +34,44 @@ export async function resolveComplianceRead(ctx: ReferenceReadContext) {
   const scopeIssue = explicit.unresolved?.find(item => ["regionCode", "buildingType", "structureType", "standardLimitId"].includes(item.field));
   if (scopeIssue) return reply("NEEDS_INPUT", scopeIssue.reason, { field: scopeIssue.field });
   if (explicit.regionCode && explicit.regionCode !== base.regionCode && !explicit.standardLimitId) query.standardLimitId = undefined;
+  /**
+   * 字典解析对口语地名不稳（「杭州市」常解析不出来），这里直接用城市表匹配一次。
+   * 只在合规这条链上补，避免影响选型侧已有的解析结果。
+   */
+  if (!query.regionCode) {
+    const matched = await regionFromMessage(ctx.app.db, ctx.userMessage ?? "");
+    if (matched) query.regionCode = matched.code;
+  }
+  if (!query.buildingType) {
+    const matchedType = buildingTypeFromMessage(ctx.userMessage ?? "");
+    if (matchedType) query.buildingType = matchedType;
+  }
   if (!query.regionCode && project?.region) return reply("UNAVAILABLE", "当前项目地区没有可核验的正式标准地区映射，无法判定合规。");
   if (!query.regionCode) return reply("NEEDS_INPUT", "项目或构造适用哪个地区？", { field: "regionCode" });
   if (!query.buildingType) return reply("NEEDS_INPUT", "该项目是什么建筑类型？", { field: "buildingType" });
   const limits = await ctx.app.db.select().from(thermalStandardLimits).where(and(eq(thermalStandardLimits.regionCode, query.regionCode),
     ...(query.standardLimitId ? [eq(thermalStandardLimits.id, query.standardLimitId)] : []), ...publishedReferenceConditions(thermalStandardLimits)));
-  if (!limits.length) return reply("UNAVAILABLE", "当前没有该地区已发布且生效的适用标准限值，无法判定合规。");
+  if (!limits.length) {
+    /**
+     * 限值表还没录入时，也要把「该地区执行哪个标准」告诉客户——
+     * 只说「没有限值」会让人以为系统什么都查不到，实际上标准名称和编号是有的。
+     */
+    const regionRows = await ctx.app.db.select({ id: regions.id, name: regions.name, climateZoneCode: regions.climateZoneCode })
+      .from(regions).where(eq(regions.code, query.regionCode));
+    const region = regionRows[0];
+    // building_type 是枚举列，直接在 SQL 里比会触发重载冲突；取该地区全部文本再按类型筛
+    const texts = region
+      ? await ctx.app.db.select().from(regionStandardTexts).where(eq(regionStandardTexts.regionId, region.id))
+      : [];
+    const named = texts.find(text => text.buildingType === query.buildingType && (text.standardText ?? "").trim())
+      ?.standardText?.trim();
+    if (named) {
+      return reply("UNAVAILABLE",
+        `${named}。不过这份标准的传热系数限值还没有录入系统，暂时给不出具体数值，需要按标准原文核对。`,
+        { regionCode: query.regionCode, buildingType: query.buildingType, climateZoneCode: region?.climateZoneCode ?? null });
+    }
+    return reply("UNAVAILABLE", "当前没有该地区已发布且生效的适用标准限值，无法判定合规。");
+  }
   const scoped = await Promise.all(limits.map(limit => resolveScopedThermalStandard(ctx.app.db, { ...query, standardLimitId: limit.id })));
   const applicable = scoped.flatMap(result => result.limit ? [result.limit] : []);
   if (!applicable.length) {
@@ -67,4 +99,27 @@ export async function resolveComplianceRead(ctx: ReferenceReadContext) {
   return reply("CHECKED", answer, { compliant, kValue, limitKValue: limit.limitKValue, standardLimitId: limit.id, candidateId, parameterSource,
     scope: { regionCode: query.regionCode, buildingType: query.buildingType, structureType: query.structureType } },
     [{ documentId: limit.sourceDocumentId, title: limit.basisName, basisCode: limit.basisCode, clauseRef: limit.clauseRef, version: limit.version }]);
+}
+
+/** 从原话里按城市表匹配唯一地区；多个城市命中时不猜。 */
+async function regionFromMessage(db: ReferenceReadContext["app"]["db"], message: string) {
+  if (!message.trim()) return null;
+  const rows = await db.select({
+    code: regions.code,
+    name: regions.name,
+    shortName: regions.shortName,
+    aliases: regions.aliases
+  }).from(regions).where(eq(regions.status, "PUBLISHED"));
+  const hits = rows.filter(row => [row.name, row.shortName, ...(row.aliases ?? [])]
+    .some(name => Boolean(name && name.length >= 2 && message.includes(name))));
+  const codes = [...new Set(hits.map(row => row.code))];
+  return codes.length === 1 ? hits.find(row => row.code === codes[0]) ?? null : null;
+}
+
+/** 只认「居住/住宅」与「公共建筑」两类；同时出现时不猜。 */
+function buildingTypeFromMessage(message: string): "RESIDENTIAL" | "PUBLIC" | null {
+  const residential = /居住|住宅|民用住宅|住家/.test(message);
+  const publicBuilding = /公共建筑|公建|办公|学校|医院|商场|商业建筑/.test(message);
+  if (residential === publicBuilding) return null;
+  return residential ? "RESIDENTIAL" : "PUBLIC";
 }

@@ -40,7 +40,9 @@ export function buildProductParameterFocus(facts: ProductAnswerFacts, field?: Pr
 }
 export function resolveProductParameterFocus(saved: unknown, current: ProductParameterFocus, field?: ProductParameterKey | null) {
   const parsed = parseProductParameterFocus(saved);
-  if (!parsed?.length) return { error: "上轮没有明确指向某个参数。你想按导热系数、修正系数还是厚度查看其他产品？" };
+  if (!parsed?.length) return { error: field
+    ? `你想按${{ LAMBDA: "导热系数", CORRECTION: "修正系数", THICKNESS: "厚度" }[field]}找其他产品。不过刚才还没列出具体数值，先查看这项参数后，就能继续按它比较。`
+    : "刚才还没列出具体参数。你想按导热系数、修正系数还是厚度查看其他产品？" };
   const selected = parsed.filter(value => field == null || value.field === field);
   if (!selected.length) return { error: "上轮尚未展示这个参数，先查一下对应参数再继续。" };
   if (selected.some(old => !current.some(now => now.sourceKey === old.sourceKey && now.entityId === old.entityId
@@ -50,7 +52,7 @@ export function resolveProductParameterFocus(saved: unknown, current: ProductPar
   if (new Set(values.map(value => value.field)).size > 1)
     return { error: "刚才列了多个参数，你想按导热系数、修正系数还是厚度找？" };
   if (new Set(values.map(value => value.scope)).size > 1)
-    return { error: "刚才同时展示了目录参数和原表材料层参数，你想按哪一种口径找其他产品？" };
+    return { error: `刚才有整块板的参数，也有板里某一材料层的参数，不能混着比较。你想按哪款板的${{ LAMBDA: "导热系数", CORRECTION: "修正系数", THICKNESS: "厚度" }[values[0]!.field]}继续找？直接说产品名就行。` };
   return { values, selected };
 }
 export function parameterComparisonMatches(value: number, reference: number, comparison: "READ" | "EXACT" | "LT" | "LTE" | "GT" | "GTE") {

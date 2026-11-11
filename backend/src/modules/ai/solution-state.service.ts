@@ -1,7 +1,8 @@
+import { customerCandidateName, customerName } from "../../shared/customer-display.js";
 import { publishedConstructionLayersStillCurrent } from "./published-construction-layers.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { and, eq, isNull } from "drizzle-orm";
-import { aiConversationStates, aiConversations, projects, solutionStates, solutionSnapshots, thermalCalcRecords, constructionSchemes, insulationSystems, catalogProducts, productSpecs } from "../../db/schema.js";
+import { aiConversationStates, aiConversations, projects, users, solutionStates, solutionSnapshots, thermalCalcRecords, constructionSchemes, insulationSystems, catalogProducts, productSpecs } from "../../db/schema.js";
 import { parseConversationTaskState, type LastReferenceLookup, type ConversationTaskState } from "./conversation-task.js";
 import type { DbExecutor } from "../../db/client.js";
 import type { AuthUser } from "../../shared/auth-user.js";
@@ -300,12 +301,13 @@ export async function actOnSolution(ctx: SolutionContext, stateId: string, actio
           objectKey: page.pageImageObjectKey, renderModel: model });
       }
       const [project] = state.projectId ? await tx.select().from(projects).where(eq(projects.id, state.projectId)).limit(1) : [];
+      const [confirmedUser] = await tx.select({ displayName: users.displayName }).from(users).where(eq(users.id, ctx.user.id)).limit(1);
       [snapshot] = await tx.insert(solutionSnapshots).values({ solutionStateId: state.id, conversationId: state.conversationId,
         userId: state.userId, projectId: state.projectId, confirmedBy: ctx.user.id,
-        payload: { schemaVersion: 1, queryStateSnapshot: payload.queryStateSnapshot, conditionsSnapshot: payload.conditions,
+        payload: { schemaVersion: 1, confirmedByName: customerName(confirmedUser?.displayName), queryStateSnapshot: payload.queryStateSnapshot, conditionsSnapshot: payload.conditions,
           preferencesSnapshot: payload.preferences, candidates, alternatives, referencePages,
-          warnings: [...new Set(payload.conflicts.map(conflict => `${conflict.candidateId}：${conflict.message}`)), ...candidates.filter(candidate => candidate.sourcePageId && !candidate.sourcePageLabel).map(() => "来源未提供已核验印刷页码"),
-            ...alternatives.filter(candidate => candidate.sourcePageId && !referencePages.some(page => page.sourcePageId === candidate.sourcePageId)).map(candidate => `${candidate.candidateId}：备选来源已失效，保留当时值，无法冻结当前来源表格`)],
+          warnings: [...new Set(payload.conflicts.map(conflict => `${customerCandidateName(payload.candidates.find(item => item.candidate.candidateId === conflict.candidateId)?.candidate ?? {})}：${conflict.message}`)), ...candidates.filter(candidate => candidate.sourcePageId && !candidate.sourcePageLabel).map(() => "来源未提供已核验印刷页码"),
+            ...alternatives.filter(candidate => candidate.sourcePageId && !referencePages.some(page => page.sourcePageId === candidate.sourcePageId)).map(candidate => `${customerCandidateName(candidate)}：备选来源已失效，保留当时值，无法保存来源表格`)],
           projectSnapshot: project ? structuredClone(project) : null, selectedCandidateIds: payload.selectedCandidateIds,
           finalCandidateIds: payload.finalCandidateIds, recommendedCandidateIds: payload.recommendedCandidateIds } }).returning();
       stage = "CONFIRMED";

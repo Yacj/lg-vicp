@@ -219,7 +219,16 @@ describe("客户热工表回归", () => {
     correctionFactor
   });
 
-  it("整体计算复现 K 与总热阻", () => {
+  const layerR = (outcome: ReturnType<typeof calculateThermal>, order: number): number => {
+    const step = outcome.steps.find((item) => item.key === `layer_${order}` || item.key === `product_${order}`);
+    expect(step, `缺少第 ${order} 层步骤`).toBeDefined();
+    return step!.value;
+  };
+  const layerRSum = (outcome: ReturnType<typeof calculateThermal>): number => outcome.steps
+    .filter((item) => /^(?:layer|product)_\d+$/.test(item.key))
+    .reduce((sum, item) => sum + item.value, 0);
+
+  it("整体计算复现 K 与总热阻（逐格对齐 Excel 左例）", () => {
     const outcome = calculateThermal({
       mode: "EQUIVALENT",
       rules: sheetRules,
@@ -234,11 +243,23 @@ describe("客户热工表回归", () => {
       equivalentParams: { conductivity: 0.005, correctionFactor: 1.25 }
     });
     expect(outcome.valid).toBe(true);
-    expect(outcome.totalResistance).toBeCloseTo(4.306822098, 6);
-    expect(outcome.kValue).toBeCloseTo(0.2321897625, 6);
+    // 逐层热阻对应表格 F3–F10，任一层换算错都会先在这里暴露。
+    expect(layerR(outcome, 1)).toBeCloseTo(0.022988505747126436, 12);
+    expect(layerR(outcome, 2)).toBeCloseTo(0.10695187165775401, 12);
+    expect(layerR(outcome, 3)).toBeCloseTo(0.016129032258064516, 12);
+    expect(layerR(outcome, 4)).toBeCloseTo(0.005376344086021505, 12);
+    expect(layerR(outcome, 5)).toBeCloseTo(4, 12);
+    expect(layerR(outcome, 6)).toBeCloseTo(0.005376344086021505, 12);
+    // 表格 F11「墙体各层之和」= ΣR（不含内外表面换热阻）
+    expect(layerRSum(outcome)).toBeCloseTo(4.156822097834988, 10);
+    expect(outcome.productResistance).toBeCloseTo(4, 12);
+    expect(outcome.productResistanceScope).toBe("PRODUCT_EQUIVALENT_TOTAL");
+    // 表格 F12 / F13
+    expect(outcome.totalResistance).toBeCloseTo(4.3068220978349885, 12);
+    expect(outcome.kValue).toBeCloseTo(0.23218976249394965, 12);
   });
 
-  it("分层计算复现 K 与总热阻", () => {
+  it("分层计算复现 K 与总热阻（逐格对齐 Excel 右例）", () => {
     const outcome = calculateThermal({
       mode: "LAYERED",
       rules: sheetRules,
@@ -247,14 +268,43 @@ describe("客户热工表回归", () => {
         fixed("钢筋混凝土", 2, 200, 1.87, 1, "BASE_LAYER"),
         fixed("找平层", 3, 15, 0.93, 1),
         fixed("粘结砂浆", 4, 5, 0.93, 1),
-        fixed("包裹浆料", 5, 10, 0.08, 1.25),
+        fixed("包覆浆料", 5, 10, 0.08, 1.25),
         fixed("真空绝热板", 6, 15, 0.0025, 1.25, "PRODUCT_LAYER"),
-        fixed("包裹浆料", 7, 10, 0.08, 1.25),
+        fixed("包覆浆料", 7, 10, 0.08, 1.25),
         fixed("抹面胶浆", 8, 5, 0.93, 1)
       ]
     });
     expect(outcome.valid).toBe(true);
-    expect(outcome.totalResistance).toBeCloseTo(5.306822098, 6);
-    expect(outcome.kValue).toBeCloseTo(0.1884366918, 6);
+    // 表格 O3–O10：包覆各 0.1，芯材 4.8
+    expect(layerR(outcome, 5)).toBeCloseTo(0.1, 12);
+    expect(layerR(outcome, 6)).toBeCloseTo(4.8, 12);
+    expect(layerR(outcome, 7)).toBeCloseTo(0.1, 12);
+    expect(layerR(outcome, 8)).toBeCloseTo(0.005376344086021505, 12);
+    // 表格 L11「墙体各层之和」= ΣR
+    expect(layerRSum(outcome)).toBeCloseTo(5.156822097834988, 10);
+    // 口径锁定：产品层热阻只含 PRODUCT_LAYER 行（芯材 4.8），
+    // 甲方表的「产品整体 R」= 5.0（0.1 + 4.8 + 0.1）。这是已知且待甲方确认的差异，
+    // 任何一边被静默改动，这里都应该先失败。
+    expect(outcome.productResistance).toBeCloseTo(4.8, 12);
+    expect(outcome.productResistanceScope).toBe("PRODUCT_LAYER_ROWS_ONLY");
+    // 表格 O12 / O13
+    expect(outcome.totalResistance).toBeCloseTo(5.3068220978349885, 12);
+    expect(outcome.kValue).toBeCloseTo(0.18843669178357564, 12);
+  });
+
+  it("分层法产品层热阻不等于产品整体热阻（4.8 与 5.0 的差额来自包覆子层）", () => {
+    const outcome = calculateThermal({
+      mode: "LAYERED",
+      rules: sheetRules,
+      layers: [
+        fixed("包覆浆料", 1, 10, 0.08, 1.25),
+        fixed("真空绝热板", 2, 15, 0.0025, 1.25, "PRODUCT_LAYER"),
+        fixed("包覆浆料", 3, 10, 0.08, 1.25)
+      ]
+    });
+    expect(outcome.productResistance).toBeCloseTo(4.8, 12);
+    // 三层相加即为甲方表的产品整体热阻 5.0
+    expect(layerRSum(outcome)).toBeCloseTo(5, 12);
+    expect((outcome.totalResistance ?? 0) - layerRSum(outcome)).toBeCloseTo(0.15, 12);
   });
 });

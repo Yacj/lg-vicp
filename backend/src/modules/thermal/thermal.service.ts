@@ -7,6 +7,7 @@ import { env } from "../../config/env.js";
 import {
   constructionSchemes,
   files,
+  insulationSystems,
   knowledgeDocumentVersions,
   knowledgeDocuments,
   knowledgePages,
@@ -71,6 +72,9 @@ export interface ThermalSetCreateInput {
   name: string;
   description?: string | null;
   atlasDocumentId?: string | null;
+  /** 文档级推荐配置：这张选用表的口径与优先推荐序（数字越大越推荐） */
+  calculationMode?: "EQUIVALENT" | "LAYERED" | null;
+  recommendPriority?: number | null;
   changeNote?: string | null;
   evidenceSource?: string | null;
   evidenceRef?: string | null;
@@ -118,6 +122,8 @@ export async function createThermalSet(
       name: input.name,
       description: input.description,
       atlasDocumentId: input.atlasDocumentId,
+      calculationMode: input.calculationMode ?? null,
+      recommendPriority: input.recommendPriority ?? null,
       evidenceSource: input.evidenceSource,
       evidenceRef: input.evidenceRef,
       evidenceLevel: input.evidenceLevel,
@@ -144,12 +150,26 @@ export async function updateThermalSet(
   const meta = SET_META();
   const [existing] = await app.db.select().from(thermalReferenceSets).where(eq(thermalReferenceSets.id, id)).limit(1);
   if (!existing) throw new ThermalError("THERMAL_ENTITY_NOT_FOUND", "图集热工参考集不存在");
-  assertThermalReferenceSetEditable(existing);
+  /**
+   * 分权：`calculationMode` / `recommendPriority` 是对已入库图集的**标注**，
+   * 不是图集原文数据——客户要在已发布的选用表上标「当量/分层 + 优先推荐」，
+   * 若强制新版本迭代，这个配置在真实数据上永远用不上。
+   * 因此：仅改标注字段时，已发布集也允许保存（审计留痕）；改名称/证据等原文属性仍只允许草稿。
+   * 已停用的集一律只读。
+   */
+  const isAnnotationOnly = Object.keys(input).every(key =>
+    key === "calculationMode" || key === "recommendPriority" || key === "changeNote");
+  if (existing.status === "DISABLED") {
+    throw new ThermalError("THERMAL_SET_LOCKED", "已停用的参考集只读");
+  }
+  if (!isAnnotationOnly) assertThermalReferenceSetEditable(existing);
   return app.db.transaction(async (tx) => {
     const [updated] = await tx.update(thermalReferenceSets).set({
       name: input.name ?? existing.name,
       description: input.description === undefined ? existing.description : input.description,
       atlasDocumentId: input.atlasDocumentId === undefined ? existing.atlasDocumentId : input.atlasDocumentId,
+      calculationMode: input.calculationMode === undefined ? existing.calculationMode : input.calculationMode,
+      recommendPriority: input.recommendPriority === undefined ? existing.recommendPriority : input.recommendPriority,
       evidenceSource: input.evidenceSource === undefined ? existing.evidenceSource : input.evidenceSource,
       evidenceRef: input.evidenceRef === undefined ? existing.evidenceRef : input.evidenceRef,
       evidenceLevel: input.evidenceLevel === undefined ? existing.evidenceLevel : input.evidenceLevel,
@@ -207,6 +227,10 @@ export interface ThermalRowInput {
   sourcePageId?: string | null;
   sourcePageLabel?: string | null;
   sortOrder?: number;
+  /** 记录设置：计算方式 / 推荐优先级 / 页次核验（不参与公式，但决定排序与口径） */
+  calculationMode?: "EQUIVALENT" | "LAYERED" | null;
+  recommendPriority?: number | null;
+  pageLabelVerified?: boolean;
 }
 
 /** 引用的构造方案/产品规格必须已发布且生效（禁止引用草稿/已停用/失效数据） */
@@ -253,21 +277,118 @@ async function requireEditableSet(app: FastifyInstance, setId: string) {
   return set;
 }
 
+/**
+ * 批量维护记录设置（计算方式 / 推荐优先级 / 页次核验）。
+ *
+ * 只允许改这三项：批量操作最容易误伤的数值、来源、厚度一律不在可改范围，
+ * 想改数值必须逐条走单行更新接口，保证一次误操作不会污染整集数据。
+ */
+export async function batchUpdateRowSettings(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  actor: AuthUser,
+  input: {
+    ids: string[];
+    calculationMode?: "EQUIVALENT" | "LAYERED" | null;
+    recommendPriority?: number | null;
+    pageLabelVerified?: boolean;
+  }
+) {
+  const rows = await app.db.select({
+    id: thermalReferenceRows.id,
+    setId: thermalReferenceRows.setId,
+    calculationMode: thermalReferenceRows.calculationMode,
+    recommendPriority: thermalReferenceRows.recommendPriority,
+    pageLabelVerified: thermalReferenceRows.pageLabelVerified
+  }).from(thermalReferenceRows).where(inArray(thermalReferenceRows.id, input.ids));
+
+  if (rows.length !== input.ids.length) {
+    const found = new Set(rows.map(row => row.id));
+    const missing = input.ids.filter(id => !found.has(id));
+    throw new ThermalError("THERMAL_ENTITY_NOT_FOUND", `有 ${missing.length} 条记录不存在或已被删除`);
+  }
+  // 涉及多个集时逐个校验：已停用的集整批拒绝（避免半批成功）。
+  // 已发布集允许改这三项标注——它们不参与公式，改了不会让图集原文失真；数值/K 值仍只能逐条走单行接口。
+  for (const setId of new Set(rows.map(row => row.setId))) {
+    const [set] = await app.db.select({
+      status: thermalReferenceSets.status,
+      name: thermalReferenceSets.name
+    }).from(thermalReferenceSets).where(eq(thermalReferenceSets.id, setId)).limit(1);
+    if (!set) throw new ThermalError("THERMAL_ENTITY_NOT_FOUND", "图集热工参考集不存在");
+    if (set.status === "DISABLED") {
+      throw new ThermalError("THERMAL_SET_LOCKED", `参考集「${set.name}」已停用，不允许修改设置`);
+    }
+  }
+
+  const patch: Record<string, unknown> = { updatedById: actor.id, updatedAt: new Date() };
+  if (input.calculationMode !== undefined) patch.calculationMode = input.calculationMode;
+  if (input.recommendPriority !== undefined) patch.recommendPriority = input.recommendPriority;
+  if (input.pageLabelVerified !== undefined) patch.pageLabelVerified = input.pageLabelVerified;
+
+  return app.db.transaction(async (tx) => {
+    const updated = await tx.update(thermalReferenceRows).set(patch)
+      .where(inArray(thermalReferenceRows.id, input.ids))
+      .returning({ id: thermalReferenceRows.id });
+    await writeAuditLog({
+      db: tx, request, actor,
+      action: AUDIT_ACTIONS.MD_ENTITY_UPDATED, targetType: "thermal_reference_row", targetId: rows[0]!.id,
+      beforeJson: { batchSize: rows.length, sample: rows.slice(0, 3) },
+      afterJson: {
+        batchSize: updated.length,
+        calculationMode: input.calculationMode ?? undefined,
+        recommendPriority: input.recommendPriority ?? undefined,
+        pageLabelVerified: input.pageLabelVerified ?? undefined
+      }
+    });
+    return { updated: updated.length };
+  });
+}
+
 export async function listThermalRows(
   app: FastifyInstance,
   setId: string,
-  query: { page: number; pageSize: number; schemeId?: string }
+  query: {
+    page: number; pageSize: number; schemeId?: string;
+    keyword?: string; calculationMode?: "EQUIVALENT" | "LAYERED";
+  }
 ) {
   const { skip, take } = getPagination(query.page, query.pageSize);
+  const keyword = query.keyword?.trim();
   const where = and(
     eq(thermalReferenceRows.setId, setId),
-    query.schemeId ? eq(thermalReferenceRows.schemeId, query.schemeId) : undefined
+    query.schemeId ? eq(thermalReferenceRows.schemeId, query.schemeId) : undefined,
+    query.calculationMode ? eq(thermalReferenceRows.calculationMode, query.calculationMode) : undefined,
+    // 关键字命中「构造编号 / 体系名」：B 端维护时用户记的是编号，不是 uuid
+    keyword
+      ? or(
+          ilike(constructionSchemes.schemeCode, `%${keyword}%`),
+          ilike(constructionSchemes.name, `%${keyword}%`),
+          ilike(insulationSystems.name, `%${keyword}%`)
+        )
+      : undefined
   );
-  const [items, [totalRow]] = await Promise.all([
-    app.db.select().from(thermalReferenceRows).where(where)
-      .orderBy(thermalReferenceRows.schemeId, thermalReferenceRows.thicknessMm).offset(skip).limit(take),
-    app.db.select({ value: count() }).from(thermalReferenceRows).where(where)
+  // 编号与体系名必须随行返回，否则前端只能显示 uuid，无法核对
+  const joined = () => app.db
+    .select({
+      row: thermalReferenceRows,
+      schemeCode: constructionSchemes.schemeCode,
+      schemeName: constructionSchemes.name,
+      systemName: insulationSystems.name
+    })
+    .from(thermalReferenceRows)
+    .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
+    .innerJoin(insulationSystems, eq(insulationSystems.id, constructionSchemes.systemId));
+  const [rows, [totalRow]] = await Promise.all([
+    joined().where(where)
+      .orderBy(constructionSchemes.schemeCode, thermalReferenceRows.thicknessMm)
+      .offset(skip).limit(take),
+    app.db.select({ value: count() })
+      .from(thermalReferenceRows)
+      .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
+      .innerJoin(insulationSystems, eq(insulationSystems.id, constructionSchemes.systemId))
+      .where(where)
   ]);
+  const items = rows.map(({ row, ...extra }) => ({ ...row, ...extra }));
   return { items, total: totalRow?.value ?? 0, page: query.page, pageSize: query.pageSize };
 }
 
@@ -350,6 +471,9 @@ export async function updateThermalRow(
         sourcePageLabel: source.sourcePageLabel
       } : input.sourcePageLabel !== undefined ? { sourcePageLabel: input.sourcePageLabel } : {}),
       ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+      ...(input.calculationMode !== undefined ? { calculationMode: input.calculationMode } : {}),
+      ...(input.recommendPriority !== undefined ? { recommendPriority: input.recommendPriority } : {}),
+      ...(input.pageLabelVerified !== undefined ? { pageLabelVerified: input.pageLabelVerified } : {}),
       updatedById: actor.id,
       updatedAt: new Date()
     }).where(eq(thermalReferenceRows.id, id)).returning();

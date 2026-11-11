@@ -34,6 +34,20 @@ const semantic = (constraints: SemanticQuery["constraints"], queryMode: Semantic
 const entity = (field: any, entityText: string, evidence = entityText, operation: any = "SET"): SemanticQuery["constraints"][number] => ({ type: "ENTITY", field, entityText, evidence, operation, resolvedText: null, metric: null, operator: null, value: null, hard: true, confidence: .99 });
 
 describe("确认图集只读事实（人工源图Fixture，非真实模型或DB）", () => {
+  it("旧确认屋面完整标签只读投影坡平/正倒置，未知标签和v2缺属性不猜", () => {
+    const data: PageRecognitionResult = { fullText: "", pageTitle: "建筑屋面热工计算参考选用表（III型VICP屋面保温系统）", systems:
+      ["平屋面（正置，级防水）", "平屋面（倒置，级防水）", "坡屋面（正置，级防水）", "女儿墙（正置）"].map(systemName => ({
+        systemName, baseMaterial: "钢筋混凝土", baseThicknessMm: 120, options: [{ thicknessMm: 25, kValue: .4 }] })) };
+    const snapshot = { page: { id: "legacy-roof", versionId: "version" }, data, model: buildKnowledgePageRenderModel("legacy-roof", data)! };
+    const before = structuredClone(data);
+    expect(queryConfirmedPageFacts([snapshot], query({ applicationPart: "ROOF", roofForm: "FLAT", substrateThickness: 120, thicknessMm: 25 }))).toHaveLength(2);
+    expect(queryConfirmedPageFacts([snapshot], query({ roofForm: "FLAT", placement: "UPRIGHT" }))).toHaveLength(1);
+    expect(queryConfirmedPageFacts([snapshot], query({ roofForm: "SLOPED" }))).toHaveLength(1);
+    expect(queryConfirmedPageFacts([snapshot], query({ waterproofGrade: "I级防水" }))).toHaveLength(0);
+    expect(data).toEqual(before);
+    data.schemaVersion = 2; snapshot.model = buildKnowledgePageRenderModel("legacy-roof", data)!;
+    expect(queryConfirmedPageFacts([snapshot], query({ roofForm: "FLAT" }))).toHaveLength(0);
+  });
   it("旧确认表只按明确正式表名只读定位部位，v2缺部位不猜且源JSON不变", () => {
     const data: PageRecognitionResult = { fullText: "", pageTitle: "建筑外墙热工计算参考选用表（III型VICP薄抹灰外保温系统）", systems: [{ constructionCode: "A3-2", specClass: "III", options: [{ thicknessMm: 45, kValue: .294, totalThermalResistance: 3.398 }] }] };
     const snapshot = { page: { id: "legacy", versionId: "version", pageLabel: "5" }, data, model: buildKnowledgePageRenderModel("legacy", data)! };

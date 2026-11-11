@@ -17,6 +17,7 @@ export interface DomainTurnDecision {
   policyReason?: string;
   /** Backend字段校验失败的位置；仅用于限定只读字段复核范围，不来自模型。 */
   queryValidationFields?: string[];
+  queryValidationDetails?: Array<{ field: string; reason: string }>;
   /** 新AI指标查询采用V2，模型与客户端不能指定旧合同以放宽边界。 */
   queryContractVersion?: 1 | 2;
   /** 仅服务器绑定的只读查询证据，原用户消息及副作用授权仍独立。 */
@@ -26,7 +27,11 @@ export interface DomainTurnDecision {
   queryCurrentMessageId?: string;
   /** 续问产品身份只绑定服务器核验的紧邻产品读取记录。 */
   productContextMessageId?: string;
+  /** 紧邻用户原话中的唯一产品名称，只供只读指代，Service独立回读。 */
+  productSubjectContext?: import("./product-subject-context.js").ProductSubjectBinding;
   productReadContext?: { query: NonNullable<DomainTurnSemantic["productQuery"]>; parameterFocus?: unknown; createdAt: string };
+  /** 产品错名的只读提示；保留原词，确认后重新读取当前可访问资料。 */
+  productNameSuggestions?: { query: NonNullable<DomainTurnSemantic["productQuery"]>; options: string[] };
   parameterContextMessageId?: string;
   parameterReadContext?: { query: import("./product-parameter-query.js").ProductParameterQuery;
     diagnostics: import("./product-parameter-diagnostics.js").ParameterDiagnostics; createdAt: string };
@@ -37,6 +42,16 @@ export interface DomainTurnDecision {
   /** Backend依据实际读取历史绑定，不来自模型；仍需当前来源/Revision校验。 */
   referenceFocusIds?: string[];
   queryBase?: import("../thermal/thermal-query-state.js").ThermalQueryState;
+  guidanceContext?: import("./consultation-guidance.js").GuidanceContext;
+  nameSuggestion?: import("./consultation-name.js").NameSuggestion;
+  /** 仅由本人当前会话的名称建议及封闭确认回执绑定，不来自模型。 */
+  nameBindings?: import("./consultation-name.js").NameBinding[];
+  adjustmentBaseline?: import("./conversation-task.js").ReferenceLookupCandidate;
+  /** Backend独立复核的查看报告入口请求；不授予生成权限。 */
+  reportPreparation?: boolean;
+  /** 本轮独立整句授权复核通过，仅可整理参考PDF，不能创建正式方案/确认快照。 */
+  referenceReportAuthorization?: { userId: string; conversationId: string; evidence: string; purpose: "REFERENCE_SCHEME_ONLY" };
+  constructionUse?: import("./construction-use.js").ConstructionUse;
 }
 /** 内部合同构造器不等于授权；模型输出只能经applyDomainPolicy进入执行路径。 */
 export function domainDecision(intent: DomainIntent, evidence: string): DomainTurnDecision {

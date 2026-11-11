@@ -63,6 +63,7 @@ export async function createReport(
   input: CreateReportInput
 ): Promise<QueuedReportResult> {
   const typeDef = resolveReportType(input.reportType);
+  if (typeDef.code === "reference_scheme") throw new ForbiddenError("参考方案报告须从当前对话的已核验资料生成，不能直接提交报告正文。");
   const projectId = input.projectId ?? null;
   assertReportProjectRequirement({ requiresProject: typeDef.requiresProject, projectId });
 

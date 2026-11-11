@@ -21,7 +21,7 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
   it("顶层可见一级含项目管理/产品中心/知识中心/采集/报告/AI 配置/AI 运营/系统（工作台不入库）", () => {
     const tree = buildMenuSeedTree();
     const topVisible = tree.filter((node) => node.visible !== false);
-    expect(topVisible.map((node) => node.name)).toEqual(["项目管理", "产品中心", "知识中心", "采集管理", "报告管理", "AI 配置", "AI 运营", "系统管理"]);
+    expect(topVisible.map((node) => node.name)).toEqual(["项目管理", "产品中心", "知识中心", "采集管理", "公开文库", "报告管理", "AI 配置", "AI 运营", "系统管理"]);
     // AI 对话保留为隐藏路由，不再是可见一级入口
     const aiEntry = tree.find((node) => node.routePath === "/ai");
     expect(aiEntry?.visible).toBe(false);
@@ -76,12 +76,7 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
     expect(parentByRoutePath.get("/products")).toBe(null);
     // 采集管理独立一级
     expect(parentByRoutePath.get("/collection")).toBe(null);
-    expect(parentByRoutePath.get("/collection/manual")).toBe("/collection");
-    expect(parentByRoutePath.get("/collection/dashboard")).toBe("/collection");
-    expect(parentByRoutePath.get("/collection/skills")).toBe("/collection");
-    expect(parentByRoutePath.get("/collection/sources")).toBe("/collection");
-    expect(parentByRoutePath.get("/collection/tasks")).toBe("/collection");
-    expect(parentByRoutePath.get("/collection/records")).toBe("/collection");
+    expect(parentByRoutePath.get("/collection/site")).toBe("/collection");
     // 标准政策并入知识中心/标准规范，热工标准限值一并归入
     expect(parentByRoutePath.get("/knowledge/standards")).toBe("/knowledge");
     expect(parentByRoutePath.get("/standard/documents")).toBe("/knowledge/standards");
@@ -125,7 +120,7 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
     const renames: ReadonlyArray<readonly [string, string]> = [
       ["/masterdata/materials", "保温材料库"],
       ["/masterdata/parameter-versions", "材料性能参数"],
-      ["/thermal/sets", "图集热工参考表"],
+      ["/thermal/sets", "图集档位"],
       ["/nodes/drawings", "节点大样图"],
       ["/comparison/versions", "对比规则"],
       ["/products/comparison", "材料对比"],
@@ -135,12 +130,7 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ["/standard/sources", "标准采集源"],
       ["/knowledge/crawlers", "资料采集源"],
       ["/collection", "采集管理"],
-      ["/collection/manual", "手动采集"],
-      ["/collection/dashboard", "采集看板"],
-      ["/collection/skills", "采集技能"],
-      ["/collection/sources", "自动采集源"],
-      ["/collection/tasks", "采集任务"],
-      ["/collection/records", "采集记录"],
+      ["/collection/site", "网站采集"],
       ["/knowledge/quality", "质量与调试"],
       ["/content/certificates", "企业资质"],
       ["/reports/center", "报告列表"],
@@ -241,20 +231,13 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ...["add", "edit", "run", "remove"].map((action) =>
         [`/knowledge/crawlers/${action}`, `system:knowledge:crawler:${action}`] as const
       ),
-      ["/collection/manual", "system:collection:manual:create"],
-      ["/collection/dashboard", "system:collection:dashboard"],
-      ["/collection/skills", "system:collection:skill:list"],
-      ["/collection/skills/add", "system:collection:skill:create"],
-      ["/collection/skills/edit", "system:collection:skill:update"],
-      ["/collection/sources", "system:collection:auto:list"],
-      ["/collection/sources/add", "system:collection:auto:create"],
-      ["/collection/sources/edit", "system:collection:auto:update"],
-      ["/collection/sources/enable", "system:collection:auto:toggle"],
-      ["/collection/sources/disable", "system:collection:auto:toggle"],
-      ["/collection/tasks", "system:collection:list"],
-      ["/collection/tasks/view", "system:collection:task:view"],
-      ["/collection/tasks/import", "system:collection:task:import"],
-      ["/collection/records", "system:collection:record:list"],
+      ["/collection/site", "system:collection:list"],
+      ["/collection/site/create", "system:collection:auto:create"],
+      ["/collection/site/edit", "system:collection:auto:update"],
+      ["/collection/site/run", "system:collection:manual:create"],
+      ["/collection/site/view", "system:collection:task:view"],
+      ["/collection/site/record", "system:collection:record:list"],
+      ["/collection/site/ai-settings", "system:collection:auto:update"],
       ["/knowledge/search-test", "system:knowledge:search:answer"],
       ["/knowledge/search-test/answer", "system:knowledge:search:answer"],
       ["/knowledge/search-test/eval-add", "system:knowledge:eval:add"],
@@ -266,6 +249,20 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ["/knowledge/parsing-jobs", "system:knowledge:doc:parse"],
       ["/knowledge/search-test/evaluations", "system:knowledge:eval:list"],
       ["/knowledge/debug", "system:knowledge:debug"],
+      // 独立公开文库（system:library:*，与知识库权限码严格分开）
+      ["/library/documents", "system:library:list"],
+      ...["add", "edit", "remove", "publish", "unpublish"].map((action) =>
+        [`/library/documents/${action}`, action === "remove" ? "system:library:remove" as const
+          : action === "add" ? "system:library:add" as const
+            : action === "edit" ? "system:library:edit" as const
+              : "system:library:publish" as const] as const
+      ),
+      ["/library/categories", "system:library:list"],
+      ...["add", "edit", "remove"].map((action) =>
+        [`/library/categories/${action}`, action === "remove" ? "system:library:remove" as const
+          : action === "add" ? "system:library:add" as const
+            : "system:library:edit" as const] as const
+      ),
       // 标准规范（system:standard:*）
       ["/standard/documents", "system:standard:list"],
       ...["add", "edit", "approve", "publish", "remove"].map((action) =>
@@ -284,6 +281,8 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ["/standard/sources/run", "system:standard:run"],
       ["/standard/sources/remove", "system:standard:remove"],
       // 标准限值（热工权限码不变）
+      ["/thermal/record-settings", "system:thermal:list"],
+      ["/construction/thickness-rules", "system:construction:list"],
       ["/thermal/standard-limits", "system:thermal:list"],
       ...["add", "edit", "remove", "approve", "publish"].map((action) =>
         [`/thermal/standard-limits/${action}`, `system:thermal:${action}`] as const
@@ -321,6 +320,19 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ["/ai-ops/feedbacks", "system:ai:feedback:list"],
       ["/ai-ops/feedbacks/handle", "system:ai:feedback:handle"],
       ["/ai-ops/debug", "system:ai:debug:use"],
+      // 采集管理（站点采集 MVP 新增；此前快照漏登记，导致该用例长期失败）
+      ["/collection/site", "system:collection:list"],
+      ["/collection/site/create", "system:collection:auto:create"],
+      ["/collection/site/edit", "system:collection:auto:update"],
+      ["/collection/site/remove", "system:collection:auto:remove"],
+      ["/collection/site/run", "system:collection:manual:create"],
+      ["/collection/site/view", "system:collection:task:view"],
+      ["/collection/site/record", "system:collection:record:list"],
+      ["/collection/site/review", "system:collection:record:review"],
+      // 「删除采集记录」原先与「删除采集任务」共用 /collection/site/remove，
+      // seed 按 routePath upsert 会互相覆盖，故拆为独立路径
+      ["/collection/site/record-remove", "system:collection:record:remove"],
+      ["/collection/site/ai-settings", "system:collection:auto:update"],
       // 系统管理
       ["/system/user", "system:user:list"],
       ["/system/role", "system:role:list"],
@@ -328,6 +340,11 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ["/system/dept", "system:dept:list"],
       ["/system/post", "system:post:list"],
       ["/system/dict", "system:dict:list"],
+      // 地区与标准（V1 新增）：城市主数据与气候区维护
+      ["/system/region", "system:md:region:list"],
+      ...(["add", "edit", "remove", "approve", "publish"] as const).map((action) =>
+        [`/system/region/${action}`, `system:md:region:${action}`] as const
+      ),
       // 企业信息（普通：查看/编辑/资质 CRUD；审核发布按钮隐藏，权限码保留兼容）
       ["/content/profile", "system:md:enterprise:list"],
       ["/content/certificates", "system:md:enterprise:list"],

@@ -2,6 +2,7 @@ import { relations, sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   date,
   foreignKey,
   index,
@@ -112,8 +113,12 @@ export const projectAiMemoryStatusEnum = pgEnum("project_ai_memory_status", [
   "REJECTED"
 ]);
 export const projectAiMemoryCreatedByEnum = pgEnum("project_ai_memory_created_by", ["USER", "AI"]);
-/** 文件业务用途：CHAT_IMAGE 上传完成后直接 READY，不进入文档/知识解析 */
-export const filePurposeEnum = pgEnum("file_purpose", ["GENERAL", "CHAT_IMAGE", "KNOWLEDGE_SOURCE"]);
+/**
+ * 文件业务用途：CHAT_IMAGE 上传完成后直接 READY，不进入文档/知识解析。
+ * PUBLIC_LIBRARY 为独立公开文库资料文件：完成后直接 READY，不产生解析/OCR/Vision/索引任务，
+ * 也不进入知识库与 AI 检索（与 KNOWLEDGE_SOURCE 语义严格区分）。
+ */
+export const filePurposeEnum = pgEnum("file_purpose", ["GENERAL", "CHAT_IMAGE", "KNOWLEDGE_SOURCE", "PUBLIC_LIBRARY"]);
 export const reportStatusEnum = pgEnum("report_status", [
   "DRAFT",
   "QUEUED",
@@ -291,14 +296,43 @@ export const collectionTaskStatusEnum = pgEnum("collection_task_status", [
   "RUNNING",
   "WAITING_CONFIRM",
   "COMPLETED",
-  "FAILED"
+  "PARTIAL",
+  "FAILED",
+  "CANCELLED"
 ]);
 export const collectionRunStatusEnum = pgEnum("collection_run_status", [
   "RUNNING",
   "COMPLETED",
+  "PARTIAL",
   "FAILED",
   "CANCELLED"
 ]);
+/** 采集源类型：FILE=单 URL 文件下载（P0 旧能力），SITE=授权站点多页采集（01 模块） */
+export const collectionSourceKindEnum = pgEnum("collection_source_kind", ["FILE", "SITE"]);
+/** 采集频率：仅手动 / 每天 / 每周；由 Worker 定时扫描入队，不暴露 Cron */
+export const collectionSourceFrequencyEnum = pgEnum("collection_source_frequency", [
+  "MANUAL",
+  "DAILY",
+  "WEEKLY"
+]);
+/** 采集结果可见范围：默认 PRIVATE，仅创建者/超管可见；不对普通 C 端开放 */
+export const collectionVisibilityEnum = pgEnum("collection_visibility", ["PRIVATE", "B_ADMIN", "AUTHENTICATED"]);
+export const collectionRecordReviewStatusEnum = pgEnum("collection_record_review_status", [
+  "UNREVIEWED",
+  "REVIEWED",
+  "REJECTED"
+]);
+export const collectionRecordRunStatusEnum = pgEnum("collection_record_run_status", ["SUCCESS", "FAILED"]);
+
+/** 站点采集限额：由 Backend 强制，不接受前端/Skill 覆盖超出上限的值 */
+export type CollectionSiteLimits = {
+  maxPages: number;
+  maxDepth: number;
+  maxBytesPerPage: number;
+  maxTotalBytes: number;
+  maxDurationMs: number;
+  minIntervalMs: number;
+};
 export const catalogProductStatusEnum = pgEnum("catalog_product_status", ["ACTIVE", "DISABLED"]);
 export const aiAgentRunTypeEnum = pgEnum("ai_agent_run_type", ["CHAT", "COLLECTION"]);
 
@@ -354,6 +388,20 @@ export const thermalCalcModeEnum = pgEnum("thermal_calc_mode", [
   "EQUIVALENT",
   "LAYERED"
 ]);
+// 行政级别：省 / 地级市（州、盟）/ 区县。V1 只到地级市，区县保留扩展位
+export const regionLevelEnum = pgEnum("region_level", ["PROVINCE", "CITY", "DISTRICT"]);
+// 地区生命周期：地名变更、撤并时不删行，标记后指向后继编码，历史引用仍可解析
+export const regionLifecycleEnum = pgEnum("region_lifecycle", ["ACTIVE", "RENAMED", "MERGED"]);
+// 选型业务类型：第一版只有居住/公共；「民用」必须由用户再确认，不作为第三选项
+export const selectionBuildingTypeEnum = pgEnum("selection_building_type", ["RESIDENTIAL", "PUBLIC"]);
+// 设计部位：与知识库页识别合同的 applicationPart 取值保持一致（EXTERNAL_WALL / ROOF）
+export const applicationPartEnum = pgEnum("application_part", ["EXTERNAL_WALL", "ROOF"]);
+// 产品分类：VICP 自有产品 / 传统保温材料 / 其他。传统材料只进对比，不进正式候选
+export const catalogProductCategoryEnum = pgEnum("catalog_product_category", ["VICP", "TRADITIONAL", "OTHER"]);
+// 记录类型：具体可推荐产品 / 甲方对比表里的通用材料参考（后者不得冒充具体品牌型号）
+export const catalogProductRecordTypeEnum = pgEnum("catalog_product_record_type", ["PRODUCT", "MATERIAL_REFERENCE"]);
+// 导热系数录入形态：单值 / 仅给上限（≤）/ 区间
+export const catalogLambdaModeEnum = pgEnum("catalog_lambda_mode", ["SINGLE", "MAX", "RANGE"]);
 // 最终结果取整方式：四舍五入 / 银行家舍入 / 截断 / 不取整
 export const thermalRoundingModeEnum = pgEnum("thermal_rounding_mode", [
   "HALF_UP",
@@ -441,6 +489,9 @@ export const users = pgTable(
     /** 是否允许登录 B 端管理后台。P0：普通用户注册默认 false；B 端登录只接受 SUPER_ADMIN。 */
     adminLoginEnabled: boolean("admin_login_enabled").notNull().default(false),
     status: userStatusEnum("status").notNull().default("ACTIVE"),
+    /** 业务身份，不参与 RBAC。设计师必须填写单位。 */
+    businessIdentity: varchar("business_identity", { length: 16 }).$type<"GENERAL" | "DESIGNER">(),
+    companyName: varchar("company_name", { length: 160 }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps
   },
@@ -646,7 +697,11 @@ export const projects = pgTable(
     name: varchar("name", { length: 120 }).notNull(),
     description: text("description"),
     region: varchar("region", { length: 80 }),
+    /** 地区编码（regions.code）。业务判断只认它；region 原文保留做展示与搜索，未解析时为空 */
+    regionCode: varchar("region_code", { length: 64 }),
     buildingType: varchar("building_type", { length: 80 }),
+    /** 建筑类型编码（RESIDENTIAL | PUBLIC）。buildingType 原文保留；「民用」这类父类概念不落编码 */
+    buildingTypeCode: selectionBuildingTypeEnum("building_type_code"),
     visibility: projectVisibilityEnum("visibility").notNull().default("PRIVATE"),
     visibilityPolicy: visibilityPolicyEnum("visibility_policy").notNull().default("LOGGED_IN_USERS"),
     /** DEPARTMENT 可见时的根部门；PRIVATE 为空。PUBLIC 为历史全员可见，P0 不再新建。 */
@@ -661,7 +716,8 @@ export const projects = pgTable(
   (table) => [
     index("projects_creator_idx").on(table.createdById),
     index("projects_visibility_status_idx").on(table.visibility, table.status),
-    index("projects_visible_department_idx").on(table.visibleDepartmentId, table.visibility)
+    index("projects_visible_department_idx").on(table.visibleDepartmentId, table.visibility),
+    index("projects_region_code_idx").on(table.regionCode)
   ]
 );
 
@@ -778,6 +834,10 @@ export const knowledgeDocuments = pgTable(
     currentVersionId: uuid("current_version_id").references((): PgColumn => knowledgeDocumentVersions.id, { onDelete: "set null" }),
     // Wiki 体系标注：该文档适用的保温体系（空 = 不限定体系）；AI 会话按会话体系加权检索
     insulationSystemId: uuid("insulation_system_id").references((): PgColumn => insulationSystems.id, { onDelete: "set null" }),
+    /** 这一份知识库使用的算法。当量和分层不要写在同一条记录上互相覆盖。 */
+    calculationMode: varchar("calculation_mode", { length: 16 }).$type<"EQUIVALENT" | "LAYERED">(),
+    /** 优先推荐。从 0 起，不封顶，数字越大越优先。 */
+    recommendPriority: integer("recommend_priority"),
     version: integer("version").notNull().default(1),
     pageCount: integer("page_count"),
     parser: varchar("parser", { length: 80 }).notNull().default("none"),
@@ -1302,8 +1362,20 @@ export const collectionSources = pgTable(
     name: varchar("name", { length: 160 }).notNull(),
     sourceUrl: text("source_url").notNull(),
     mode: collectionModeEnum("mode").notNull().default("AUTO"),
+    kind: collectionSourceKindEnum("kind").notNull().default("FILE"),
     enabled: boolean("enabled").notNull().default(true),
+    /** 站点自动采集频率：MANUAL 只能手动触发；FILE 类型忽略该字段 */
+    frequency: collectionSourceFrequencyEnum("frequency").notNull().default("MANUAL"),
     skillId: uuid("skill_id").references((): PgColumn => collectionSkills.id, { onDelete: "set null" }),
+    /** 受控 Markdown 文本：仅作为采集范围说明与关键词提示被解析，绝不作为脚本执行 */
+    skillMarkdown: text("skill_markdown"),
+    remark: text("remark"),
+    /** 是否允许 AI 从本任务的采集记录中检索；默认关闭 */
+    aiQueryEnabled: boolean("ai_query_enabled").notNull().default(false),
+    /** 是否用模型生成摘要与「关键词命中信息」；默认关闭（逐条调用模型，消耗额度） */
+    aiSummaryEnabled: boolean("ai_summary_enabled").notNull().default(false),
+    visibility: collectionVisibilityEnum("visibility").notNull().default("PRIVATE"),
+    limitsJson: jsonb("limits_json").$type<CollectionSiteLimits>(),
     lastCollectedAt: timestamp("last_collected_at", { withTimezone: true }),
     lastRunAt: timestamp("last_run_at", { withTimezone: true }),
     createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
@@ -1311,6 +1383,7 @@ export const collectionSources = pgTable(
   },
   (table) => [
     index("collection_sources_enabled_idx").on(table.enabled),
+    index("collection_sources_kind_idx").on(table.kind),
     index("collection_sources_skill_idx").on(table.skillId),
     index("collection_sources_updated_idx").on(table.updatedAt)
   ]
@@ -1337,7 +1410,8 @@ export const collectionTasks = pgTable(
   (table) => [
     index("collection_tasks_status_created_idx").on(table.status, table.createdAt),
     index("collection_tasks_mode_status_idx").on(table.mode, table.status),
-    index("collection_tasks_source_idx").on(table.sourceId)
+    index("collection_tasks_source_idx").on(table.sourceId),
+    index("collection_tasks_source_created_idx").on(table.sourceId, table.createdAt)
   ]
 );
 
@@ -1356,6 +1430,15 @@ export const collectionRuns = pgTable(
     visitedUrlsJson: jsonb("visited_urls_json").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     storedCount: integer("stored_count").notNull().default(0),
     duplicateCount: integer("duplicate_count").notNull().default(0),
+    /** 站点采集进度：发现总数会持续变化，UI 只展示「已处理 X / 当前发现 Y」 */
+    currentUrl: text("current_url"),
+    discoveredCount: integer("discovered_count").notNull().default(0),
+    processedCount: integer("processed_count").notNull().default(0),
+    successCount: integer("success_count").notNull().default(0),
+    failedCount: integer("failed_count").notNull().default(0),
+    limitsJson: jsonb("limits_json").$type<CollectionSiteLimits>(),
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+    retryOfRunId: uuid("retry_of_run_id"),
     errorMessage: text("error_message"),
     createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1364,6 +1447,7 @@ export const collectionRuns = pgTable(
   },
   (table) => [
     index("collection_runs_source_started_idx").on(table.sourceId, table.startedAt),
+    index("collection_runs_task_started_idx").on(table.taskId, table.startedAt),
     index("collection_runs_status_idx").on(table.status, table.startedAt)
   ]
 );
@@ -1382,6 +1466,15 @@ export const collectionRecords = pgTable(
     collectedAt: timestamp("collected_at", { withTimezone: true }).notNull().defaultNow(),
     keywordsJson: jsonb("keywords_json").$type<string[]>(),
     summary: text("summary"),
+    /** 正文纯文本（已去除脚本/样式）；仅作未审核采集来源预览与 AI 检索片段 */
+    contentText: text("content_text"),
+    contentHash: varchar("content_hash", { length: 64 }),
+    version: integer("version").notNull().default(1),
+    runStatus: collectionRecordRunStatusEnum("run_status").notNull().default("SUCCESS"),
+    failureReason: text("failure_reason"),
+    httpStatus: integer("http_status"),
+    reviewStatus: collectionRecordReviewStatusEnum("review_status").notNull().default("UNREVIEWED"),
+    visibility: collectionVisibilityEnum("visibility").notNull().default("PRIVATE"),
     rawDataJson: jsonb("raw_data_json").$type<Record<string, unknown>>(),
     fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
@@ -1390,6 +1483,8 @@ export const collectionRecords = pgTable(
     uniqueIndex("collection_records_fingerprint_unique").on(table.fingerprint),
     index("collection_records_collected_idx").on(table.collectedAt),
     index("collection_records_source_collected_idx").on(table.sourceId, table.collectedAt),
+    index("collection_records_task_collected_idx").on(table.taskId, table.collectedAt),
+    index("collection_records_content_hash_idx").on(table.contentHash),
     index("collection_records_url_idx").on(table.url)
   ]
 );
@@ -1413,16 +1508,72 @@ export const catalogProducts = pgTable(
     thermalConductivity: numeric("thermal_conductivity", { precision: 12, scale: 6, mode: "number" }),
     /** 修正系数 α */
     correctionFactor: numeric("correction_factor", { precision: 12, scale: 6, mode: "number" }),
-    /** 可选厚度 mm */
+    /** 可选厚度 mm（保留兼容；逐厚度明细见 catalog_product_thickness_specs） */
     thicknessOptionsMm: jsonb("thickness_options_mm").$type<number[]>().notNull().default(sql`'[]'::jsonb`),
     status: catalogProductStatusEnum("status").notNull().default("ACTIVE"),
+    /** 产品分类：VICP / 传统 / 其他。默认 OTHER 且标记待分类，等人工核定，不由导入自动猜 */
+    productCategory: catalogProductCategoryEnum("product_category").notNull().default("OTHER"),
+    /** 记录类型：具体产品 / 材料参考。材料参考只进对比，不进正式候选池 */
+    recordType: catalogProductRecordTypeEnum("record_type").notNull().default("PRODUCT"),
+    /** λ 录入形态：单值 / 上限 / 区间。λ 为上限或区间时不得当作精确值代入计算 */
+    lambdaMode: catalogLambdaModeEnum("lambda_mode").notNull().default("SINGLE"),
+    /** λ 区间上限（lambdaMode=MAX 时等于 thermalConductivity；RANGE 时必须 ≥ thermalConductivity） */
+    lambdaMax: numeric("lambda_max", { precision: 12, scale: 6, mode: "number" }),
+    /** 燃烧性能等级代码（字典 material_combustion_grade：A / A1 / A2 / B1 / B2 / B3） */
+    combustionGradeCode: varchar("combustion_grade_code", { length: 16 }),
+    /** 燃烧性能依据的标准版本（如 GB 8624-2012）；未核验时留空并显示未知 */
+    combustionGradeStandard: varchar("combustion_grade_standard", { length: 80 }),
+    /** 来源原文（如甲方对比表原始单元格文本），保留原值供核对 */
+    sourceText: text("source_text"),
+    sourceDocumentId: uuid("source_document_id").references(() => knowledgeDocuments.id, { onDelete: "set null" }),
+    /**
+     * 发布态。与历史 status 机械同步（见 CHECK 约束）：
+     * 扩 status 枚举会牵动全仓 eq(status,'ACTIVE')，因此新增列承载审核态，单一真源仍是 status。
+     */
+    publishStatus: mdReviewStatusEnum("publish_status").notNull().default("PUBLISHED"),
+    /** 是否参与 AI 推荐（材料参考恒为 false） */
+    recommendable: boolean("recommendable").notNull().default(true),
+    /** 是否可参与对比表 */
+    comparable: boolean("comparable").notNull().default(true),
+    /** 是否待人工分类（导入后为 true，人工核定分类后置 false） */
+    needsClassification: boolean("needs_classification").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
     ...timestamps
   },
   (table) => [
     index("catalog_products_status_sort_idx").on(table.status, table.sortOrder),
-    index("catalog_products_name_idx").on(table.name)
+    index("catalog_products_name_idx").on(table.name),
+    index("catalog_products_publish_category_idx").on(table.publishStatus, table.productCategory),
+    // 发布态与历史 status 只允许机械一致，避免两处真源漂移
+    check("catalog_products_publish_status_sync", sql`(${table.publishStatus} = 'PUBLISHED') = (${table.status} = 'ACTIVE')`),
+    check(
+      "catalog_products_lambda_shape",
+      sql`(${table.lambdaMode} = 'SINGLE' AND ${table.lambdaMax} IS NULL)
+        OR (${table.lambdaMode} = 'MAX' AND ${table.lambdaMax} IS NOT NULL AND ${table.lambdaMax} = ${table.thermalConductivity})
+        OR (${table.lambdaMode} = 'RANGE' AND ${table.lambdaMax} IS NOT NULL AND ${table.thermalConductivity} IS NOT NULL AND ${table.lambdaMax} >= ${table.thermalConductivity})`
+    )
+  ]
+);
+
+/**
+ * 产品可选厚度明细。替代 thicknessOptionsMm 的数组读法，供「参考行厚度 → 产品可选厚度」绑定核验：
+ * 图集行用了产品没有声明的厚度时，只能标 UNVERIFIED，不得当已验证规格推荐。
+ */
+export const catalogProductThicknessSpecs = pgTable(
+  "catalog_product_thickness_specs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    productId: uuid("product_id").notNull().references(() => catalogProducts.id, { onDelete: "cascade" }),
+    thicknessMm: numeric("thickness_mm", { precision: 8, scale: 2, mode: "number" }).notNull(),
+    isDefault: boolean("is_default").notNull().default(false),
+    sortOrder: integer("sort_order").notNull().default(0),
+    status: catalogProductStatusEnum("status").notNull().default("ACTIVE"),
+    ...timestamps
+  },
+  (table) => [
+    uniqueIndex("catalog_product_thickness_unique").on(table.productId, table.thicknessMm),
+    index("catalog_product_thickness_product_sort_idx").on(table.productId, table.sortOrder)
   ]
 );
 
@@ -1582,12 +1733,17 @@ export const aiConversations = pgTable(
   ]
 );
 
-/** 智配流程唯一状态源；每个会话仅有一个 active，历史与已确认状态保留。 */
+/**
+ * 智配流程唯一状态源；每个会话仅有一个 active，历史与已确认状态保留。
+ * 选型任务场景下每个部位各有一条 active：由 task_part_id 区分（NULL 表示遗留的会话级单部位状态）。
+ */
 export const solutionStates = pgTable("solution_states", {
   id: uuid("id").primaryKey().defaultRandom(),
   conversationId: uuid("conversation_id").notNull().references(() => aiConversations.id),
   userId: uuid("user_id").notNull().references(() => users.id),
   projectId: uuid("project_id").references(() => projects.id),
+  /** 所属部位；为空表示未接入选型任务的遗留会话级方案 */
+  taskPartId: uuid("task_part_id").references((): PgColumn => taskParts.id, { onDelete: "set null" }),
   active: boolean("active").notNull().default(true),
   stage: varchar("stage", { length: 40 }).$type<import("../modules/ai/solution-workflow.js").SolutionStage>().notNull().default("COLLECTING_REQUIREMENTS"),
   version: integer("version").notNull().default(1),
@@ -1595,9 +1751,14 @@ export const solutionStates = pgTable("solution_states", {
   payload: jsonb("payload").$type<SolutionPayload>().notNull(),
   confirmedSnapshotId: uuid("confirmed_snapshot_id").references((): PgColumn => solutionSnapshots.id),
   ...timestamps
-}, table => [uniqueIndex("solution_states_active_conversation_idx").on(table.conversationId).where(sql`${table.active} = true`),
+}, table => [
+  // 遗留语义不变：没有部位归属时每会话只有一个 active（312 个既有测试走这条路径）
+  uniqueIndex("solution_states_active_conversation_idx").on(table.conversationId).where(sql`${table.active} = true AND ${table.taskPartId} IS NULL`),
+  // 接入任务后：每会话每个部位各一个 active。不能用单条复合索引替代，Postgres 唯一索引内 NULL 互不相等
+  uniqueIndex("solution_states_active_part_idx").on(table.conversationId, table.taskPartId).where(sql`${table.active} = true AND ${table.taskPartId} IS NOT NULL`),
   index("solution_states_conversation_created_idx").on(table.conversationId, table.createdAt),
-  index("solution_states_project_idx").on(table.projectId), index("solution_states_user_stage_idx").on(table.userId, table.stage)]);
+  index("solution_states_project_idx").on(table.projectId), index("solution_states_user_stage_idx").on(table.userId, table.stage),
+  index("solution_states_task_part_idx").on(table.taskPartId)]);
 
 /** 值快照；迁移中的触发器拒绝 UPDATE/DELETE。 */
 export const solutionSnapshots = pgTable("solution_snapshots", {
@@ -1608,7 +1769,7 @@ export const solutionSnapshots = pgTable("solution_snapshots", {
   projectId: uuid("project_id").references(() => projects.id),
   version: integer("version").notNull().default(1),
   payload: jsonb("payload").$type<{
-    schemaVersion: 1; queryStateSnapshot: SolutionPayload["queryStateSnapshot"]; conditionsSnapshot: SolutionPayload["conditions"];
+    schemaVersion: 1; confirmedByName?: string | null; queryStateSnapshot: SolutionPayload["queryStateSnapshot"]; conditionsSnapshot: SolutionPayload["conditions"];
     preferencesSnapshot: SolutionPayload["preferences"]; candidates: SolutionCandidateSnapshot[]; alternatives: SolutionCandidateSnapshot[];
     referencePages: Array<Record<string, unknown>>; warnings: string[]; projectSnapshot: Record<string, unknown> | null;
     selectedCandidateIds: string[]; finalCandidateIds: string[]; recommendedCandidateIds: string[];
@@ -1911,10 +2072,16 @@ export const reports = pgTable(
     rejectReason: text("reject_reason"),
     errorMessage: text("error_message"),
     createdById: uuid("created_by_id").notNull().references(() => users.id),
+    /**
+     * 综合选型报告绑定的汇总快照。冻结内容仍以 report_snapshots.dataJson 为准，
+     * 本列只做可检索的溯源键；改动条件后只能生成新报告版本，不回写历史。
+     */
+    selectionTaskSnapshotId: uuid("selection_task_snapshot_id").references((): PgColumn => selectionTaskSnapshots.id, { onDelete: "set null" }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps
   },
-  (table) => [index("reports_project_idx").on(table.projectId), index("reports_creator_idx").on(table.createdById)]
+  (table) => [index("reports_project_idx").on(table.projectId), index("reports_creator_idx").on(table.createdById),
+    index("reports_selection_snapshot_idx").on(table.selectionTaskSnapshotId)]
 );
 
 export const reportArtifacts = pgTable(
@@ -2507,6 +2674,13 @@ export const thermalReferenceSets = pgTable(
     buildingTypes: jsonb("building_types").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     /** 甲方配置优先级（数字小优先，候选查询排序维度之一） */
     priority: integer("priority").notNull().default(0),
+    /**
+     * 文档级推荐配置（V1）：这张选用表是当量口径还是分层口径，以及优先推荐序。
+     * 与行级同名字段配合：行级为空时继承此处；行级有值时以行级为准。
+     * recommendPriority 与旧 priority 方向相反——**数字越大越推荐**（甲方口径）。
+     */
+    calculationMode: varchar("calculation_mode", { length: 16 }).$type<"EQUIVALENT" | "LAYERED">(),
+    recommendPriority: integer("recommend_priority"),
     atlasDocumentId: uuid("atlas_document_id").references(() => knowledgeDocuments.id, { onDelete: "set null" }),
     changeNote: text("change_note"),
     ...mdEvidenceColumns,
@@ -2519,7 +2693,7 @@ export const thermalReferenceSets = pgTable(
   ]
 );
 
-/** 图集热工参考行：同一集内 (schemeId, productSpecId, thicknessMm) 唯一；跨集版本（code+version）可并存 */
+/** 图集热工参考行：同一集内 (schemeId, productSpecId, thicknessMm, calculationMode) 唯一；跨集版本（code+version）可并存 */
 export const thermalReferenceRows = pgTable(
   "thermal_reference_rows",
   {
@@ -2531,6 +2705,19 @@ export const thermalReferenceRows = pgTable(
     productThermalResistance: numeric("product_thermal_resistance", { precision: 10, scale: 4, mode: "number" }).notNull(),
     totalThermalResistance: numeric("total_thermal_resistance", { precision: 10, scale: 4, mode: "number" }).notNull(),
     kValue: numeric("k_value", { precision: 10, scale: 4, mode: "number" }).notNull(),
+    /**
+     * 该档位的热工数值口径：当量计算 / 分层计算。为空表示尚未核验。
+     * 同一体系可能同时存在两种方法，必须逐记录区分，不能用一个体系级字段覆盖两套来源。
+     * 用 varchar 而非 pgEnum：唯一索引需要对空值 COALESCE，而 enum→text 不是 IMMUTABLE（42P17）。
+     */
+    calculationMode: varchar("calculation_mode", { length: 16 }).$type<"EQUIVALENT" | "LAYERED">(),
+    /**
+     * 推荐优先级：数值越大越靠前；为空表示未配置，排序时置底。
+     * 与 thermal_reference_sets.priority（遗留「小值优先」）是两套语义，不得混用。
+     */
+    recommendPriority: integer("recommend_priority"),
+    /** 页次是否已人工核验；未核验时 C 端只能展示原表文本，不做偏移推断 */
+    pageLabelVerified: boolean("page_label_verified").notNull().default(false),
     /** 产品中心目录，可空。参考方案不从产品字段反推 K/R */
     catalogProductId: uuid("catalog_product_id").references(() => catalogProducts.id, { onDelete: "set null" }),
     /** 人工绑定的知识文档与页面。空值表示尚未关联原始页 */
@@ -2550,14 +2737,47 @@ export const thermalReferenceRows = pgTable(
     ...timestamps
   },
   (table) => [
-    uniqueIndex("thermal_reference_rows_set_scheme_spec_thickness_unique").on(
+    // 同一体系同一厚度允许当量与分层各一行，因此唯一键带上计算方式。
+    uniqueIndex("thermal_reference_rows_record_unique").on(
       table.setId,
       table.schemeId,
       table.productSpecId,
-      table.thicknessMm
+      table.thicknessMm,
+      sql`COALESCE(${table.calculationMode}, '')`
     ),
+    index("thermal_reference_rows_priority_idx").on(table.recommendPriority, table.thicknessMm),
     index("thermal_reference_rows_scheme_idx").on(table.schemeId),
     index("thermal_reference_rows_spec_idx").on(table.productSpecId)
+  ]
+);
+
+/**
+ * 体系最低允许厚度规则（对应待确认清单 Q08）。
+ * 未配置就是未核验：不得从异常基层厚度反推，也不能凭空给出「最小合法厚度」。
+ */
+export const systemThicknessRules = pgTable(
+  "system_thickness_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    systemId: uuid("system_id").notNull().references(() => insulationSystems.id, { onDelete: "cascade" }),
+    /** 适用计算方法；为空表示体系通用 */
+    calculationMode: varchar("calculation_mode", { length: 16 }).$type<"EQUIVALENT" | "LAYERED">(),
+    /** 适用部位；为空表示部位通用 */
+    applicationPart: varchar("application_part", { length: 24 }).$type<"EXTERNAL_WALL" | "ROOF">(),
+    minThicknessMm: numeric("min_thickness_mm", { precision: 8, scale: 2, mode: "number" }),
+    maxThicknessMm: numeric("max_thickness_mm", { precision: 8, scale: 2, mode: "number" }),
+    note: text("note"),
+    ...mdEvidenceColumns,
+    ...mdReviewColumns,
+    ...timestamps
+  },
+  (table) => [
+    uniqueIndex("system_thickness_rules_scope_unique").on(
+      table.systemId,
+      sql`COALESCE(${table.calculationMode}, '')`,
+      sql`COALESCE(${table.applicationPart}, '')`
+    ),
+    index("system_thickness_rules_system_status_idx").on(table.systemId, table.status)
   ]
 );
 
@@ -2659,7 +2879,7 @@ export const thermalStandardLimits = pgTable(
   "thermal_standard_limits",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    regionCode: varchar("region_code", { length: 40 }).notNull(),
+    regionCode: varchar("region_code", { length: 64 }).notNull(),
     version: integer("version").notNull().default(1),
     regionName: varchar("region_name", { length: 120 }).notNull(),
     /** 标准依据逻辑键（如 GB50176-2016），与版本行配套 */
@@ -2670,13 +2890,33 @@ export const thermalStandardLimits = pgTable(
     clauseRef: varchar("clause_ref", { length: 120 }).notNull(),
     /** K 值限值（W/(m²·K)） */
     limitKValue: numeric("limit_k_value", { precision: 10, scale: 4, mode: "number" }).notNull(),
+    /**
+     * 限值适用部位与建筑类型。两者为空表示「未按部位/类型核验」，
+     * 此时只能展示标准名称，不得据此断言工程达标（对应待确认清单 Q03）。
+     *
+     * 这里用 varchar 而非 pgEnum：唯一索引需要对空值做 COALESCE，
+     * 而 enum→text 的转换在 Postgres 中不是 IMMUTABLE，无法用于表达式索引（42P17）。
+     */
+    applicationPart: varchar("application_part", { length: 24 }).$type<"EXTERNAL_WALL" | "ROOF">(),
+    buildingType: varchar("building_type", { length: 24 }).$type<"RESIDENTIAL" | "PUBLIC">(),
+    /** K 限值是否为严格小于（原文「低于」）；默认不大于 */
+    limitKExclusive: boolean("limit_k_exclusive").notNull().default(false),
+    /** 图集/标准原文页次（业务页码，供用户引用），与文件物理页索引无关 */
+    sourcePageLabel: varchar("source_page_label", { length: 32 }),
     changeNote: text("change_note"),
     ...mdEvidenceColumns,
     ...mdReviewColumns,
     ...timestamps
   },
   (table) => [
-    uniqueIndex("thermal_standard_limits_region_basis_version_unique").on(table.regionCode, table.basisCode, table.version),
+    // 同一标准版本下，外墙与屋面、居住与公共各自独立限值，因此唯一键必须带部位与类型。
+    uniqueIndex("thermal_standard_limits_scope_unique").on(
+      table.regionCode,
+      table.basisCode,
+      table.version,
+      sql`COALESCE(${table.applicationPart}::text, '')`,
+      sql`COALESCE(${table.buildingType}::text, '')`
+    ),
     index("thermal_standard_limits_region_status_idx").on(table.regionCode, table.status),
     index("thermal_standard_limits_status_updated_idx").on(table.status, table.updatedAt)
   ]
@@ -2822,7 +3062,8 @@ export const standardApplicability = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     documentId: uuid("document_id").references(() => standardDocuments.id, { onDelete: "cascade" }).notNull(),
-    regionCode: varchar("region_code", { length: 40 }).notNull(),
+    /** 地区编码（regions.code）；历史行可能是中文名或六位码，按治理报表收敛，不加外键 */
+    regionCode: varchar("region_code", { length: 64 }).notNull(),
     regionName: varchar("region_name", { length: 120 }).notNull(),
     buildingTypes: jsonb("building_types").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     structureTypes: jsonb("structure_types").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
@@ -3074,6 +3315,66 @@ export const professionalReviews = pgTable(
   (table) => [
     uniqueIndex("professional_reviews_entity_unique").on(table.entityType, table.entityId),
     index("professional_reviews_status_idx").on(table.status)
+  ]
+);
+
+// ---------------------------------------------------------------- 独立公开文库（B 端上传管理 → C 端浏览/预览/下载）
+// 与知识库完全分离：不写 knowledge_documents / knowledge_chunks / knowledge_pages，
+// 不产生 ParsingJob / OCR / Vision / Embedding，也不进入小格 AI 检索。
+// 文件资产仍复用 files 表（purpose=PUBLIC_LIBRARY），业务表只存 fileId。
+
+/** 公开文库上下架状态：DRAFT 未上架；PUBLISHED 已上架（C 端可见）；UNPUBLISHED 已下架（保留记录用于提示） */
+export const publicLibraryStatusEnum = pgEnum("public_library_status", ["DRAFT", "PUBLISHED", "UNPUBLISHED"]);
+
+/** 公开文库分类：独立于知识库分类，避免「知识库分类」被误当成公开文库分类 */
+export const publicLibraryCategories = pgTable(
+  "public_library_categories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    code: varchar("code", { length: 80 }).notNull(),
+    name: varchar("name", { length: 120 }).notNull(),
+    description: text("description"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    enabled: boolean("enabled").notNull().default(true),
+    ...timestamps
+  },
+  (table) => [
+    uniqueIndex("public_library_categories_code_unique").on(table.code),
+    index("public_library_categories_enabled_sort_idx").on(table.enabled, table.sortOrder)
+  ]
+);
+
+/** 公开文库资料：一个条目 = 元信息 + 一个资料文件（PDF/DOCX）+ 可选封面 */
+export const publicLibraryDocuments = pgTable(
+  "public_library_documents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    title: varchar("title", { length: 255 }).notNull(),
+    categoryId: uuid("category_id").references(() => publicLibraryCategories.id, { onDelete: "set null" }),
+    summary: text("summary"),
+    /** 资料文件（PDF/DOCX）；与封面分别独立上传，业务表只存 fileId */
+    fileId: uuid("file_id").notNull().references(() => files.id, { onDelete: "restrict" }),
+    /** 可选封面（PNG/JPG） */
+    coverFileId: uuid("cover_file_id").references(() => files.id, { onDelete: "set null" }),
+    /** 可选地区 / 年份，用于 C 端筛选 */
+    region: varchar("region", { length: 80 }),
+    year: integer("year"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    status: publicLibraryStatusEnum("status").notNull().default("DRAFT"),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    unpublishedAt: timestamp("unpublished_at", { withTimezone: true }),
+    /** 上传人：首次创建该条目的 B 端账号；编辑/上下架不改写 */
+    uploaderId: uuid("uploader_id").references(() => users.id, { onDelete: "set null" }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    updatedById: uuid("updated_by_id").references(() => users.id, { onDelete: "set null" }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...timestamps
+  },
+  (table) => [
+    index("public_library_documents_status_sort_idx").on(table.status, table.sortOrder, table.createdAt),
+    index("public_library_documents_category_idx").on(table.categoryId, table.status),
+    index("public_library_documents_file_idx").on(table.fileId),
+    index("public_library_documents_deleted_idx").on(table.deletedAt)
   ]
 );
 
@@ -3379,6 +3680,13 @@ export const aiMessageAttachmentsRelations = relations(aiMessageAttachments, ({ 
   file: one(files, { fields: [aiMessageAttachments.fileId], references: [files.id] })
 }));
 
+export const publicLibraryDocumentsRelations = relations(publicLibraryDocuments, ({ one }) => ({
+  category: one(publicLibraryCategories, { fields: [publicLibraryDocuments.categoryId], references: [publicLibraryCategories.id] }),
+  file: one(files, { fields: [publicLibraryDocuments.fileId], references: [files.id] }),
+  coverFile: one(files, { fields: [publicLibraryDocuments.coverFileId], references: [files.id] }),
+  uploader: one(users, { fields: [publicLibraryDocuments.uploaderId], references: [users.id] })
+}));
+
 export type User = typeof users.$inferSelect;
 export type Project = typeof projects.$inferSelect;
 export type FileRecord = typeof files.$inferSelect;
@@ -3448,3 +3756,324 @@ export type ComparisonDimension = typeof comparisonDimensions.$inferSelect;
 export type ComparisonRule = typeof comparisonRules.$inferSelect;
 export type ComparisonEvidence = typeof comparisonEvidence.$inferSelect;
 export type AiRuleUsageLog = typeof aiRuleUsageLogs.$inferSelect;
+export type PublicLibraryCategory = typeof publicLibraryCategories.$inferSelect;
+export type PublicLibraryDocument = typeof publicLibraryDocuments.$inferSelect;
+
+// ---------------------------------------------------------------- 地区与气候区（智能选型 V1）
+// 甲方《全国地级市热工分区表》337 条城市映射的唯一落点。编码唯一权威是 GB/T 2260 行政区划代码；
+// projects.region / thermal_standard_limits.region_code 保持自由文本、不加外键，避免历史脏值阻断迁移，
+// 由 B 端「待治理」报表（v_region_orphan_codes）逐步收敛到 regions.code。
+// 《分区统计汇总》479 是另一种统计口径的城镇数量，不得据此生成城市。
+
+/** 热工设计分区：code 取甲方原始分区代码（如 2B），name 为二级分区名（寒冷B区） */
+export const climateZones = pgTable(
+  "climate_zones",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // 用列级 unique 而非独立 uniqueIndex：drizzle 会把它写进 CREATE TABLE，
+    // 保证 regions.climate_zone_code 的外键在引用前唯一约束已存在。
+    code: varchar("code", { length: 16 }).notNull().unique(),
+    name: varchar("name", { length: 80 }).notNull(),
+    /** 一级分区名（严寒地区/寒冷地区/夏热冬冷地区/夏热冬暖地区/温和地区） */
+    levelOneName: varchar("level_one_name", { length: 80 }),
+    /** 《民用建筑热工设计规范》分区设计原则原文，仅作解释，不生成 K 限值 */
+    designPrinciple: text("design_principle"),
+    basisDocumentId: uuid("basis_document_id").references(() => standardDocuments.id, { onDelete: "set null" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    ...mdEvidenceColumns,
+    ...mdReviewColumns,
+    ...timestamps
+  },
+  (table) => [
+    index("climate_zones_status_sort_idx").on(table.status, table.sortOrder)
+  ]
+);
+
+/** 城市/地区主数据。同名城市由 provinceCode 区分；多义地名由别名解析返回 AMBIGUOUS，不猜 */
+export const regions = pgTable(
+  "regions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /**
+     * 业务唯一编码，形如「浙江-杭州市」（省份简称 + 官方全名）。
+     * 不用甲方序号派生：序号会随原表插入而整体位移，历史引用会指向错误城市。
+     * 宽度按最长组合（14 字）留足余量，为后续扩充区县预留。
+     */
+    code: varchar("code", { length: 64 }).notNull(),
+    /** GB/T 2260 六位行政区划代码；官方对照表到位后回填，不参与业务键、不猜 */
+    nationalCode: varchar("national_code", { length: 12 }),
+    /** 甲方原表序号 1–337：导入幂等键与溯源，不参与业务判断 */
+    sourceNo: integer("source_no"),
+    name: varchar("name", { length: 80 }).notNull(),
+    /** 去掉「市/地区/盟/自治州」等后缀的匹配用名，仅用于输入解析 */
+    shortName: varchar("short_name", { length: 80 }),
+    level: regionLevelEnum("level").notNull().default("CITY"),
+    provinceCode: varchar("province_code", { length: 12 }),
+    provinceName: varchar("province_name", { length: 80 }),
+    parentCode: varchar("parent_code", { length: 12 }),
+    climateZoneCode: varchar("climate_zone_code", { length: 16 }).references(() => climateZones.code, { onDelete: "set null" }),
+    /** 一级分区名（严寒地区等）与二级分区名，展示用，不参与筛选 */
+    zoneLevelOne: varchar("zone_level_one", { length: 40 }),
+    zoneLevelTwo: varchar("zone_level_two", { length: 40 }),
+    /** 检索别名：简称、历史名、拼音；不参与编码判定 */
+    aliases: jsonb("aliases").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** 甲方原表的分区来源说明（如「表A.0.1直接列出」），用于解释映射依据 */
+    mappingNote: text("mapping_note"),
+    /** 生命周期：地名变更/撤并时不删行，标记并指向后继编码，历史引用保持可解析 */
+    lifecycle: regionLifecycleEnum("lifecycle").notNull().default("ACTIVE"),
+    supersededByCode: varchar("superseded_by_code", { length: 64 }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    ...mdEvidenceColumns,
+    ...mdReviewColumns,
+    ...timestamps
+  },
+  (table) => [
+    uniqueIndex("regions_code_unique").on(table.code),
+    // 同名城市按省份区分；省级行没有 provinceCode，用空串占位避免 NULL 互不相等导致重复插入
+    uniqueIndex("regions_province_name_unique").on(sql`COALESCE(${table.provinceCode}, '')`, table.name),
+    // 甲方序号唯一，用于导入幂等（可空：人工新增的城市没有序号）
+    uniqueIndex("regions_source_no_unique").on(table.sourceNo).where(sql`${table.sourceNo} IS NOT NULL`),
+    index("regions_name_idx").on(table.name),
+    index("regions_status_level_idx").on(table.status, table.level)
+  ]
+);
+
+/** 地区编码重定向：地名变更/撤并时保留旧码可解析（襄樊→襄阳、莱芜→济南） */
+export const regionCodeRedirects = pgTable(
+  "region_code_redirects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    oldCode: varchar("old_code", { length: 64 }).notNull(),
+    newCode: varchar("new_code", { length: 64 }).notNull(),
+    reason: text("reason"),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("region_code_redirects_old_unique").on(table.oldCode),
+    index("region_code_redirects_new_idx").on(table.newCode)
+  ]
+);
+
+/**
+ * 城市 × 建筑类型的标准文本。甲方汇总表只有标准名称文本，没有逐条核验的 K 限值，
+ * 因此本表只承载「文本 + 审核态」；K 限值走 thermal_standard_limits，
+ * 未发布（status != PUBLISHED）时 C 端只能显示标准名称与来源，不得推断限值。
+ */
+export const regionStandardTexts = pgTable(
+  "region_standard_texts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    regionId: uuid("region_id").notNull().references(() => regions.id, { onDelete: "cascade" }),
+    buildingType: selectionBuildingTypeEnum("building_type").notNull(),
+    /** 甲方原文标准名称（例如「DB11/891-2020 北京市居住建筑节能设计标准（第五步节能80%）」） */
+    standardText: text("standard_text").notNull(),
+    /** 从原文拆出的标准号（可空）：拆分不确定时保持空，不猜 */
+    standardNo: varchar("standard_no", { length: 80 }),
+    note: text("note"),
+    ...mdEvidenceColumns,
+    ...mdReviewColumns,
+    ...timestamps
+  },
+  (table) => [
+    uniqueIndex("region_standard_texts_region_building_unique").on(table.regionId, table.buildingType),
+    index("region_standard_texts_status_idx").on(table.status)
+  ]
+);
+
+/** 地区/标准导入作业：Excel 走「上传→解析→预览→差异→应用草稿」，应用后仍是 DRAFT，需人工审核发布 */
+export const geoImportJobs = pgTable(
+  "geo_import_jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: varchar("kind", { length: 32 }).notNull(),
+    fileId: uuid("file_id").notNull().references(() => files.id, { onDelete: "restrict" }),
+    templateVersion: integer("template_version").notNull().default(1),
+    status: thermalImportJobStatusEnum("status").notNull().default("CREATED"),
+    rowCount: integer("row_count").notNull().default(0),
+    validCount: integer("valid_count").notNull().default(0),
+    errorCount: integer("error_count").notNull().default(0),
+    /** { rows, errors, diff }；行级错误与差异都在这里，交给 B 端预览，不静默入库 */
+    result: jsonb("result").$type<unknown>(),
+    errorSummary: text("error_summary"),
+    errorMessage: text("error_message"),
+    appliedById: uuid("applied_by_id").references(() => users.id, { onDelete: "set null" }),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...timestamps
+  },
+  (table) => [
+    index("geo_import_jobs_kind_status_idx").on(table.kind, table.status),
+    index("geo_import_jobs_file_idx").on(table.fileId)
+  ]
+);
+
+export type ClimateZone = typeof climateZones.$inferSelect;
+export type Region = typeof regions.$inferSelect;
+export type RegionStandardText = typeof regionStandardTexts.$inferSelect;
+export type GeoImportJob = typeof geoImportJobs.$inferSelect;
+
+// ---------------------------------------------------------------- 选型任务编排（智能选型 V1）
+// 背景：solution_states 是「单部位单 K」的状态机（payload.queryStateSnapshot 只有一个 applicationPart/targetK），
+// 而业务要求外墙与屋面各自独立维护体系、目标 K、候选与确认。
+// 因此新增任务层：selection_tasks 管项目级条件（城市/建筑类型/对比意图），task_parts 管部位级条件，
+// 每个部位仍由一条 solution_states 承担原有状态机与门禁（version 乐观锁、Final→Confirm、不可变快照），
+// 不复制第二套对话状态机。
+
+// 任务状态：编辑中 / 已汇总确认 / 报告生成中 / 报告已生成
+export const selectionTaskStatusEnum = pgEnum("selection_task_status", ["EDITING", "CONFIRMED", "GENERATING", "GENERATED"]);
+// 城市解析结果：已唯一命中 / 多义待确认 / 未核验（超出 337 城市映射，不猜气候区）
+export const regionResolutionEnum = pgEnum("region_resolution", ["RESOLVED", "AMBIGUOUS", "UNVERIFIED"]);
+// 目标 K 比较符：不大于 / 严格小于。用户说「低于」时不得静默改成 ≤
+export const targetKComparatorEnum = pgEnum("target_k_comparator", ["LTE", "LT"]);
+// 目标 K 来源：用户输入 / 已核验标准带出 / 标准待核验
+export const targetKSourceEnum = pgEnum("target_k_source", ["USER_INPUT", "STANDARD_DERIVED", "UNVERIFIED_STANDARD"]);
+// 部位就绪度：条件不全 / 可正式推荐 / 无符合项 / 因上游条件变化而失效
+export const taskPartReadinessEnum = pgEnum("task_part_readiness", ["INCOMPLETE", "READY", "NO_MATCH", "INVALIDATED"]);
+
+/** 选型任务：每个会话最多一条 active；revision 是任务级乐观锁 */
+export const selectionTasks = pgTable(
+  "selection_tasks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id").notNull().references(() => aiConversations.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    active: boolean("active").notNull().default(true),
+    revision: integer("revision").notNull().default(1),
+    /** 城市编码（regions.code，形如「浙江-杭州市」）；只存编码，名称是显示冗余 */
+    regionCode: varchar("region_code", { length: 64 }),
+    regionName: varchar("region_name", { length: 120 }),
+    regionResolution: regionResolutionEnum("region_resolution"),
+    buildingType: selectionBuildingTypeEnum("building_type"),
+    /** 用户任意一轮要求过传统材料对比就持久化；可撤销，但撤销要升 comparisonRevision */
+    comparisonRequested: boolean("comparison_requested").notNull().default(false),
+    comparisonRevision: integer("comparison_revision").notNull().default(0),
+    /** 当前聚焦部位；仅影响交互聚焦，不影响校验 */
+    activePartId: uuid("active_part_id"),
+    confirmedSnapshotId: uuid("confirmed_snapshot_id"),
+    status: selectionTaskStatusEnum("status").notNull().default("EDITING"),
+    ...timestamps
+  },
+  (table) => [
+    uniqueIndex("selection_tasks_active_conversation_unique").on(table.conversationId).where(sql`${table.active} = true`),
+    index("selection_tasks_user_status_idx").on(table.userId, table.status),
+    index("selection_tasks_project_idx").on(table.projectId)
+  ]
+);
+
+/** 部位级条件：一个任务内每个部位一行；solutionStateId 指向该部位的状态机实例 */
+export const taskParts = pgTable(
+  "task_parts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    taskId: uuid("task_id").notNull().references(() => selectionTasks.id, { onDelete: "cascade" }),
+    applicationPart: applicationPartEnum("application_part").notNull(),
+    /** 已选体系范围（insulation_systems.id 集合）；空数组表示尚未选定 */
+    systemScope: jsonb("system_scope").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** 系统名快照：system_scope 存的是知识库虚拟 ID，展示时用这份名字，避免反查不到 */
+    systemScopeNames: jsonb("system_scope_names").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    targetK: numeric("target_k", { precision: 10, scale: 4, mode: "number" }),
+    targetKComparator: targetKComparatorEnum("target_k_comparator").notNull().default("LTE"),
+    targetKSource: targetKSourceEnum("target_k_source"),
+    /** 上游条件变化后需要用户复核的标记（例如改城市后用户自输入的 K 需复核） */
+    targetKNeedsRecheck: boolean("target_k_needs_recheck").notNull().default(false),
+    /** 已带出的标准限值行（thermal_standard_limits.id），改城市/类型时整体作废 */
+    standardLimitIds: jsonb("standard_limit_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** 部位选定的计算方法；同一体系两种方法并存时必须由用户明确选择，不由 AI 猜 */
+    calculationMode: varchar("calculation_mode", { length: 16 }).$type<"EQUIVALENT" | "LAYERED">(),
+    solutionStateId: uuid("solution_state_id").references((): PgColumn => solutionStates.id, { onDelete: "set null" }),
+    readiness: taskPartReadinessEnum("readiness").notNull().default("INCOMPLETE"),
+    invalidReason: varchar("invalid_reason", { length: 160 }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    ...timestamps
+  },
+  (table) => [
+    uniqueIndex("task_parts_task_part_unique").on(table.taskId, table.applicationPart),
+    index("task_parts_solution_state_idx").on(table.solutionStateId)
+  ]
+);
+
+/** 汇总确认快照：一个任务一次确认一条，不可变；部位级细节仍指向各自 solution_snapshots */
+export const selectionTaskSnapshots = pgTable(
+  "selection_task_snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    selectionTaskId: uuid("selection_task_id").notNull().references(() => selectionTasks.id),
+    revision: integer("revision").notNull(),
+    conversationId: uuid("conversation_id").notNull(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    projectId: uuid("project_id"),
+    /** schemaVersion=2：requirements + parts[]（每个部位含 solutionSnapshotId 与冻结候选副本） */
+    payload: jsonb("payload").$type<SelectionTaskSnapshotPayload>().notNull(),
+    comparisonSnapshotId: uuid("comparison_snapshot_id"),
+    confirmedBy: uuid("confirmed_by").notNull().references(() => users.id),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("selection_task_snapshots_revision_unique").on(table.selectionTaskId, table.revision),
+    index("selection_task_snapshots_user_created_idx").on(table.userId, table.confirmedAt)
+  ]
+);
+
+export type SelectionTaskSnapshotPayload = {
+  schemaVersion: 2;
+  taskRevision: number;
+  requirements: {
+    regionCode: string | null;
+    regionName: string | null;
+    regionResolution: "RESOLVED" | "AMBIGUOUS" | "UNVERIFIED" | null;
+    buildingType: "RESIDENTIAL" | "PUBLIC" | null;
+  };
+  parts: Array<{
+    partId: string;
+    applicationPart: "EXTERNAL_WALL" | "ROOF";
+    targetK: number;
+    targetKComparator: "LTE" | "LT";
+    targetKSource: "USER_INPUT" | "STANDARD_DERIVED" | "UNVERIFIED_STANDARD" | null;
+    systemId: string;
+    systemName: string;
+    calculationMode: "EQUIVALENT" | "LAYERED" | null;
+    solutionSnapshotId: string;
+    /** 冻结候选副本，报告只读它，不再回查库 */
+    candidate: Record<string, unknown>;
+    warnings: string[];
+  }>;
+  comparisonSnapshotId: string | null;
+  projectSnapshot: Record<string, unknown> | null;
+};
+
+export type SelectionTask = typeof selectionTasks.$inferSelect;
+export type TaskPart = typeof taskParts.$inferSelect;
+export type SelectionTaskSnapshot = typeof selectionTaskSnapshots.$inferSelect;
+
+/**
+ * 对比快照：只承载「用户要求过的产品与传统材料对比」，独立于 solution_snapshots。
+ * solution_snapshots.payload 是单部位单值结构且按 stateId 唯一，塞入多材料对比会破坏其语义。
+ * rows 里的厚度倍数只能是甲方参考值，不得换算成真实 K 或等效厚度。
+ */
+export const selectionComparisonSnapshots = pgTable(
+  "selection_comparison_snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    selectionTaskId: uuid("selection_task_id").notNull().references(() => selectionTasks.id, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(),
+    /** 生成时用户是否确实要求对比；未要求时不生成快照，报告也不会出现空对比章 */
+    requested: boolean("requested").notNull(),
+    source: varchar("source", { length: 24 }).notNull().default("USER_REQUESTED"),
+    /** 对比行：[{ materialCode, materialName, lambdaText, lambdaMode, thicknessRatioText, combustionGrade, sourceRef, evidenceLevel }] */
+    rows: jsonb("rows").$type<Array<Record<string, unknown>>>().notNull().default(sql`'[]'::jsonb`),
+    /** 对比基准：选中的 VICP 产品与厚度、K 值 */
+    baseline: jsonb("baseline").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** 固定免责声明：厚度倍数仅为甲方参考，不折算真实 K */
+    disclaimer: text("disclaimer").notNull(),
+    createdById: uuid("created_by_id").notNull().references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("selection_comparison_snapshots_revision_unique").on(table.selectionTaskId, table.revision),
+    index("selection_comparison_snapshots_task_idx").on(table.selectionTaskId)
+  ]
+);
+
+export type SelectionComparisonSnapshot = typeof selectionComparisonSnapshots.$inferSelect;

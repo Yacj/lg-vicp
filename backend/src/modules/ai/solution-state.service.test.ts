@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableName, getTableColumns } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { solutionStates, solutionSnapshots, aiConversations, aiConversationStates, thermalCalcRecords, constructionSchemes, insulationSystems, projects } from "../../db/schema.js";
+import { solutionStates, solutionSnapshots, aiConversations, aiConversationStates, thermalCalcRecords, constructionSchemes, insulationSystems, projects, users } from "../../db/schema.js";
 import { actOnSolution, startSolution, loadActiveSolution, refreshActiveSolutionCandidates, activateSolutionFromLastLookup, recordCalculatedSolution, solutionPayloadFromLookup, getSolutionSnapshot, querySolution, type SolutionContext } from "./solution-state.service.js";
 import { publishCandidateResult } from "./candidate-result.service.js";
 import { parseConversationTaskState, type ConversationTaskState } from "./conversation-task.js";
@@ -359,9 +359,13 @@ describe("SolutionState 服务事务/权限/并发", () => {
   });
   it("CONFIRM 原子创建/链接快照，重复确认幂等，后续 ADD 创建新状态", async () => {
     const state = await final();
+    db.rows(users).push({ id: ctx.user.id, displayName: "张设计师" });
     const confirmed = await actOnSolution(ctx, state.id, { action: "CONFIRM", expectedVersion: state.version });
+    expect(confirmed.snapshot?.payload.confirmedByName).toBe("张设计师");
+    db.rows(users)[0].displayName = "后来改名";
     const repeated = await actOnSolution(ctx, state.id, { action: "CONFIRM", expectedVersion: state.version });
-    expect(confirmed.snapshot?.id).toBe(repeated.snapshot?.id); expect(db.rows(solutionSnapshots)).toHaveLength(1);
+    expect(confirmed.snapshot?.id).toBe(repeated.snapshot?.id);
+    expect(repeated.snapshot?.payload.confirmedByName).toBe("张设计师"); expect(db.rows(solutionSnapshots)).toHaveLength(1);
     expect(confirmed.solutionState.stage).toBe("CONFIRMED");
     const next = await actOnSolution(ctx, state.id, { action: "ADD", expectedVersion: confirmed.solutionState.version, candidateIds: [a.candidateId] });
     expect(next.solutionState.id).not.toBe(state.id); expect(db.rows(solutionSnapshots)[0].payload.candidates[0].kValue).toBe(.3);

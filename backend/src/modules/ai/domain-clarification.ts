@@ -1,20 +1,101 @@
+import { customerQueryIdentityFeedback } from "./query-validation-feedback.js";
 import type { DomainTurnSemantic } from "./ai-domain-semantic.js";
 import { normalizeEntityText } from "../thermal/thermal-query-state.js";
 import { describeNumberRoles } from "../thermal/semantic-query.js";
 import { parseThermalLookupMessage } from "../thermal/thermal-lookup-mode.js";
+import { parseExplicitTargetK } from "../selection/selection-target-k-parse.js";
 
 const AFFIRMATIVE_REPLIES = new Set(["是的", "是", "对", "对的", "没错", "确认", "好", "可以", "嗯", "是的介绍"]);
+/** 意图没对齐时的兜底。点名还缺的城市、地区和传热系数，方便继续推荐。 */
+export const recommendationFallback = "要更好地为你推荐，还需要项目所在的城市和地区，以及外墙、屋面希望达到的传热系数。你有哪几项，直接告诉我就行。";
+
+const RESISTANCE_CONFIRM = /是不是传热(?:阻|系数)/;
+/** 只给数字时先确认是不是传热系数；确认后只问当量或分层，不再重复问数字。 */
+export function resistanceDialogueTurn(message: string, earlier: string[]): string | null {
+  const text = message.trim();
+  const last = [...earlier].reverse().find(item => item.trim()) ?? "";
+  if (RESISTANCE_CONFIRM.test(last) && confirmsHeatTransferCoefficient(text))
+    return "好的，传热系数记下了。接下来按当量计算，还是分层计算？";
+  /**
+   * 已指名指标就不再反问。
+   * `K` 是行业里最常用的写法（「外墙 K 不超过 0.30」），旧规则只认「传热系数/热阻」，
+   * 于是每次都要多问一句「0.30 是不是传热系数」，客户照原话答不上来就卡死在第三步。
+   */
+  // 「K 改成 0.35」这类改写指令同样是明确指标，不能再反问「是不是传热系数」——
+  // 否则条件已经改好了，回复还在确认，客户会以为没听懂。
+  const named = /传热阻|传热系数|热阻|导热系数/.test(text) || parseExplicitTargetK(text).length > 0
+    || /[Kk]\s*(?:值|要求|改成|改为|调到|调整为|不超过|小于|≤|<=)/.test(text);
+  const numbers = describeNumberRoles(text).filter(number => number.role === "UNKNOWN" || number.role === "THERMAL_TARGET");
+  /**
+   * 上一句如果是系统自己在问「传热系数要求是多少」，客户答一个数字就是答案，
+   * 再反问一遍等于没听懂。只有上下文不明（系统在问别的）时才需要确认。
+   */
+  const askedKBefore = /传热系数[^。？\n]{0,14}(多少|要求|呢|是)/.test(last);
+  // 上一句刚列过「这几套里的哪些」，客户回一个 1/2 是选序号，不是报传热系数
+  const answeringSystemList = /这几套里的哪些|可以选这几套/.test(last) && /^\s*\d{1,2}\s*$/.test(text);
+  if (answeringSystemList)
+    return null;
+  /**
+   * 「改成0.30」是明确改值，不是含糊报数。
+   * 这里直接放行交给条件吸收去处理，否则会被自己反问「这个 0.30 是不是传热系数」。
+   */
+  if (/改成|改为|调整成|调成/.test(text) && /\d/.test(text) && !/[ⅠⅡⅢⅣ]型/.test(text))
+    return null;
+  /**
+   * 小数形式的数值（0.15 / 0.4 / 0.35）基本就是传热系数：
+   * 客户不会用小数报楼层、面积或厚度。以前一律反问，客户答完「是」才继续，
+   * 中间白白多一轮；答得不巧还会卡住。
+   */
+  const looksLikeK = /(?:^|[^\d])([01](?:\.\d{1,3})?)(?:[^\d]|$)/.test(text) && !/mm|毫米|平方|平米|层|米/.test(text);
+  // 「1和2型有什么区别」里的数字是型号序号，不是传热系数
+  const comparingTypes = /区别|差别|不同|差异|差在哪/.test(text) && /\d|[ⅠⅡⅢⅣⅤ]/.test(text);
+  if (!comparingTypes && numbers.length === 1 && !named && !askedKBefore && !looksLikeK && !/当量|分层|mm|毫米/.test(text) && !RESISTANCE_CONFIRM.test(last))
+    return `您说的这个${numbers[0]!.raw}，是不是传热系数？`;
+  return null;
+}
+
+export function guideUnclearReply(text: string, selectionHint?: string | null) {
+  const generic = text.includes("沿用已明确的条件") || text.includes("这轮希望查看的产品") || text.trim() === recommendationFallback;
+  if (!generic) return text;
+  const hint = selectionHint?.trim();
+  if (hint && !hint.includes("沿用已明确")) return hint;
+  return recommendationFallback;
+}
 /** 只识别“确认上一轮唯一建议”的封闭短回执；否定、换一个、继续问都不算。 */
 export function isAffirmativeReply(text: string) {
   return AFFIRMATIVE_REPLIES.has(normalizeEntityText(text).replace(/[。！!？?，,、\s]/g, ""));
+}
+
+/** 确认传热系数时接受「对，就是这个」这类口语，否定不算。 */
+export function confirmsHeatTransferCoefficient(text: string) {
+  const compact = normalizeEntityText(text).replace(/[。！!？?，,、\s]/g, "");
+  if (/^(不|不是|不对|不是的|不行)/.test(compact)) return false;
+  if (isAffirmativeReply(text)) return true;
+  return /^(对|是|没错|好的|好|可以|嗯)/.test(compact);
 }
 
 /** 内部拒绝依据保留在semantic；客户只接收按结构化目标生成的问题，不直接展示模型内部说明。 */
 export function customerDomainClarification(semantic: DomainTurnSemantic, message: string): string {
   // Backend 已根据原问生成唯一、可回答的问题时优先使用；它仍然不是新的查询授权。
   if (semantic.clarificationQuestion?.trim()) return semantic.clarificationQuestion.trim();
-  if (semantic.clarificationTarget === "METRIC") return "这个数值指材料导热系数 λ、构造传热系数 K，还是热阻 R？确认后我就按这个数值查。";
-  const names = semantic.ambiguity.filter(item => item.length <= 160 && item !== message && message.includes(item));
+  const identityFeedback = customerQueryIdentityFeedback(semantic.pageQuery?.unresolved ?? [], semantic.pageQuery ?? undefined, message);
+  if (identityFeedback.length) return identityFeedback.join(" ");
+  // 诊断可能是一段说明。只回显其中逐字出现在用户原话的引号片段，不采纳模型猜测的纠正名称。
+  const quotedNames = semantic.ambiguity.flatMap(item => {
+    const names: string[] = [];
+    for (const [open, close] of [["“", "”"], ["「", "」"], ["『", "』"], ['"', '"']]) {
+      let cursor = 0;
+      while (cursor < item.length && names.length < 8) {
+        const start = item.indexOf(open!, cursor), end = start < 0 ? -1 : item.indexOf(close!, start + 1);
+        if (start < 0 || end < 0) break;
+        const fragment = item.slice(start + 1, end).trim();
+        if (fragment.length >= 2 && fragment.length <= 80 && fragment !== message && message.includes(fragment)) names.push(fragment);
+        cursor = end + 1;
+      }
+    }
+    return names;
+  });
+  const names = [...new Set([...semantic.ambiguity.filter(item => item.length <= 160 && item !== message && message.includes(item)), ...quotedNames])];
   if (names.length) return `“${names.join("、")}”指的是哪个产品或体系？确认一下名称，我就按原来的目标继续。`;
   if (semantic.productQuery) return "请确认要查看的产品正式名称或目录别名；我会沿用该产品目标，只按现有资料介绍。";
   if (semantic.parameterQuery) return "请确认产品或材料的参数名称、数值或单位；已说明的目标无需重复提供。";
@@ -34,16 +115,21 @@ export function customerDomainClarification(semantic: DomainTurnSemantic, messag
       return "请明确要查看报告入口，还是创建报告；正式方案报告还需要已确认的最终方案。";
     default:
       // 已知唯一未定角色的数值时只问它的含义，不把已给数字抹掉，也不替用户猜参数类别。
+      // 「K 不超过 0.30」这类明确表达已在 selection 层确定性采信，这里不能再反问一遍。
       const explicitTargets = parseThermalLookupMessage(message).filters.map(filter => filter.targetValue);
       const unknownNumbers = describeNumberRoles(message).filter(number => number.role === "UNKNOWN"
         && !explicitTargets.includes(Number(number.raw)));
-      if (unknownNumbers.length === 1) return `你说的“${unknownNumbers[0]!.raw}”具体指哪项条件或参数？说明一下含义，我就按这个条件继续查。`;
-      return "请补充这轮希望查看的产品、参数或资料，我会沿用已明确的条件。";
+      if (unknownNumbers.length === 1
+        && !/传热阻|传热系数|热阻|导热系数/.test(message)
+        && !parseExplicitTargetK(message).length)
+        return `您说的这个${unknownNumbers[0]!.raw}，是不是传热系数？`;
+      return recommendationFallback;
   }
 }
 
 /** 模型诊断只作审计材料；客户问题由字段和已确认目标生成，不能展示模型对执行范围的内部说明。 */
 export function customerQueryDiagnosticClarification(semantic: DomainTurnSemantic, message: string): string | undefined {
+  if (semantic.clarificationTarget === "PRODUCT_IDENTITY" && semantic.clarificationQuestion) return semantic.clarificationQuestion;
   // 查询服务收到计算合同，本身就是已知的目标冲突，不依赖模型自由填写的unresolved字段名。
   if (semantic.pageQuery?.intent === "THERMAL")
     return "你希望先查已有参考档位，还是按当前构造重新计算？已经给出的条件会保留。";

@@ -3,24 +3,30 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { AUTH_CLIENTS } from "../../shared/constants.js";
 import { requireClient } from "../../shared/client-guard.js";
 import { getCurrentUser } from "../../shared/current-user.js";
-import { ForbiddenError } from "../../shared/errors.js";
+import { BusinessError, ForbiddenError } from "../../shared/errors.js";
 import { MD_PERMISSIONS } from "../../shared/md-permissions.js";
 import { ok } from "../../shared/response.js";
 import {
   catalogProductListQuerySchema,
+  replaceThicknessSpecsBodySchema,
   catalogProductParamsSchema,
   createCatalogProductBodySchema,
   productCompareBodySchema,
+  vicpVsTraditionalBodySchema,
   updateCatalogProductBodySchema
 } from "./product.schemas.js";
 import {
   compareCatalogProducts,
+  listKnowledgeProductCandidates,
   createCatalogProduct,
   deleteCatalogProduct,
   getCatalogProduct,
   listCatalogProducts,
+  listProductThicknessSpecs,
+  replaceProductThicknessSpecs,
   updateCatalogProduct
 } from "./product.service.js";
+import { compareProductSources, compareVicpWithTraditional } from "./product-compare.service.js";
 
 const TAG = "B端 / 平台 / 产品管理";
 
@@ -55,11 +61,35 @@ export async function productRoutes(app: FastifyInstance) {
     });
   });
 
+  route.get("/:id/thickness-specs", {
+    preHandler: preAdmin,
+    schema: { tags: [TAG], summary: "产品逐厚度规格", params: catalogProductParamsSchema }
+  }, async (request) => {
+    requirePermission(request, MD_PERMISSIONS.PRODUCT_LIST);
+    return ok(request, { items: await listProductThicknessSpecs(app.db, request.params.id) });
+  });
+
+  route.put("/:id/thickness-specs", {
+    preHandler: preAdmin,
+    schema: {
+      tags: [TAG], summary: "整表替换产品逐厚度规格", params: catalogProductParamsSchema,
+      body: replaceThicknessSpecsBodySchema
+    }
+  }, async (request) => {
+    const actor = requirePermission(request, MD_PERMISSIONS.PRODUCT_UPDATE);
+    return ok(request, { items: await replaceProductThicknessSpecs(app.db, request, actor, request.params.id, request.body.items) });
+  });
+
   route.post("/compare", {
     preHandler: preAdmin,
     schema: { tags: [TAG], summary: "对比 2~N 个产品的已确认字段", body: productCompareBodySchema }
   }, async (request) => {
     const actor = requirePermission(request, MD_PERMISSIONS.PRODUCT_LIST);
+    // 新口径：产品与知识库构造混选；没传 sources 时仍走旧的产品对比
+    if (request.body.sources?.length) {
+      return ok(request, await compareProductSources(app.db, request, actor, request.body.sources, request.body.explainWithAi));
+    }
+    if (!request.body.productIds?.length) throw new BusinessError("至少选择 2 个对比对象");
     return ok(request, await compareCatalogProducts(
       app.db,
       request,
@@ -67,6 +97,26 @@ export async function productRoutes(app: FastifyInstance) {
       request.body.productIds,
       request.body.explainWithAi
     ));
+  });
+
+  /**
+   * 产品对比的本意：左边我们的 VICP 产品/构造，右边传统保温材料，
+   * 比同一个目标 K 下各自需要的厚度。与 AI 对话里那张对比表同口径。
+   */
+  route.post("/compare-traditional", {
+    preHandler: preAdmin,
+    schema: { tags: [TAG], summary: "VICP 与传统材料在同一目标 K 下的厚度对比", body: vicpVsTraditionalBodySchema }
+  }, async (request) => {
+    const actor = requirePermission(request, MD_PERMISSIONS.PRODUCT_LIST);
+    return ok(request, await compareVicpWithTraditional(app.db, request, actor, request.body));
+  });
+
+  route.get("/knowledge-candidates", {
+    preHandler: preAdmin,
+    schema: { tags: [TAG], summary: "列出知识库中的产品候选（图集构造档位）" }
+  }, async (request) => {
+    requirePermission(request, MD_PERMISSIONS.PRODUCT_LIST);
+    return ok(request, { items: await listKnowledgeProductCandidates(app.db) });
   });
 
   route.get("/:id", {

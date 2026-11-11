@@ -7,6 +7,8 @@ import { AppError } from "./errors.js";
 export const THERMAL_ERROR_CODES = {
   THERMAL_ENTITY_NOT_FOUND: "THERMAL_ENTITY_NOT_FOUND",
   THERMAL_STATUS_CONFLICT: "THERMAL_STATUS_CONFLICT",
+  /** 参考集已停用：档位与标注均只读 */
+  THERMAL_SET_LOCKED: "THERMAL_SET_LOCKED",
   THERMAL_DUPLICATE_KEY: "THERMAL_DUPLICATE_KEY",
   THERMAL_IMPORT_INVALID: "THERMAL_IMPORT_INVALID",
   THERMAL_STRUCTURE_INVALID: "THERMAL_STRUCTURE_INVALID",
@@ -15,7 +17,9 @@ export const THERMAL_ERROR_CODES = {
   /** 计算引擎：EQUIVALENT/LAYERED 模式缺少已发布计算规则（计算接口以字段级错误返回，不抛异常） */
   THERMAL_CALC_RULE_NOT_PUBLISHED: "THERMAL_CALC_RULE_NOT_PUBLISHED",
   /** 计算引擎：请求地区缺少已发布标准限值，合格判定暂缺（不阻断计算，compliant=null） */
-  THERMAL_STANDARD_LIMIT_NOT_FOUND: "THERMAL_STANDARD_LIMIT_NOT_FOUND"
+  THERMAL_STANDARD_LIMIT_NOT_FOUND: "THERMAL_STANDARD_LIMIT_NOT_FOUND",
+  /** 标准限值录入：适用部位与建筑类型必须同时给出或同时留空 */
+  THERMAL_LIMIT_SCOPE_INCOMPLETE: "THERMAL_LIMIT_SCOPE_INCOMPLETE"
 } as const;
 
 export type ThermalErrorCode = (typeof THERMAL_ERROR_CODES)[keyof typeof THERMAL_ERROR_CODES];
@@ -27,7 +31,9 @@ interface ThermalErrorSpec {
 }
 
 export const THERMAL_ERROR_SPECS: Record<ThermalErrorCode, ThermalErrorSpec> = {
+  THERMAL_LIMIT_SCOPE_INCOMPLETE: { statusCode: 400, message: "适用部位与建筑类型必须同时填写，或同时留空表示尚未核验" },
   THERMAL_ENTITY_NOT_FOUND: { statusCode: 404, message: "图集热工参考集或导入作业不存在" },
+  THERMAL_SET_LOCKED: { statusCode: 409, message: "参考集已停用，不允许修改" },
   THERMAL_STATUS_CONFLICT: { statusCode: 409, message: "当前状态不允许执行该操作" },
   THERMAL_DUPLICATE_KEY: { statusCode: 409, message: "参考行唯一约束冲突，导入已整体回滚" },
   THERMAL_IMPORT_INVALID: { statusCode: 400, message: "导入文件存在错误行，需显式确认忽略" },

@@ -110,7 +110,8 @@ describe("零命中话术：缺列 / 有档位但不等 / 真无方案，三者�
       metricScope: { metric: "PRODUCT_R", values: [4, 5], count: 2 }
     });
     expect(facts.canonicalAnswers[0]).toContain("实际正式值");
-    expect(facts.canonicalAnswers[0]).toContain("A1-3");
+    expect(facts.canonicalAnswers[0]).toContain("厚度 25 mm");
+    expect(facts.canonicalAnswers[0]).not.toContain("A1-3");
   });
 
   it("既无缺列也无取值概览 → 才使用通用「没有同时满足条件」表述", () => {

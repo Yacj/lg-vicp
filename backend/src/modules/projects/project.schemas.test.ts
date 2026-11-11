@@ -22,6 +22,13 @@ describe("C 端项目列表查询", () => {
     expect(clientProjectListQuerySchema.safeParse({ visibility: "PUBLIC" }).success).toBe(true);
   });
 
+  it("全部/公开/私有是视图过滤值，不是存储权限类型", () => {
+    for (const scope of ["ALL", "PUBLIC", "PRIVATE"] as const) {
+      expect(clientProjectListQuerySchema.parse({ scope })).toMatchObject({ scope });
+    }
+    expect(clientProjectListQuerySchema.safeParse({ scope: "DEPARTMENT" }).success).toBe(false);
+  });
+
   it("拒绝非法可见性和过长关键词", () => {
     expect(clientProjectListQuerySchema.safeParse({ visibility: "ALL" }).success).toBe(false);
     expect(clientProjectListQuerySchema.safeParse({ keyword: "项".repeat(121) }).success).toBe(false);
@@ -44,8 +51,18 @@ describe("项目创建参数", () => {
     })).toMatchObject({ visibility: "DEPARTMENT", includeChildDepartments: true });
   });
 
-  it("新建不再接受历史 PUBLIC", () => {
-    expect(createProjectBodySchema.safeParse({ name: "公开项目", visibility: "PUBLIC" }).success).toBe(false);
+  it("公开给全部已登录用户可创建，且不能携带部门字段", () => {
+    expect(createProjectBodySchema.parse({ name: "公开项目", visibility: "PUBLIC" }))
+      .toMatchObject({ visibility: "PUBLIC" });
+    expect(createProjectBodySchema.safeParse({
+      name: "公开项目",
+      visibility: "PUBLIC",
+      visibleDepartmentId: "11111111-1111-4111-8111-111111111111"
+    }).success).toBe(false);
+  });
+
+  it("缺省可见性为私有", () => {
+    expect(createProjectBodySchema.parse({ name: "默认项目" })).toMatchObject({ visibility: "PRIVATE" });
   });
 });
 
@@ -56,5 +73,13 @@ describe("项目可见性切换", () => {
       visibleDepartmentId: "11111111-1111-4111-8111-111111111111"
     }).success).toBe(false);
     expect(updateVisibilityBodySchema.parse({ visibility: "PRIVATE" })).toMatchObject({ visibility: "PRIVATE" });
+  });
+
+  it("公开项目不能带可见部门", () => {
+    expect(updateVisibilityBodySchema.safeParse({
+      visibility: "PUBLIC",
+      visibleDepartmentId: "11111111-1111-4111-8111-111111111111"
+    }).success).toBe(false);
+    expect(updateVisibilityBodySchema.parse({ visibility: "PUBLIC" })).toMatchObject({ visibility: "PUBLIC" });
   });
 });

@@ -111,8 +111,10 @@ describe("只读原页的方案边界", () => {
     const ctx = context(app, state, "基于 A3-1 生成方案");
     const result = await resolveSolutionAdvice({ ...ctx, domainDecision: { intent: "SOLUTION_ADVICE",
       semantic: { reference: { scope: "NONE", revision: null, items: [] } } } as any });
-    expect(result.answer).toContain("只读参考");
+    expect(result.answer).toContain("可以查看原表");
     expect(result.answer).toContain("不能直接");
+    expect(result.answer).toContain("需要先核实");
+    expect(result.candidates).toEqual([]); expect(result.verified).toBe(false);
   });
 });
 

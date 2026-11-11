@@ -1,12 +1,27 @@
 import { ConflictError } from "./errors.js";
 
+/**
+ * 在 cause 链里找 Postgres 原始错误。
+ * drizzle 会把驱动异常包成 `DrizzleQueryError`，`code` 只在 `cause` 上，
+ * 只判外层 `error.code` 会把唯一键冲突漏掉（采集重复入库就是这么漏的）。
+ */
+function findDatabaseError(error: unknown): { code?: unknown; constraint?: unknown } | null {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current; depth += 1) {
+    if (typeof current !== "object") return null;
+    const node = current as { code?: unknown; constraint?: unknown; cause?: unknown };
+    if (node.code !== undefined || node.constraint !== undefined) return node;
+    current = node.cause;
+  }
+  return null;
+}
+
 export function isUniqueViolation(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
+  return findDatabaseError(error)?.code === "23505";
 }
 
 export function uniqueViolationMessage(error: unknown, fallback = "数据已存在，请勿重复提交"): string {
-  if (typeof error !== "object" || error === null) return fallback;
-  const constraint = (error as { constraint?: unknown }).constraint;
+  const constraint = findDatabaseError(error)?.constraint;
   switch (constraint) {
     case "user_identities_identifier_unique":
     case "user_identities_type_identifier_unique":

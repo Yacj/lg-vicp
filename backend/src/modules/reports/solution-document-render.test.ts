@@ -34,7 +34,7 @@ it("没有图页的发布参考行保留真实Sheet及版本，不标成图集�
 });
 it("中文工程章节、单位、独立项目、缺标准未核验；不打印原始对象合同", () => {
   const html = renderTemplateHtml(payload());
-  for (const value of ["最终", "产品层热阻 R", "总热阻 R₀", "W/(m²·K)", "(m²·K)/W", "产品厚度 mm", "混凝土", "0.1245", "7.5", "8.03", "未进行地区/项目合规性核验", "独立已确认方案"])
+  for (const value of ["最终", "产品层热阻 R", "总热阻 R₀", "W/(m²·K)", "(m²·K)/W", "产品厚度 mm", "混凝土", "0.1245", "7.5", "8.03", "未进行地区/项目合规性核验", "未关联项目"])
     expect(html).toContain(value);
   expect(html).not.toContain("<th>candidateId</th>"); expect(html).not.toContain("符合规范"); expect(html).not.toContain("备选方案对比");
 });
@@ -93,7 +93,7 @@ it("计算样例清楚标注引擎来源及缺少客户图集，禁止冒称正�
   Object.assign(c, { sourceType: "CALCULATED", constructionCode: "VICP-SHEET-1", sourcePageId: undefined, calculationId: "calculation", calcMode: "LAYERED" });
   snapshot.payload.referencePages = [];
   const model = toSolutionDocumentModel(snapshot); const html = renderTemplateHtml({ ...payload(), documentModel: model, referencePages: [] });
-  expect(html).toContain("确定性引擎计算值"); expect(html).toContain("VICP-SHEET-1 为测试计算样例"); expect(html).toContain("未关联图集原页，不能作为图集查表证明");
+  expect(html).toContain("确定性引擎计算值"); expect(html).toContain("该计算样例仅用于测试"); expect(html).toContain("未关联图集原页，不能作为图集查表证明");
 });
 it("报告追溯标识与DocumentModel必须一致", () => {
   expect(() => renderTemplateHtml({ ...payload(), solutionSnapshotId: "other-confirmation" })).toThrow("确认标识不一致");
@@ -109,7 +109,10 @@ it("报告设置控制封面、来源附录与免责声明，基本引用、指�
     disclaimerText: "自定义免责声明", footerText: "企业页脚" };
   p.branding = { companyName: "企业<名称>", logoDataUrl: "data:image/png;base64,aW1n" };
   let html = renderTemplateHtml(p);
-  expect(html).toContain("企业方案&lt;封面&gt;"); expect(html).toContain("企业&lt;名称&gt;"); expect(html).toContain('alt="企业Logo"');
+  // 报告自己的名字优先（客户可能改过），全局封面标题只在这份报告没有名字时兜底
+  expect(html).toContain("正式方案Fixture");
+  expect(renderTemplateHtml({ ...p, title: "" })).toContain("企业方案&lt;封面&gt;");
+  expect(html).toContain("企业&lt;名称&gt;"); expect(html).toContain('alt="企业Logo"');
   expect(html).not.toContain('class="source-page"'); expect(html).toContain("资料编号 TEST-ATLAS");
   expect(html).toContain("0.1245"); expect(html).toContain("未进行地区/项目合规性核验"); expect(html).toContain("风险与限制");
   expect(html).not.toContain("自定义免责声明"); expect(html).toContain("企业页脚");

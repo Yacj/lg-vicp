@@ -61,7 +61,13 @@ export const clientPasswordLoginBodySchema = z.object({
 export const clientRegisterBodySchema = z.object({
   clientType: clientTypeSchema,
   phone: z.string().trim().regex(/^\+?[0-9]{6,20}$/, "手机号格式不正确"),
-  password: z.string().min(5, "密码至少需要 5 个字符").max(128, "密码不能超过 128 个字符")
+  password: z.string().min(5, "密码至少需要 5 个字符").max(128, "密码不能超过 128 个字符"),
+  businessIdentity: z.enum(["GENERAL", "DESIGNER"]).optional(),
+  companyName: z.string().trim().max(160, "单位名称不能超过 160 个字符").optional()
+}).superRefine((value, context) => {
+  if (value.businessIdentity === "DESIGNER" && !value.companyName) {
+    context.addIssue({ code: "custom", path: ["companyName"], message: "设计师必须填写单位名称" });
+  }
 });
 const clientWechatLoginBodySchema = z.object({
   clientType: clientTypeSchema,
@@ -244,7 +250,9 @@ async function registerClientUser(
         role: "NORMAL_USER",
         channelType: null,
         adminLoginEnabled: false,
-        status: "ACTIVE"
+        status: "ACTIVE",
+        businessIdentity: request.body.businessIdentity ?? "GENERAL",
+        companyName: request.body.companyName?.trim() || null
       }).returning({
         userId: users.id,
         displayName: users.displayName,
@@ -634,7 +642,9 @@ export async function authRoutes(app: FastifyInstance) {
       email: users.email,
       role: users.role,
       channelType: users.channelType,
-      status: users.status
+      status: users.status,
+      businessIdentity: users.businessIdentity,
+      companyName: users.companyName
     }).from(users).where(eq(users.id, current.id)).limit(1);
     if (!user) throw new UnauthorizedError("用户不存在或已被禁用");
     const appAccess = serializeAppAccess(await listAppAccessForUser(app.db, current.id));
@@ -659,5 +669,12 @@ export async function authRoutes(app: FastifyInstance) {
   route.get("/me", {
     preHandler: [app.authenticate],
     schema: { tags: ["共用 / 认证"], summary: "获取当前登录用户" }
-  }, async (request) => ok(request, { user: getCurrentUser(request) }));
+  }, async (request) => {
+    const current = getCurrentUser(request);
+    const [row] = await app.db.select({
+      businessIdentity: users.businessIdentity,
+      companyName: users.companyName
+    }).from(users).where(eq(users.id, current.id)).limit(1);
+    return ok(request, { user: { ...current, businessIdentity: row?.businessIdentity ?? null, companyName: row?.companyName ?? null } });
+  });
 }

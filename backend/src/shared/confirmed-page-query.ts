@@ -17,6 +17,14 @@ export const confirmedPageQueryFields = {
   specClasses: z.array(pageRecognitionSystemSchema.shape.specClass.unwrap().unwrap()).optional()
 };
 
+/** 与查询覆盖校验共用的明确部位证据；不判断意图、不产生业务身份。 */
+export function explicitApplicationPart(text: string) {
+  const words = [...new Set(text.normalize("NFKC").match(/外墙|屋面/g) ?? [])];
+  if (words.length !== 1) return undefined;
+  const value = groundedPageAttribute("applicationPart", words[0]!);
+  return value === "ROOF" || value === "EXTERNAL_WALL" ? { value, evidence: words[0]! } : undefined;
+}
+
 /** 仅验证模型已选择字段的原话字形；不扫描整句、判断意图或从型号推断防水。 */
 export function groundedPageAttribute(field: typeof pageAttributeFields[number], text: string): string | undefined {
   const value = text.normalize("NFKC").replace(/\s/g, "");

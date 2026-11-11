@@ -8,6 +8,10 @@ export function reportMemoryDb() {
   let serial = Promise.resolve();
   const dialect = new PgDialect();
   const tables = new Map<string, any>();
+  /** 行内可能出现 Drizzle SQL 表达式（如 `count + 1`），不可克隆时原样保留而不是抛错。 */
+  const safeClone = <T>(value: T): T => { try { return structuredClone(value); } catch { return value; } };
+  const cloneRows = (rows: any[]) => rows.map((row) => safeClone(row));
+  const cloneValues = (values: any) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, safeClone(value)]));
   const db: any = {
     rows(table: any) { const name = getTableName(table); tables.set(name, table); return data[name] ??= []; },
     select(projection?: any) {
@@ -25,7 +29,7 @@ export function reportMemoryDb() {
             if (target === joined) return [key, db.rows(joined).find((item: any) => item.id === row.fileId || item.id === row.projectId) ?? null];
             return [key, row[key]];
           })));
-          return Promise.resolve(structuredClone(rows)).then(resolve, reject);
+          return Promise.resolve(cloneRows(rows)).then(resolve, reject);
         }
       };
       return builder;
@@ -38,19 +42,22 @@ export function reportMemoryDb() {
           return r[key] === values[key];
         }));
         if (row) Object.assign(row, conflict.set);
-        else { row = { id: randomUUID(), status: "QUEUED", createdAt: new Date(), ...structuredClone(values) }; db.rows(table).push(row); }
+        else { row = { id: randomUUID(), status: "QUEUED", createdAt: new Date(), ...cloneValues(values) }; db.rows(table).push(row); }
         return [structuredClone(row)];
       };
       const result: any = { onConflictDoUpdate(c: any) { conflict = c; return result; }, returning: async () => run(), then: (resolve: any, reject: any) => Promise.resolve().then(run).then(resolve, reject) };
       return result;
     } }; },
     update(table: any) { return { set(values: any) { return { where(predicate: any) {
-      const run = () => { const rows = db.rows(table).filter((r: any) => matches(table, r, predicate)); rows.forEach((r: any) => Object.assign(r, structuredClone(values))); return structuredClone(rows); };
+      const run = () => { const rows = db.rows(table).filter((r: any) => matches(table, r, predicate)); rows.forEach((r: any) => Object.assign(r, cloneValues(values))); return cloneRows(rows); };
       return { returning: async () => run(), then: (resolve: any, reject: any) => Promise.resolve().then(run).then(resolve, reject),
         catch: (reject: any) => Promise.resolve().then(run).catch(reject) };
     } }; } }; },
     transaction(run: any) {
-      const operation = serial.then(async () => { const before = structuredClone(data); try { return await run(db); } catch (error) { data = before; throw error; } });
+      const operation = serial.then(async () => {
+        const before = Object.fromEntries(Object.entries(data).map(([name, rows]) => [name, cloneRows(rows)]));
+        try { return await run(db); } catch (error) { data = before; throw error; }
+      });
       serial = operation.catch(() => {}); return operation;
     }
   };

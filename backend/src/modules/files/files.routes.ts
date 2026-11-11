@@ -14,7 +14,7 @@ import { ForbiddenError, NotFoundError } from "../../shared/errors.js";
 import { requirePermission } from "../../shared/permission-guard.js";
 import { requireClient } from "../../shared/client-guard.js";
 import { FILE_CENTER_PERMISSIONS } from "../../shared/file-permissions.js";
-import { canManageProject, canViewProject } from "../../shared/permissions.js";
+import { canManageProject, canViewProject, canViewProjectContent } from "../../shared/permissions.js";
 import { getPagination } from "../../shared/pagination.js";
 import { ok } from "../../shared/response.js";
 import { writeAuditLog } from "../audit-logs/audit-log.service.js";
@@ -35,6 +35,14 @@ import {
   isReusableChatImage,
   shouldEnqueueDocumentParse
 } from "../../shared/chat-image.js";
+import {
+  isPublicLibraryCoverMime,
+  isPublicLibraryFileMime
+} from "../../shared/public-library-permissions.js";
+import {
+  libraryCoverMaxBytes,
+  libraryFileMaxBytes
+} from "../public-library/public-library.service.js";
 import {
   createUploadIntentBodySchema,
   fileCenterListQuerySchema,
@@ -86,14 +94,19 @@ export async function fileRoutes(app: FastifyInstance) {
       return ok(request, result);
     }
     const { skip, take } = getPagination(request.query.page, request.query.pageSize);
+    let projectScope: typeof projects.$inferSelect | undefined;
     if (request.query.projectId) {
-      const project = await findProject(app, request.query.projectId);
-      if (!project || !canViewProject(user, project)) {
+      projectScope = await findProject(app, request.query.projectId);
+      if (!projectScope || !canViewProject(user, projectScope)) {
         throw new NotFoundError("项目不存在或无权查看资料");
       }
     }
+    // 项目资料不等于项目详情：非创建者/非超管只能看到自己上传的项目文件，
+    // 不能通过 projectId 列表读取他人附件或报告产物。
+    const projectFileOwnerOnly = Boolean(projectScope) && !canViewProjectContent(user, projectScope!);
     const where = and(
       request.query.projectId ? eq(files.projectId, request.query.projectId) : (user.role === "SUPER_ADMIN" ? undefined : eq(files.ownerUserId, user.id)),
+      projectFileOwnerOnly ? eq(files.ownerUserId, user.id) : undefined,
       isNull(files.deletedAt)
     );
     const [items, [totalRow]] = await Promise.all([
@@ -113,6 +126,32 @@ export async function fileRoutes(app: FastifyInstance) {
       if (request.body.sizeBytes > chatMax) {
         throw new ForbiddenError(`聊天图片不能超过 ${Math.floor(chatMax / 1024 / 1024)} MB`);
       }
+    } else if (request.body.purpose === "PUBLIC_LIBRARY") {
+      // 独立公开文库：仅 B 端可上传，资料 PDF/DOCX（100MB）、封面 PNG/JPG（5MB）
+      if (user.clientType !== AUTH_CLIENTS.B_ADMIN) {
+        throw new ForbiddenError("公开文库仅支持管理后台上传资料");
+      }
+      if (request.body.projectId) {
+        throw new ForbiddenError("公开文库资料不归属项目，请勿携带项目参数");
+      }
+      const isCover = request.body.mimeType === "image/png" || request.body.mimeType === "image/jpeg";
+      if (isCover) {
+        if (!isPublicLibraryCoverMime(request.body.mimeType)) {
+          throw new ForbiddenError("公开文库封面仅支持 PNG 与 JPG");
+        }
+        const coverMax = libraryCoverMaxBytes();
+        if (request.body.sizeBytes > coverMax) {
+          throw new ForbiddenError(`公开文库封面不能超过 ${Math.floor(coverMax / 1024 / 1024)} MB`);
+        }
+      } else {
+        if (!isPublicLibraryFileMime(request.body.mimeType)) {
+          throw new ForbiddenError("公开文库资料仅支持 PDF 与 DOCX 文件");
+        }
+        const fileMax = libraryFileMaxBytes();
+        if (request.body.sizeBytes > fileMax) {
+          throw new ForbiddenError(`公开文库资料不能超过 ${Math.floor(fileMax / 1024 / 1024)} MB`);
+        }
+      }
     } else if (request.body.sizeBytes > env.MAX_UPLOAD_BYTES) {
       throw new ForbiddenError(`文件不能超过 ${Math.floor(env.MAX_UPLOAD_BYTES / 1024 / 1024)} MB`);
     }
@@ -124,7 +163,8 @@ export async function fileRoutes(app: FastifyInstance) {
     }
 
     // SHA256 去重：同内容且状态 READY 的文件直接复用，不重复占用对象存储
-    if (request.body.sha256) {
+    // 公开文库不复用：条目要能独立上下架/删除，复用会把多个条目的可见性绑在同一个文件上。
+    if (request.body.sha256 && request.body.purpose !== "PUBLIC_LIBRARY") {
       const reusable = await findReusableFile(app, request.body.sha256);
       if (reusable && (request.body.purpose !== "CHAT_IMAGE" || isReusableChatImage(reusable))) {
         await writeAuditLog({
@@ -148,8 +188,12 @@ export async function fileRoutes(app: FastifyInstance) {
     }
 
     const fileId = randomUUID();
-    const scope = request.body.projectId ? `projects/${request.body.projectId}` : `users/${user.id}`;
-    const objectKey = `${scope}/${new Date().toISOString().slice(0, 10)}/${fileId}${safeExtension(request.body.fileName)}`;
+    const scope = request.body.purpose === "PUBLIC_LIBRARY"
+      ? `public-library/${new Date().toISOString().slice(0, 10)}`
+      : request.body.projectId ? `projects/${request.body.projectId}` : `users/${user.id}`;
+    const objectKey = request.body.purpose === "PUBLIC_LIBRARY"
+      ? `${scope}/${fileId}${safeExtension(request.body.fileName)}`
+      : `${scope}/${new Date().toISOString().slice(0, 10)}/${fileId}${safeExtension(request.body.fileName)}`;
     const file = await app.db.transaction(async (tx) => {
       const [created] = await tx.insert(files).values({
         id: fileId,
@@ -226,25 +270,43 @@ export async function fileRoutes(app: FastifyInstance) {
     if (file.purpose === "CHAT_IMAGE" && !isChatImageMime(detectedMime)) {
       throw new ForbiddenError("聊天图片仅支持 JPG、JPEG、PNG");
     }
+    if (file.purpose === "PUBLIC_LIBRARY") {
+      // 独立公开文库：真实内容必须与声明的资料/封面类型一致（魔术字节复核，拒绝伪装文件）
+      if (!detected) throw new ForbiddenError("无法识别文件真实类型，公开文库仅接受 PDF、DOCX、PNG、JPG");
+      const declaredIsCover = isPublicLibraryCoverMime(file.mimeType);
+      const declaredIsDoc = isPublicLibraryFileMime(file.mimeType);
+      if (!declaredIsCover && !declaredIsDoc) {
+        throw new ForbiddenError("公开文库仅支持 PDF、DOCX 资料文件，或 PNG/JPG 封面");
+      }
+      if (declaredIsCover && !isPublicLibraryCoverMime(detectedMime)) {
+        throw new ForbiddenError("封面真实类型不是 PNG/JPG，已拒绝");
+      }
+      if (declaredIsDoc && detectedMime !== file.mimeType) {
+        throw new ForbiddenError("资料文件真实类型与声明类型不一致，已拒绝");
+      }
+    }
 
     // 去重兜底：上传完成后发现同 SHA-256 的 READY 文件已存在，本次文件直接标记删除（不影响已有文件，不阻塞上传）
-    const duplicate = await findReusableFile(app, actualSha256, file.id);
-    if (duplicate) {
-      await app.db.transaction(async (tx) => {
-        await tx.update(files).set({ status: "DELETED", deletedAt: new Date(), updatedAt: new Date() })
-          .where(eq(files.id, file.id));
-        await writeAuditLog({
-          db: tx, request, actor: user, projectId: file.projectId ?? undefined,
-          action: AUDIT_ACTIONS.FILE_DELETED, targetType: "file", targetId: file.id,
-          beforeJson: { status: file.status, objectKey: file.objectKey },
-          afterJson: { reason: "SHA256_DUPLICATE", duplicateOfFileId: duplicate.id }
+    // 公开文库不做合并：每个条目必须持有独立文件，避免上下架/删除互相影响。
+    if (file.purpose !== "PUBLIC_LIBRARY") {
+      const duplicate = await findReusableFile(app, actualSha256, file.id);
+      if (duplicate) {
+        await app.db.transaction(async (tx) => {
+          await tx.update(files).set({ status: "DELETED", deletedAt: new Date(), updatedAt: new Date() })
+            .where(eq(files.id, file.id));
+          await writeAuditLog({
+            db: tx, request, actor: user, projectId: file.projectId ?? undefined,
+            action: AUDIT_ACTIONS.FILE_DELETED, targetType: "file", targetId: file.id,
+            beforeJson: { status: file.status, objectKey: file.objectKey },
+            afterJson: { reason: "SHA256_DUPLICATE", duplicateOfFileId: duplicate.id }
+          });
         });
-      });
-      return ok(request, {
-        message: "已存在相同文件，本次上传已合并",
-        fileId: duplicate.id,
-        duplicateOfFileId: duplicate.id
-      });
+        return ok(request, {
+          message: "已存在相同文件，本次上传已合并",
+          fileId: duplicate.id,
+          duplicateOfFileId: duplicate.id
+        });
+      }
     }
 
     const normalizedSha256 = file.sha256 ? undefined : actualSha256.toLowerCase();
@@ -264,7 +326,9 @@ export async function fileRoutes(app: FastifyInstance) {
       });
       const message = file.purpose === "KNOWLEDGE_SOURCE"
         ? "知识源文件上传完成，请通过知识库创建并解析"
-        : "聊天图片上传完成";
+        : file.purpose === "PUBLIC_LIBRARY"
+          ? "公开文库文件上传完成，可直接保存为文库条目（不进入知识库与 AI 检索）"
+          : "聊天图片上传完成";
       return ok(request, { message, fileId: file.id, status: "READY" });
     }
 

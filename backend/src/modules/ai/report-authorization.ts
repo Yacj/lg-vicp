@@ -1,5 +1,6 @@
 import type { ToolRuntimeContext } from "./tools/tool-runtime.js";
 import { AppError } from "../../shared/errors.js";
+import { hasVerbatimEvidence } from "./ai-domain-policy.js";
 export function solutionReportError(code: string, message: string): never {
   throw new AppError(code, message, 400, { errorCode: code });
 }
@@ -20,6 +21,19 @@ export function hasReportAuthorization(ctx: ReportAuthorizationInput & { user: {
     && semantic.confidence >= .9 && !semantic.unresolved && !semantic.ambiguity.length
     && effect?.direct === true && effect.polarity === "AFFIRMATIVE" && effect.speechAct === "REQUEST"
     && effect.evidence === ctx.userMessage && effect.evidence.trim().length > 0;
+}
+/** 参考资料身份可由Backend唯一绑定；生成授权仍需本轮独立整句复核>=0.9。此凭据不能用于正式报告。 */
+export function hasReferenceReportAuthorization(ctx: ReportAuthorizationInput & { user: { id: string }; conversation: { id: string } }) {
+  if (hasReportAuthorization(ctx)) return true;
+  const authorization = ctx.domainDecision?.referenceReportAuthorization, semantic = ctx.domainDecision?.semantic;
+  return authorization?.purpose === "REFERENCE_SCHEME_ONLY" && authorization.userId === ctx.user.id
+    && authorization.conversationId === ctx.conversation.id && authorization.evidence === ctx.userMessage
+    && ctx.domainDecision?.policyReason === "REFERENCE_REPORT_EXECUTION_REVIEWED"
+    && semantic?.intent === "REPORT_REQUEST" && semantic.requestedEffect === "REPORT_GENERATION"
+    && semantic.confidence >= .8 && !semantic.unresolved && !semantic.ambiguity.length
+    && semantic.effectRequest?.direct === true && semantic.effectRequest.polarity === "AFFIRMATIVE"
+    && semantic.effectRequest.speechAct === "REQUEST" && semantic.effectRequest.evidence === ctx.userMessage
+    && !!semantic.reportSource && hasVerbatimEvidence(ctx.userMessage, semantic.reportSource.evidence);
 }
 export function currentAuthorizedReportType(ctx: Pick<ToolRuntimeContext, "domainDecision" | "reportAuthorization">) {
   return ctx.reportAuthorization?.reportType ?? ctx.domainDecision?.semantic?.reportType ?? undefined;

@@ -27,3 +27,17 @@ it("相关解释可延续实际焦点；跨用户、超时或失效候选不能�
   expect(currentReferenceFocus(history, scope, { ...lookup, candidateResultInvalid: true }, now)).toEqual([]);
   expect(currentReferenceFocus(history, scope, lookup, now + 25 * 3600_000)).toEqual([]);
 });
+it("成功计算按实际发布ID和新Revision恢复焦点，不能绑定旧参考行或模型生成身份", () => {
+  const calculated = { ...lookup, candidates: [{ id: "calc", calculationId: "record", sourceType: "CALCULATED" },
+    { id: "reference", sourceType: "REFERENCE" }] } as any;
+  const completed = { domainIntent: "THERMAL_CALCULATE", relation: "CONTINUE", referenceQueryRevisionBefore: 2,
+    referenceQueryRevisionAfter: 3, candidateIdList: ["calc", "reference", "invented"] };
+  expect(currentReferenceFocus([row(completed)], scope, calculated, now)).toEqual(["calc"]);
+  const oldRead = row({ domainIntent: "REFERENCE_QUERY", referenceQueryRevisionBefore: 1, referenceQueryRevisionAfter: 2 });
+  for (const failed of [{ ...completed, referenceQueryRevisionAfter: 2 }, { ...completed, referenceQueryRevisionBefore: 3 },
+    { ...completed, candidateIdList: [] }]) {
+    expect(currentReferenceFocus([row(failed), oldRead], scope, calculated, now)).toEqual([]);
+  }
+  expect(currentReferenceFocus([row(completed, { ...scope, userId: "other" })], scope, calculated, now)).toEqual([]);
+  expect(currentReferenceFocus([row(completed)], scope, { ...calculated, candidates: [{ id: "calc", sourceType: "CALCULATED" }] }, now)).toEqual([]);
+});

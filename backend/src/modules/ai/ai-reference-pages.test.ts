@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { buildKnowledgePageRenderModel, THERMAL_PAGE_FIELDS } from "../../shared/knowledge-page-render.js";
 import type { PageRecognitionResult } from "../../shared/page-recognition.js";
 import { bindReferencePageMatch, buildReferencePageBlocks, storeReferencePageBlocks, type ReferencePageBlock } from "./reference-page.js";
-import { hydrateMessageReferencePages, loadPublishedKnowledgeReferences, persistMessageReferencePages, resolveConfirmedReferenceAnswer, restoreReferencePageMatches } from "./ai-reference-pages.service.js";
+import { hydrateMessageReferencePages, loadPublishedKnowledgeReferences, persistMessageReferencePages, referencePagesByConstructionCodes, resolveConfirmedReferenceAnswer, restoreReferencePageMatches } from "./ai-reference-pages.service.js";
 import { isReferencePageConsumable } from "./reference-page-access.js";
 import { formatConfirmedLookupAnswer } from "../knowledge/knowledge-test-reference.js";
 import type { WikiHit } from "../knowledge/knowledge.service.js";
@@ -105,5 +105,43 @@ describe("C端完整参考页协议", () => {
     expect(isReferencePageConsumable({ ...base, usageMode: "BROWSE_ONLY" })).toBe(false);
     expect(isReferencePageConsumable({ ...base, currentVersionId: "new" })).toBe(false);
     expect(isReferencePageConsumable({ ...base, effectiveDate: "2999-01-01" })).toBe(false);
+  });
+});
+
+describe("选型候选 → 参考页取页", () => {
+  /**
+   * 图集里「外墙F4-1」这类构造没有型号列，解析出的 constructionCode 是 null，
+   * 编号落在 systemName 上。曾经只认 constructionCode，整条 F 系列取不到页，
+   * 客户看到「10 个档位合格」却没有表格。
+   */
+  const codeOnNameSnapshot: PageRecognitionResult = { pageLabel: "42", pageTitle: "预制混凝土保温外墙板", fullText: "",
+    systems: ["外墙F4-1", "外墙F4-2"].map(name => ({ constructionCode: undefined, systemName: name, specClass: "I",
+      layers: [{ order: 1, name: "钢筋混凝土内叶墙", thicknessMm: 200, lambda: 1.74, alpha: 1, rValue: 0.115 }],
+      options: [{ thicknessMm: 25, productThermalResistance: 4.3, totalThermalResistance: 4.31, kValue: 0.232 },
+        { thicknessMm: 30, productThermalResistance: 5.1, totalThermalResistance: 5.12, kValue: 0.196 }] })) };
+  const fPageId = randomUUID(), fDocumentId = randomUUID(), fVersionId = randomUUID();
+  function coverageApp(metadata: unknown) {
+    const pageRow = { page: { id: fPageId, documentId: fDocumentId, versionId: fVersionId, pageLabel: "42", physicalPageNumber: 42, pageImageObjectKey: null, metadata: { confirmedStructuredData: metadata } },
+      document: { id: fDocumentId, title: "图集", status: "ACTIVE", deletedAt: null, currentVersionId: fVersionId, projectId: null, insulationSystemId: null },
+      version: { id: fVersionId, status: "PUBLISHED", usageMode: "AI_ENABLED", effectiveDate: null, expiryDate: null } };
+    const db = { select: (selection: Record<string, unknown>) => {
+      const keys = Object.keys(selection).join();
+      const rows = keys === "id,metadata,pageLabel" ? [{ id: fPageId, metadata: pageRow.page.metadata, pageLabel: "42" }] : [pageRow];
+      const query: any = { from: () => query, innerJoin: () => query, where: () => Promise.resolve(rows) };
+      return query;
+    } };
+    return { db, log: { warn: vi.fn() }, storage: { createDownloadUrl: vi.fn(async () => "https://example.test/f.png") } } as unknown as FastifyInstance;
+  }
+  it("构造编号只在系统名上时也能取到页并高亮对应档位", async () => {
+    const pages = await referencePagesByConstructionCodes(coverageApp(codeOnNameSnapshot),
+      [{ constructionCode: "外墙F4-1", thicknessMm: 25, kValue: 0.232 }, { constructionCode: "外墙F4-2", thicknessMm: 30, kValue: 0.196 }], null,
+      );
+    expect(pages).toHaveLength(1);
+    expect(pages[0]!.page.pageLabel).toBe("42");
+    expect(pages[0]!.matches).toHaveLength(2);
+    const thicknessOf = new Map(pages[0]!.renderModel!.constructions
+      .flatMap(construction => construction.options.map(option => [option.optionId, option.thicknessMm] as const)));
+    expect(pages[0]!.matches.map(match => thicknessOf.get(match.optionId)).sort((left, right) => Number(left) - Number(right)))
+      .toEqual([25, 30]);
   });
 });

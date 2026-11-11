@@ -5,7 +5,8 @@ import { normalizeThermalLookupQuery, parseThermalLookupMessage, inferThermalLoo
 import { entityFields, traceQueryState, type ThermalQueryState } from "./thermal-query-state.js";
 import { resolveQueryEntities, type QueryAlias, type QueryEntity } from "./thermal-entity-resolver.js";
 import { parseThermalThicknessMessage } from "./thermal-lookup-thickness.js";
-import { groundedPageAttribute, pageAttributeFields, confirmedPageReadFieldSchema } from "../../shared/confirmed-page-query.js";
+import { groundedPageAttribute, pageAttributeFields, confirmedPageReadFieldSchema, explicitApplicationPart } from "../../shared/confirmed-page-query.js";
+import { normalizeLengthNotation } from "../../shared/length-notation.js";
 
 const metricSchema = z.enum(["K", "TOTAL_R", "PRODUCT_R"]);
 const operatorSchema = z.enum(["EXACT", "APPROX", "MAX_LIMIT", "MIN_LIMIT", "LT", "GT"]);
@@ -30,11 +31,11 @@ export const semanticQuerySchema = z.object({
   confidence: z.number().min(0).max(1)
 }).strict();
 export type SemanticQuery = z.infer<typeof semanticQuerySchema>;
-export type SemanticDictionary = { entities: QueryEntity[]; aliases: QueryAlias[]; sourceSets?: Array<{ id: string; code: string; name: string; source: string | null; reference: string | null }> };
+export type SemanticDictionary = { entities: QueryEntity[]; aliases: QueryAlias[]; confirmedNameBindings?: Array<{ field: string; original: string; name: string }>; sourceSets?: Array<{ id: string; code: string; name: string; source: string | null; reference: string | null }> };
 
 /** 只归一格式，不选择指标、模式或业务实体。 */
 export function normalizeSemanticText(message: string): string {
-  return message.normalize("NFKC").replace(/R₀/gi, "R0").replace(/㎡/g, "m²")
+  return normalizeLengthNotation(message).replace(/R₀/gi, "R0").replace(/㎡/g, "m²")
     .replace(/m2/g, "m²").replace(/[⋅・]/g, "·").replace(/[，；：]/g, ch => ({ "，": ",", "；": ";", "：": ":" })[ch]!)
     .replace(/\s+/g, " ").trim();
 }
@@ -135,12 +136,17 @@ export function applySemanticQuery(message: string, semanticInput: unknown, dict
   let changedCode: string | undefined;
   const changedPageAttributes = new Map<string, string>();
   const groundedParentParts = new Set<NonNullable<ThermalQueryState["applicationPart"]>>();
+  const groundedRoofForms = new Set<NonNullable<ThermalQueryState["roofForm"]>>();
   // 先定位体系，再在体系内消解重复构造编号，不能依赖模型数组顺序。
   const constraints = semantic.constraints.map(canonicalSubstrateThickness).sort((a, b) => Number(b.type === "ENTITY" && b.field === "systemId") - Number(a.type === "ENTITY" && a.field === "systemId")
     || Number((a.field === "schemeCode" || a.field === "specClass" || a.field === "placement") && a.operation === "APPEND") - Number((b.field === "schemeCode" || b.field === "specClass" || b.field === "placement") && b.operation === "APPEND"));
   for (const constraint of constraints) {
     const evidence = normalizeSemanticText(constraint.evidence);
-    if (!text.includes(evidence) || constraint.confidence < 0.75) { reject("query", "部分条件的语义或依据不明确，请确认。"); continue; }
+    // 只有Backend从当前有权名称及用户刚才的明确确认形成的词义绑定，可替代模型对该名称的猜测。
+    // 原模型分数保留；数值、其他字段及整轮置信门禁不变。
+    const confirmedIdentity = constraint.type === "ENTITY" && constraint.field === "systemHint" && dictionary.confirmedNameBindings?.some(binding =>
+      binding.field === "systemHint" && normalizeSemanticText(binding.original) === normalizeSemanticText(constraint.entityText ?? ""));
+    if (!text.includes(evidence) || constraint.confidence < 0.75 && !confirmedIdentity) { reject("query", "部分条件的语义或依据不明确，请确认。"); continue; }
     if (constraint.type === "ENTITY") {
       if (constraint.field && (pageAttributeFields as readonly string[]).includes(constraint.field)) {
         const field = constraint.field as typeof pageAttributeFields[number];
@@ -166,6 +172,10 @@ export function applySemanticQuery(message: string, semanticInput: unknown, dict
               const parent = groundedPageAttribute("applicationPart", literal);
               if (parent === "ROOF" || parent === "EXTERNAL_WALL") groundedParentParts.add(parent);
             }
+            if (field === "applicationPart") {
+              const form = groundedPageAttribute("roofForm", literal);
+              if (form === "FLAT" || form === "SLOPED") groundedRoofForms.add(form);
+            }
           }
         }
         else reject(field, "多个不同构造属性不能收窄为任意一个值，请分别查询或保留全部对象。");
@@ -187,7 +197,10 @@ export function applySemanticQuery(message: string, semanticInput: unknown, dict
       }
       // 名称提示及强格式编码只是硬筛选条件，不签发正式目录ID；事实仍从确认来源匹配。
       if (constraint.operation === "SET" && field === "systemHint") {
-        query.systemHint = constraint.entityText;
+        const confirmed = dictionary.confirmedNameBindings?.find(binding => binding.field === "systemHint"
+          && normalizeSemanticText(binding.original) === normalizeSemanticText(constraint.entityText!));
+        // 配置别名用于解析目录身份；不能把用户的品牌范围替换成某一材料全名，排除知识库中的其他同品牌做法。
+        query.systemHint = confirmed?.name ?? constraint.entityText;
         const named = resolveQueryEntities(constraint.entityText, {}, dictionary.entities, dictionary.aliases);
         query.systemId = named.systemId; query.systemIds = named.systemIds;
         continue;
@@ -383,8 +396,7 @@ export function applySemanticQuery(message: string, semanticInput: unknown, dict
   // 可确定绑定的原话条件不能被分类模型漏掉。
   // SM-PAGE-SCOPE-COVERAGE-01：封闭部位枚举的遗漏校验；只拒绝，不据词选择意图或补筛选条件。
   // 同时出现两种部位交语义合同处理；显式REMOVE由原逐字段证据核验，不重建已取消条件。
-  const mentionedParts = [...new Set(scopeText.match(/外墙|屋面/g) ?? [])];
-  const expectedPart = mentionedParts.length === 1 ? groundedPageAttribute("applicationPart", mentionedParts[0]!) : undefined;
+  const expectedPart = explicitApplicationPart(scopeText)?.value;
   const removedPart = semantic.constraints.some(item => item.type === "ENTITY" && item.field === "applicationPart" && item.operation === "REMOVE");
   // 同一已核验字形可证明子属性及父部位；不要求模型重复输出父字段。
   // 只补充更窄的限制，不覆盖已指定的不同部位，也不从未通过证据检查的提案推断。
@@ -392,6 +404,14 @@ export function applySemanticQuery(message: string, semanticInput: unknown, dict
     const parent = [...groundedParentParts][0]!;
     if (!query.applicationPart) query.applicationPart = parent;
     else if (query.applicationPart !== parent) reject("applicationPart", "建筑部位与已明确的构造属性不一致，请确认。");
+  }
+  // 已通过原话/字段校验的复合字形同时包含坡平限制，不能只留下父部位。
+  // 独立roofForm提案冲突仍拒绝；该归一不产生新身份或操作授权。
+  if (groundedRoofForms.size === 1) {
+    const form = [...groundedRoofForms][0]!;
+    if (changedPageAttributes.has("roofForm") && query.roofForm !== form)
+      reject("roofForm", "屋面形式与已明确的部位字形不一致，请确认。");
+    else query.roofForm = form;
   }
   if (expectedPart && query.applicationPart !== expectedPart && !removedPart)
     reject("applicationPart", "本轮明确的建筑部位未被完整保留，请确认。");

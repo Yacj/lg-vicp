@@ -6,7 +6,7 @@ import { groundedPageAttribute } from "../../shared/confirmed-page-query.js";
 import { normalizeThermalLookupQuery, getCandidateMetricValue, metricRankingGap } from "../thermal/thermal-lookup-mode.js";
 import { validateCandidateAgainstQueryState, type ConstraintCandidate, type ThermalQueryState } from "../thermal/thermal-query-state.js";
 import { diagnoseReferenceQuery, withoutReferenceMetrics, type ReferenceQueryDiagnostics } from "../thermal/reference-query-diagnostics.js";
-import { legacyConfirmedPagePart, confirmedTableTitleSpecClass } from "../../shared/legacy-confirmed-page-scope.js";
+import { legacyConfirmedPagePart, legacyConfirmedRoofAttributes, confirmedTableTitleSpecClass } from "../../shared/legacy-confirmed-page-scope.js";
 
 export interface ConfirmedPageSnapshot {
   page: { id: string; versionId: string; documentId?: string; pageLabel?: string | null; pageLabelSource?: string; pageLabelVerified?: boolean };
@@ -50,16 +50,20 @@ export function queryConfirmedPageFacts(snapshots: readonly ConfirmedPageSnapsho
       const system = data.systems[index];
       if (!system) continue;
       const applicationPart = construction.applicationPart ?? (data.schemaVersion !== 2 ? legacyConfirmedPagePart(data.pageTitle) : undefined);
+      const legacyRoof = data.schemaVersion !== 2 && applicationPart === "ROOF"
+        ? legacyConfirmedRoofAttributes(construction.rawConstructionLabel, construction.systemName) : undefined;
+      const roofForm = construction.roofForm ?? legacyRoof?.roofForm;
+      const placement = construction.placement ?? legacyRoof?.placement;
       if (query.applicationPart != null && query.applicationPart !== applicationPart) continue;
-      if ((["roofForm", "placement"] as const).some(field => query[field] != null && query[field] !== construction[field])) continue;
+      if (query.roofForm != null && query.roofForm !== roofForm || query.placement != null && query.placement !== placement) continue;
       if (query.waterproofGrade && groundedPageAttribute("waterproofGrade", query.waterproofGrade) !== groundedPageAttribute("waterproofGrade", construction.waterproofGrade ?? "")) continue;
       if (query.constructionCodes?.length && !query.constructionCodes.some(value => code(value) === code(construction.constructionCode ?? ""))) continue;
       for (const [optionIndex, option] of construction.options.entries()) {
         if (option.thicknessMm == null || option.thicknessMm <= 0) continue;
         const sourceOption = system.options?.[optionIndex];
         const candidate = { systemId: systemId ?? undefined, systemName: [data.pageTitle, construction.systemName].filter(Boolean).join(" / ") || undefined,
-          applicationPart, roofForm: construction.roofForm ?? undefined,
-          placement: construction.placement ?? undefined, waterproofGrade: construction.waterproofGrade ? groundedPageAttribute("waterproofGrade", construction.waterproofGrade) : undefined, pageLabel: visiblePageLabel(page) ?? undefined,
+          applicationPart, roofForm: roofForm ?? undefined,
+          placement: placement ?? undefined, waterproofGrade: construction.waterproofGrade ? groundedPageAttribute("waterproofGrade", construction.waterproofGrade) : undefined, pageLabel: visiblePageLabel(page) ?? undefined,
           schemeId: system.schemeId ?? undefined, schemeCode: code(construction.constructionCode ?? ""),
           productSpecId: sourceOption?.productSpecId ?? undefined, catalogProductId: sourceOption?.catalogProductId,
           specClass: construction.specClass ?? consistentTitleClass, substrateMaterial: construction.baseMaterial ?? undefined,

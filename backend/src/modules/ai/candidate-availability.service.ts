@@ -1,3 +1,4 @@
+import { customerCandidateName } from "../../shared/customer-display.js";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import type { ChatReadOnlyReference } from "./solution-action-semantic.js";
@@ -30,7 +31,8 @@ export function previousCandidateAvailability(rows: readonly { id: string; creat
     const parsed = mismatchSchema.safeParse(d.referenceQueryDiagnostics?.specThicknessMismatches ?? []);
     const conflicts = referenceDataConflictsSchema.safeParse(d.referenceQueryDiagnostics?.dataConflicts ?? []);
     return parsed.success && conflicts.success && (parsed.data.length || conflicts.data.length) ? { messageId: row.id, revision: lookup.candidateQueryRevision,
-      candidateCount: lookup.candidates.length, specThicknessMismatches: parsed.data } : undefined;
+      candidateCount: lookup.candidates.length, specThicknessMismatches: parsed.data,
+      ...(conflicts.data.length ? { dataConflicts: conflicts.data } : {}) } : undefined;
   }
   return undefined;
 }
@@ -51,7 +53,7 @@ export async function explainCandidateAvailability(ctx: ReferenceReadContext, pu
   const mismatches = mismatchSchema.safeParse(current.queryDiagnostics.specThicknessMismatches ?? []);
   const disclosed = referenceDataConflictsSchema.safeParse(current.queryDiagnostics.dataConflicts ?? []);
   if (!mismatches.success || !disclosed.success || !mismatches.data.length && !disclosed.data.length) return undefined;
-  const names = available.map(row => `${row.schemeCode ?? row.schemeName ?? "当前参考方案"}${row.thicknessMm == null ? "" : `（${row.thicknessMm}mm）`}`).join("、");
+  const names = available.map(row => `${customerCandidateName(row)}${row.thicknessMm == null ? "" : `（${row.thicknessMm}mm）`}`).join("、");
   const conflicts = disclosed.success && disclosed.data.length ? disclosed.data : mismatches.data.map(specThicknessConflict);
   const answer = [purpose === "READ" ? "这条记录的厚度与关联规格不一致，暂不能直接选用；这不等于产品本身不能用。" : purpose === "ACTION" ? "这次方案操作还没有执行。" : available.length < 2 ? "目前还不能完成这两套方案的比较。" : "当前参考资料有一项需要先核对。",
     ...conflicts.map(renderReferenceDataConflict),
@@ -62,6 +64,6 @@ export async function explainCandidateAvailability(ctx: ReferenceReadContext, pu
     return { fingerprint: createHash("sha256").update(JSON.stringify({ rowId: sourceRow?.rowId ?? null, conflict })).digest("hex"), label: row?.schemeName ?? "待核对的参考记录",
       code: row?.schemeCode, thicknessMm: row?.rowThicknessMm, conflict };
   });
-  return { answer, queryRevision: history.revision, readOnlyCatalog: { queryRevision: history.revision, references },
+  return { answer, sourceMessageId: history.messageId, queryRevision: history.revision, readOnlyCatalog: { queryRevision: history.revision, references },
     diagnostics: { specThicknessMismatches: mismatches.data, dataConflicts: conflicts }, validationCode: "CANDIDATE_AVAILABILITY_REVALIDATED" as const };
 }

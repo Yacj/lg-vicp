@@ -70,6 +70,12 @@ describe("候选条件三态判定 evaluateConditions", () => {
     expect(state.missing).toContain("buildingType");
   });
 
+  it("居住和公共的枚举能对上选用表里的中文建筑类型", () => {
+    expect(evaluateConditions({ ...baseRows[0]!, setBuildingTypes: ["住宅"] }, { buildingType: "RESIDENTIAL" }).matched).toContain("buildingType");
+    expect(evaluateConditions({ ...baseRows[0]!, setBuildingTypes: ["公共建筑"] }, { buildingType: "PUBLIC" }).matched).toContain("buildingType");
+    expect(evaluateConditions({ ...baseRows[0]!, setBuildingTypes: ["住宅"] }, { buildingType: "PUBLIC" }).unmatched).toContain("buildingType");
+  });
+
   it("K 值条件：kValue <= targetK 命中", () => {
     expect(evaluateConditions(baseRows[0]!, { targetK: 0.32 }).matched).toContain("targetK");
     expect(evaluateConditions(baseRows[0]!, { targetK: 0.25 }).unmatched).toContain("targetK");
@@ -326,5 +332,53 @@ describe("指标列缺失 vs 指标不满足（诊断必须分开）", () => {
     expect(isMetricCondition("thickness")).toBe(false);
     expect(isMetricCondition("specClass")).toBe(false);
     expect(isMetricCondition("substrateThickness")).toBe(false);
+  });
+});
+
+describe("推荐优先级参与候选排序（T09 / T10）", () => {
+  /** 受控 fixture：X 优先级最高但 K 超限；Y/Z 同优先级、厚度不同 */
+  const priorityRows: CandidateRow[] = [
+    makeRow({ rowId: "X", thicknessMm: 20, totalThermalResistance: 3.2, kValue: 0.31, recommendPriority: 4 }),
+    makeRow({ rowId: "Y", thicknessMm: 25, totalThermalResistance: 3.6, kValue: 0.28, recommendPriority: 3 }),
+    makeRow({ rowId: "Z", thicknessMm: 18, totalThermalResistance: 3.7, kValue: 0.27, recommendPriority: 3 })
+  ];
+
+  it("T09：先按硬约束排除超目标 K 的高优先级候选，再按优先级降序、同级厚度升序", () => {
+    const outcome = matchThermalCandidates(priorityRows, { targetK: 0.3, kMode: "MAX_LIMIT" });
+    expect(outcome.candidates.map(candidate => candidate.candidateId)).toEqual(["Z", "Y"]);
+    // X 被排除的原因必须是 K 条件未命中，而不是优先级不足
+    expect(outcome.candidates.some(candidate => candidate.candidateId === "X")).toBe(false);
+  });
+
+  it("T10：优先级高的排在更薄的前面，但厚度信息不被篡改", () => {
+    const rows: CandidateRow[] = [
+      makeRow({ rowId: "A", thicknessMm: 25, totalThermalResistance: 3.8, kValue: 0.26, recommendPriority: 4 }),
+      makeRow({ rowId: "B", thicknessMm: 15, totalThermalResistance: 3.4, kValue: 0.29, recommendPriority: 3 })
+    ];
+    const outcome = matchThermalCandidates(rows, { targetK: 0.3, kMode: "MAX_LIMIT" });
+    expect(outcome.candidates.map(candidate => candidate.candidateId)).toEqual(["A", "B"]);
+    expect(outcome.candidates.map(candidate => candidate.result.thicknessMm)).toEqual([25, 15]);
+    expect(outcome.candidates[0]!.recommendPriority).toBe(4);
+  });
+
+  it("未配置优先级时保持既有顺序（旧行为不被新排序层改变）", () => {
+    const rows: CandidateRow[] = [
+      makeRow({ rowId: "thick-30", thicknessMm: 30, totalThermalResistance: 4.6, kValue: 0.22 }),
+      makeRow({ rowId: "thick-25", thicknessMm: 25, totalThermalResistance: 4.2, kValue: 0.25 }),
+      makeRow({ rowId: "thick-35", thicknessMm: 35, totalThermalResistance: 5.0, kValue: 0.19 })
+    ];
+    const outcome = matchThermalCandidates(rows, { targetK: 0.3, kMode: "MAX_LIMIT" });
+    // MAX_LIMIT 下旧逻辑按 targetK - K 升序：最接近上限（0.25）者优先
+    expect(outcome.candidates.map(candidate => candidate.candidateId)).toEqual(["thick-25", "thick-30", "thick-35"]);
+  });
+
+  it("指定分层时不返回当量记录，未标注算法的记录也不凑数", () => {
+    const rows: CandidateRow[] = [
+      makeRow({ rowId: "layered", calculationMode: "LAYERED", kValue: 0.28 }),
+      makeRow({ rowId: "equivalent", calculationMode: "EQUIVALENT", kValue: 0.27 }),
+      makeRow({ rowId: "unset", calculationMode: null, kValue: 0.26 })
+    ];
+    const outcome = matchThermalCandidates(rows, { targetK: 0.3, kMode: "MAX_LIMIT", calculationMode: "LAYERED" });
+    expect(outcome.candidates.map(candidate => candidate.candidateId)).toEqual(["layered"]);
   });
 });

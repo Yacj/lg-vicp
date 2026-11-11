@@ -1,11 +1,11 @@
-import { messageChronology } from "./message-chronology.js";
+import { messageChronology, notHidden } from "./message-chronology.js";
 import { randomUUID } from "node:crypto";
 import { loadActiveSolution, solutionDto } from "./solution-state.service.js";
 import { hydrateMessageReferencePages } from "./ai-reference-pages.service.js";
 import { generateObject, streamText, type LanguageModelUsage, type ModelMessage } from "ai";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import { and, asc, count, desc, eq, ilike, inArray, isNull, lt, lte, notInArray, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, ilike, inArray, isNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { env } from "../../config/env.js";
 import {
@@ -22,7 +22,9 @@ import {
   reportSources,
   reports,
   shareLinks,
-  users
+  users,
+  selectionTasks,
+  taskParts
 } from "../../db/schema.js";
 import { AI_FEEDBACK_REACTIONS, AI_QUICK_PROMPT_POSITIONS, AI_SCENES, AUTH_CLIENTS, AUDIT_ACTIONS, CLIENT_APPS, SHARE_TARGET_TYPES } from "../../shared/constants.js";
 import { AiError, toAiError } from "../../shared/ai-errors.js";
@@ -69,6 +71,8 @@ import {
 import { listClientQuickPrompts } from "./ai-quick-prompt.service.js";
 import { resolveAiCapabilities } from "./ai-capability-router.js";
 import { formatConversationTaskContext } from "./conversation-task.js";
+import { loadAuthorizedProjectContext } from "../projects/authorized-project-context.js";
+import { projectParamsSchema } from "../projects/project.schemas.js";
 
 const sceneValues = [
   AI_SCENES.GENERAL_CHAT,
@@ -410,7 +414,8 @@ export async function aiRoutes(app: FastifyInstance) {
     if (!conversation || conversation.deletedAt) throw new NotFoundError("AI 会话不存在");
     ensureConversationOwner(user, conversation);
     const messages = await app.db.select().from(aiMessages)
-      .where(eq(aiMessages.conversationId, conversation.id)).orderBy(...messageChronology("ASC"));
+      .where(and(eq(aiMessages.conversationId, conversation.id), notHidden()))
+      .orderBy(...messageChronology("ASC"));
     const messageIds = messages.map((message) => message.id);
     const attachmentRows = messageIds.length === 0 ? [] : await app.db.select({
       attachment: aiMessageAttachments,
@@ -458,6 +463,9 @@ export async function aiRoutes(app: FastifyInstance) {
       status: message.status,
       content: message.content,
       referencePages: messageReferences.get(message.id) ?? [],
+      // 对比表与思考链从 metadata 还原：历史回看要和当时看到的一致
+      materialComparison: (message.metadata as { materialComparison?: unknown } | null)?.materialComparison ?? null,
+      processingSteps: (message.metadata as { processingSteps?: unknown[] } | null)?.processingSteps ?? [],
       reasoningMode: message.reasoningMode,
       model: message.model,
       durationMs: message.durationMs,
@@ -718,6 +726,25 @@ export async function aiRoutes(app: FastifyInstance) {
   });
 
   // ---------------------------------------------------------------- 会话保温体系上下文
+
+  route.get("/projects/:id/authorized-context", {
+    preHandler: [app.authenticate],
+    schema: {
+      tags: ["共用 / 项目"],
+      summary: "读取授权项目上下文（authorizedProjectContext）",
+      description:
+        "安全只读 DTO：项目权限、部门范围与内容所有权均由 Backend 判定。"
+        + "06 AI 对话工作线必须消费本接口，不得重新实现项目/部门权限判定。",
+      params: projectParamsSchema
+    }
+  }, async (request) => {
+    const user = getCurrentUser(request);
+    return ok(request, await loadAuthorizedProjectContext({
+      db: app.db,
+      user,
+      projectId: request.params.id
+    }));
+  });
 
   route.get("/context/insulation-systems", {
     preHandler: [app.authenticate],
@@ -1085,6 +1112,15 @@ export async function aiRoutes(app: FastifyInstance) {
       body: regenerateBodySchema
     }
   }, async (request, reply) => {
+    /**
+     * 重新生成暂时关闭。
+     * 它要同时满足「删掉这条之后的对话」和「条件回退到那一刻」，
+     * 现有历史消息没有保存当轮条件快照，无法可靠回退，容易生成前后不一致的回答。
+     * 等新对话都带上 selectionSnapshot 后再打开。
+     */
+    if (process.env.AI_REGENERATE_ENABLED !== "1") {
+      throw new ConflictError("重新生成功能暂时关闭；如需重来，请新建一个对话");
+    }
     const startedAt = Date.now();
     const requestId = request.id;
     const user = getCurrentUser(request);
@@ -1137,6 +1173,7 @@ export async function aiRoutes(app: FastifyInstance) {
       role: "ASSISTANT",
       content: "",
       status: "PENDING",
+      // 不复用原时间戳：后续对话已被隐藏，新回答自然落在末尾；复用反而会和原提问的时间戳打平、排序错位
       reasoningMode: row.conversation.reasoningMode,
       providerId: runtime.primary.providerId,
       provider: runtime.primary.providerName,
@@ -1154,6 +1191,75 @@ export async function aiRoutes(app: FastifyInstance) {
     }).returning();
     if (!assistantMessage) throw new Error("AI 消息创建失败");
     createdAssistantMessageId = assistantMessage.id;
+    /**
+     * 隐藏放在新回答建好之后：先隐藏再校验的话，一旦后续校验失败，
+     * 这段对话就整段消失、又没有新回答，等于把客户内容弄丢了。
+     */    /**
+     * 重新生成 = 从这条回答处重来：
+     * 这条回答本身和它之后的所有对话（含客户追问）都要消失，否则新答案会被追加到会话末尾，
+     * 重新打开时就成了「旧问题配新答案」，也就是客户反馈的牛头不对马嘴。
+     * 这里只做隐藏、不物理删除——report_sources 对消息是 RESTRICT，删了会连带报告出错。
+     */
+    /**
+     * 按顺序取 ID，不按时间戳：同一轮问答的时间戳常常只差到毫秒，甚至完全相同，
+     * 用 createdAt 比较会把客户那句提问一起吞掉（实测就出现过只剩一条回答）。
+     */
+    const ordered = await app.db.select({ id: aiMessages.id, role: aiMessages.role })
+      .from(aiMessages)
+      .where(and(eq(aiMessages.conversationId, row.conversation.id), notHidden()))
+      .orderBy(...messageChronology("ASC"));
+    const targetIndex = ordered.findIndex(item => item.id === row.message.id);
+    const hiddenIds = (targetIndex >= 0
+      ? ordered.slice(targetIndex).map(item => item.id)
+      : [row.message.id]).filter(id => id !== assistantMessage.id);
+    if (hiddenIds.length) {
+      await app.db.update(aiMessages).set({
+        metadata: sql`coalesce(${aiMessages.metadata}, '{}'::jsonb) || '{"hiddenFromList": true}'::jsonb`
+      }).where(inArray(aiMessages.id, hiddenIds));
+    }
+    // 这一轮之后是否还有对话：有的话条件要回退，否则重算会带上下文的 K 和目标
+    const hadLaterTurns = targetIndex >= 0 && ordered.slice(targetIndex + 1).length > 0;
+
+    /**
+     * 重算一个中间轮次时，选型条件要跟着回到那一刻。
+     * 否则客户在这条之后改过的 K、换过的系统会继续生效，新答案就成了「用后面的条件回答前面的问题」。
+     * 每条回答都留了当轮快照（selectionSnapshot），有就精确还原；没有就清空，让它重新问，绝不沿用后面的值。
+     */
+    if (hadLaterTurns) {
+      const snapshot = (row.message.metadata as { selectionSnapshot?: {
+        regionCode?: string | null, buildingType?: string | null,
+        parts?: Array<{ applicationPart?: string, systemScope?: string[], systemScopeNames?: string[], targetK?: number | null, calculationMode?: string | null }>
+      } } | null)?.selectionSnapshot;
+      const [task] = await app.db.select().from(selectionTasks)
+        .where(and(eq(selectionTasks.conversationId, row.conversation.id), eq(selectionTasks.active, true))).limit(1);
+      if (task) {
+        await app.db.update(selectionTasks).set({
+          ...(snapshot?.regionCode ? { regionCode: snapshot.regionCode } : {}),
+          ...(snapshot?.buildingType ? { buildingType: snapshot.buildingType as "PUBLIC" | "RESIDENTIAL" } : {}),
+          revision: task.revision + 1,
+          updatedAt: new Date()
+        }).where(eq(selectionTasks.id, task.id));
+        const snapshotPart = (part: string) => snapshot?.parts?.find(item => item.applicationPart === part);
+        for (const part of snapshot?.parts ?? []) {
+          if (!part.applicationPart) continue;
+          await app.db.update(taskParts).set({
+            systemScope: part.systemScope ?? [],
+            systemScopeNames: part.systemScopeNames ?? [],
+            targetK: part.targetK ?? null,
+            calculationMode: (part.calculationMode ?? null) as "EQUIVALENT" | "LAYERED" | null
+          }).where(and(eq(taskParts.taskId, task.id), eq(taskParts.applicationPart, part.applicationPart as "EXTERNAL_WALL" | "ROOF")));
+        }
+        if (!snapshot?.parts?.length) {
+          // 没有快照：把 K/口径/系统清掉，避免沿用后面的条件
+          await app.db.update(taskParts).set({
+            systemScope: [], systemScopeNames: [], targetK: null, targetKSource: null, calculationMode: null
+          }).where(eq(taskParts.taskId, task.id));
+        }
+        void snapshotPart;
+      }
+    }
+
+
 
     const capabilities = resolveAiCapabilities({
       message: lastUserMessage.content,
@@ -1221,6 +1327,7 @@ export async function aiRoutes(app: FastifyInstance) {
       .from(aiMessages).where(and(
         eq(aiMessages.conversationId, row.conversation.id),
         inArray(aiMessages.status, ["COMPLETED", "STOPPED"]),
+        notHidden(),
         lt(aiMessages.createdAt, row.message.createdAt)
       )).orderBy(...messageChronology("DESC")).limit(200);
     const historyMessages: ContextMessage[] = historyRows.reverse()
@@ -1479,6 +1586,41 @@ export async function aiRoutes(app: FastifyInstance) {
   }
   });
 
+
+/**
+ * 报告用的计算依据：把选型结果里的「逐层构造 + 厚度 + λ + 热阻 + K」摊平成文本。
+ *
+ * 之前报告只拿到会话摘要，模型只能复述对话，列不出推导过程，
+ * 客户看到的就是「推荐了这套」，但不知道 K 是怎么算出来的。
+ */
+async function buildReportCalculationContext(app: FastifyInstance, conversationId: string): Promise<string> {
+  const [row] = await app.db.select({ metadata: aiMessages.metadata }).from(aiMessages)
+    .where(and(eq(aiMessages.conversationId, conversationId), eq(aiMessages.role, "ASSISTANT")))
+    .orderBy(desc(aiMessages.createdAt)).limit(1);
+  const pages = (row?.metadata as { referencePages?: unknown } | null)?.referencePages;
+  if (!Array.isArray(pages) || !pages.length) return "";
+  const lines: string[] = ["【选型与热工计算依据】（数据来自图集构造与实测档位，报告中的推导必须与此一致）"];
+  for (const page of pages as Array<Record<string, unknown>>) {
+    const renderModel = page.renderModel as { constructions?: Array<Record<string, unknown>> } | undefined;
+    const label = String((page.page as { pageLabel?: string } | undefined)?.pageLabel ?? "");
+    for (const construction of renderModel?.constructions ?? []) {
+      const code = String(construction.constructionCode ?? "");
+      const systemName = String(construction.systemName ?? "");
+      const layers = Array.isArray(construction.layers) ? construction.layers as Array<Record<string, unknown>> : [];
+      const options = Array.isArray(construction.options) ? construction.options as Array<Record<string, unknown>> : [];
+      const chosen = options.filter(item => item.kValue != null).sort((a, b) => Number(b.thicknessMm) - Number(a.thicknessMm))[0];
+      lines.push(`构造 ${code}${systemName ? `（${systemName}）` : ""}${label ? ` 参考第 ${label} 页` : ""}`);
+      for (const layer of layers) {
+        lines.push(`  - ${String(layer.name ?? "层")}：${layer.thicknessMm ?? "?"}mm，λ=${layer.lambda ?? "—"}，R=${layer.rValue ?? "—"}`);
+      }
+      if (chosen) {
+        lines.push(`  - 保温层 ${chosen.thicknessMm}mm 时：总热阻 ${chosen.totalThermalResistance ?? "—"} (m²·K)/W，K=${chosen.kValue}`);
+      }
+    }
+  }
+  return lines.length > 2 ? `${lines.join("\n")}\n` : "";
+}
+
   route.post("/conversations/:id/report-draft", {
     preHandler: [app.authenticate],
     schema: {
@@ -1519,7 +1661,14 @@ export async function aiRoutes(app: FastifyInstance) {
       ? await resolveProjectContext(app, conversation.projectId)
       : null;
     const systemMessages = buildSystemMessages({ scenePrompt: runtime.promptContent, projectContext, knowledgeContext: context });
-    const system = `${systemMessages.map((message) => message.content).join("\n\n")}\n\n请生成结构化中文报告草稿。所有技术结论必须来自提供的资料或明确标注“待专业人员复核”。`;
+    const system = `${systemMessages.map((message) => message.content).join("\n\n")}\n\n请生成结构化中文报告草稿。所有技术结论必须来自提供的资料或明确标注“待专业人员复核”。`
+      + `\n报告必须包含：1) 项目概况（地区、建筑类型、部位、选定系统、目标 K、计算口径）`
+      + `；2) 规范依据（所依据的节能设计标准及限值出处）；`
+      + `3) 传热系数推导（逐层列出材料、厚度、导热系数、热阻，并给出总热阻与 K 值的计算式）；`
+      + `；4) 推荐结论（为什么是这一档，含厚度最省、构造可靠等理由）；`
+      + `；5) 产品参数表（构造层、厚度、K 值、总热阻、防火等级、参考图集页码）。`
+      + `若材料中包含与传统保温材料的对比数据，再加一节对比分析；没有对比数据就不要编造。`;
+    const calculationContext = await buildReportCalculationContext(app, conversation.id).catch(() => "");
     const result = await generateObject({
       model: runtime.primary.languageModel,
       schema: reportDraftOutputSchema,
@@ -1527,7 +1676,7 @@ export async function aiRoutes(app: FastifyInstance) {
       prompt: `${project
         ? `项目：${project.name}\n地区：${project.region ?? "未填写"}\n建筑类型：${project.buildingType ?? "未填写"}`
         : "当前会话未关联项目，projectOverview.name 使用会话主题或“未关联项目”，不要编造项目参数。"
-      }\n报告类型：${request.body.reportType}\n补充要求：${request.body.requirements ?? "无"}\n\n会话摘要材料：\n${history.reverse().map((item) => `${item.role}：${item.content}`).join("\n").slice(0, 12000)}\n\n${context}`,
+      }\n报告类型：${request.body.reportType}\n补充要求：${request.body.requirements ?? "无"}\n\n会话摘要材料：\n${history.reverse().map((item) => `${item.role}：${item.content}`).join("\n").slice(0, 12000)}\n\n${calculationContext}${context}`,
       ...languageModelSamplingOptions("REPORT"),
       abortSignal: AbortSignal.timeout(languageModelCallOptions("REPORT").timeout)
     });

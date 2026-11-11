@@ -5,6 +5,7 @@ import { thermalQueryStateSchema, validateCandidateAgainstQueryState, rankByPref
 import { normalizeThermalLookupQuery } from "../thermal/thermal-lookup-mode.js";
 import { hasPublishedReferenceSource } from "./published-reference-source.js";
 import { pageAttributeFields } from "../../shared/confirmed-page-query.js";
+import { customerCandidateName, customerConditionLabel } from "../../shared/customer-display.js";
 
 export const solutionStages = ["COLLECTING_REQUIREMENTS", "CANDIDATE_SELECTION", "REFINING", "READY_TO_CONFIRM", "CONFIRMED", "GENERATING", "GENERATED"] as const;
 export type SolutionStage = typeof solutionStages[number];
@@ -68,7 +69,7 @@ export function reconcileSolution(input: SolutionPayload): SolutionPayload {
   const state = structuredClone(input);
   state.conflicts = state.candidates.filter(item => state.selectedCandidateIds.includes(item.candidate.candidateId)).flatMap(item =>
     validateCandidateAgainstQueryState(item.candidate, state.conditions).failed.map(field => ({ candidateId: item.candidate.candidateId,
-      code: conflictCode(field), relatedConstraint: field, message: `该方案不满足当前条件：${field}。`,
+      code: conflictCode(field), relatedConstraint: field, message: `你改过条件后，这套方案和现在的${customerConditionLabel(field)}对不上了。`,
       keptForComparison: state.keptForComparisonIds.includes(item.candidate.candidateId) })));
   for (const item of state.candidates) {
     const id = item.candidate.candidateId;
@@ -168,7 +169,7 @@ export function validateFinalSolution(state: SolutionPayload): SolutionCandidate
   return structuredClone(candidates);
 }
 export function solutionCards(state: SolutionPayload) {
-  return state.candidates.map(({ candidate, status, sourceRevision }) => ({ ...candidate, title: candidate.constructionCode ?? candidate.systemName ?? candidate.productName ?? candidate.candidateId,
+  return state.candidates.map(({ candidate, status, sourceRevision }) => ({ ...candidate, title: customerCandidateName(candidate),
     position: state.poolCandidateIds.indexOf(candidate.candidateId) + 1 || null, sourceRevision, status,
     selected: state.selectedCandidateIds.includes(candidate.candidateId), final: state.finalCandidateIds.includes(candidate.candidateId),
     conflict: status === "CONFLICT", conflictMessages: state.conflicts.filter(item => item.candidateId === candidate.candidateId).map(item => item.message) }));

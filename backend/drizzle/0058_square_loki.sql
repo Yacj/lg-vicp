@@ -1,0 +1,1 @@
+ALTER TABLE "collection_sources" ADD COLUMN "ai_summary_enabled" boolean DEFAULT false NOT NULL;

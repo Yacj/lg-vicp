@@ -9,6 +9,17 @@ const sources=[{id,name:"甲资料集",code:"SOURCE-A",source:"甲表",reference
 function proposal(){return domainSemanticFixture(message,"REFERENCE_QUERY",{relation:"NEW",requestedEffect:"QUERY",confidence:.86,
  pageQuery:{intent:"REFERENCE_LOOKUP",queryMode:"NEW_QUERY",constraints:[],preferences:[],unresolved:[],confidence:.86,sourceScope:{kind:"REFERENCE_SET",ids:[id],evidence:"甲表"}},reference:{scope:"NONE",revision:null,items:[]}})}
 beforeEach(()=>{vi.resetAllMocks();m.generate.mockResolvedValue({object:{faithfulQuery:true,confidence:.95,evidence:"甲表",sourceLabels:["甲资料集"]}})});
+it("澄清轮只解释本轮来源撤销，逐字证据不足时保持拒绝，其余查询条件不变",async()=>{
+ const original=proposal().pageQuery!, current='这次不限定资料来源';
+ m.generate.mockResolvedValue({object:{operation:'CLEAR',confidence:.95,evidence:current}});
+ const actual=await reviewMissingQuerySource({} as any,'原先按甲表查\n'+current,original,sources,AbortSignal.timeout(1000),undefined,current);
+ expect(actual.sourceScope).toBeNull();expect(actual.constraints).toBe(original.constraints);expect(actual.confidence).toBe(original.confidence);
+ expect(JSON.parse(m.generate.mock.calls[0]![0].prompt)).toEqual({message:current});
+ m.generate.mockResolvedValue({object:{operation:'CLEAR',confidence:.95,evidence:'原先按甲表查……'+current}});
+ expect((await reviewMissingQuerySource({} as any,'原先按甲表查\n'+current,original,sources,AbortSignal.timeout(1000),undefined,current)).unresolved).toHaveLength(1);
+ m.generate.mockResolvedValue({object:{operation:'CLEAR',confidence:.89,evidence:current}});
+ expect((await reviewMissingQuerySource({} as any,current,original,sources,AbortSignal.timeout(1000))).unresolved).toHaveLength(1);
+});
 it("来源遗漏复核不接收其他职责的置信度，原查询和阈值保持不变",async()=>{
  const original={...proposal().pageQuery!,sourceScope:null};
  m.generate.mockResolvedValue({object:{operation:"KEEP",confidence:.95,evidence:null}});

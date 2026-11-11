@@ -209,10 +209,15 @@ export async function enforceAiQuota(app: FastifyInstance, user: AuthUser): Prom
     const dailyKey = `ai:quota:${user.id}:${day}`;
     const dailyUsed = await app.redis.incr(dailyKey);
     if (dailyUsed === 1) await app.redis.expire(dailyKey, 60 * 60 * 26);
-    if (dailyUsed > env.AI_DAILY_REQUEST_LIMIT) {
+    /**
+     * AI_DAILY_REQUEST_LIMIT 设为 0 或负数即不限制每日次数。
+     * 计数照常累加，纯粹用于统计；客户明确表示不需要每日额度上限。
+     */
+    const dailyLimit = env.AI_DAILY_REQUEST_LIMIT > 0 ? env.AI_DAILY_REQUEST_LIMIT : 0;
+    if (dailyLimit > 0 && dailyUsed > dailyLimit) {
       throw new AiError("AI_QUOTA_EXCEEDED", "今日 AI 使用次数已达上限，请明天再试");
     }
-    return { exempt: false, dailyUsed, dailyLimit: env.AI_DAILY_REQUEST_LIMIT, concurrentUsed, concurrentLimit: env.AI_MAX_CONCURRENT_GENERATIONS };
+    return { exempt: false, dailyUsed, dailyLimit, concurrentUsed, concurrentLimit: env.AI_MAX_CONCURRENT_GENERATIONS };
   } catch (error) {
     await releaseAiConcurrency(app, user.id);
     throw error;

@@ -7,10 +7,10 @@ import { buildKnowledgePageRenderModel } from "../../shared/knowledge-page-rende
 import { visiblePageLabel } from "../../shared/page-label.js";
 import { canonicalLambdaUnit } from "../../shared/lambda-field.js";
 import { listPublishedMaterials, listPublishedMaterialParameters, listPublishedProductParameters, listPublishedProductSpecs } from "../masterdata/md-read.service.js";
-import { normalizeEntityText } from "../thermal/thermal-query-state.js";
+import { normalizeEntityText, normalizeSystemFamily } from "../thermal/thermal-query-state.js";
 import { assertSolutionAccess } from "./solution-state.service.js";
 import { isReferencePageConsumable } from "./reference-page-access.js";
-import { productParameterQuerySchema, validateProductParameterEvidence, type ProductParameterQuery } from "./product-parameter-query.js";
+import { productParameterQuerySchema, validateProductParameterEvidence, matchesSpecThickness, type ProductParameterQuery } from "./product-parameter-query.js";
 import { readQueryClarification } from "./query-clarification-context.js";
 import { checkPendingQueryContinuity } from "./query-need.js";
 import { previousParameterReadContext } from "./product-parameter-explanation.js";
@@ -31,6 +31,7 @@ export interface LambdaFact {
     constructionId?: string; layerId?: string; title?: string; evidenceRef?: string | null };
   /** 仅明确同一参数身份、同值时合并展示；保留每一条有权来源。 */
   sources?: LambdaFact["source"][];
+  matchingSpecs?: Array<{ id: string; code: string; thicknessMm: number; version: number }>;
 }
 const labels: Record<LambdaFact["subjectType"], string> = {
   PRODUCT_EQUIVALENT: "产品当量", SPEC_EQUIVALENT: "规格当量", SPEC_NOMINAL: "规格标称", MATERIAL: "材料参数", MATERIAL_LAYER: "构造材料层"
@@ -63,12 +64,12 @@ export function completeParameterSubject(query: ProductParameterQuery, message: 
   return { ...query, subjectText: complete[0]![1] };
 }
 export function evaluateLambdaFacts(query: ProductParameterQuery, input: readonly LambdaFact[], aliases: readonly { term: string; alias: string }[] = [], limited = false,
-  knownIdentities: readonly ParameterIdentity[] = []) {
+  knownIdentities: readonly ParameterIdentity[] = [], specs: readonly { id: string; catalogProductId: string | null; specCode: string; thicknessMm: string | number | null; version: number }[] = []) {
   const sameName = (expected: string, names: string[]) => names.some(name => normalizeEntityText(expected) === normalizeEntityText(name)
     || aliases.some(alias => normalizeEntityText(alias.term) === normalizeEntityText(name) && normalizeEntityText(alias.alias) === normalizeEntityText(expected)));
   const all = [...new Map(input.filter(row => finiteValue(row.value) != null).map(row => [JSON.stringify([row.source.kind, row.source.id, row.source.layerId, row.source.constructionId]), row])).values()];
   const matchesName = (row: ParameterIdentity) => (!query.subjectText || sameName(query.subjectText, [row.name, ...(row.productName ? [row.productName] : [])]))
-    && (!query.systemText || !!row.systemName && sameName(query.systemText, [row.systemName]));
+    && (!query.systemText || !!row.systemName && sameName(query.systemText, [row.systemName, normalizeSystemFamily(row.systemName)]));
   const matchesIdentity = (row: ParameterIdentity) => (query.subjectType === "ANY" || row.subjectType === query.subjectType) && matchesName(row);
   const scoped = all.filter(matchesIdentity);
   const conflicts = new Set<string>();
@@ -92,7 +93,15 @@ export function evaluateLambdaFacts(query: ProductParameterQuery, input: readonl
     }
   };
   const missingTolerance = query.operator === "APPROX" && query.tolerance == null;
-  const matchingSources = missingTolerance ? [] : scoped.filter(row => !conflicts.has(identity(row)) && compare(row.value));
+  const matchingSources = missingTolerance ? [] : scoped.filter(row => !conflicts.has(identity(row)) && compare(row.value)).flatMap(row => {
+    if (!query.specThickness) return [row];
+    // 只能用正式关联到同一产品/规格的发布规格；不能按名称、厚度或材料层猜关联。
+    if (row.subjectType !== "PRODUCT_EQUIVALENT" && row.subjectType !== "SPEC_EQUIVALENT" && row.subjectType !== "SPEC_NOMINAL") return [];
+    const matchingSpecs = specs.filter(spec => (row.specId ? spec.id === row.specId : !!row.productId && spec.catalogProductId === row.productId)
+      && matchesSpecThickness(Number(spec.thicknessMm), query.specThickness!))
+      .map(spec => ({ id: spec.id, code: spec.specCode, thicknessMm: Number(spec.thicknessMm), version: spec.version }));
+    return matchingSpecs.length ? [{ ...row, matchingSpecs }] : [];
+  });
   const grouped = new Map<string, LambdaFact>();
   for (const row of matchingSources) {
     const key = identity(row), previous = grouped.get(key);
@@ -116,6 +125,7 @@ export function renderLambdaAnswer(result: ReturnType<typeof evaluateLambdaFacts
   const comparison = { READ: "", EXACT: "=", LT: "<", LTE: "≤", GT: ">", GTE: "≥", APPROX: "≈" }[query.operator];
   const heading = `本次查询导热系数 λ${query.targetValue == null ? "" : ` ${comparison} ${query.targetValue} W/(m·K)`}。`;
   const lines = [heading];
+  if (query.specThickness) lines.push(`同时按已发布规格板厚 ${ { EXACT: "=", LT: "<", LTE: "≤", GT: ">", GTE: "≥" }[query.specThickness.operator]} ${query.specThickness.valueMm}mm 筛选；只核对与该产品正式关联的规格。`);
   if (d.issues.includes("NAME_UNRESOLVED")) {
     lines.push(`“${query.systemText ?? query.subjectText}”这个名称还没对应到当前资料。请确认一下产品或体系名称，我会沿用刚才的参数范围继续查。`);
     return lines.join("\n");
@@ -147,6 +157,7 @@ export function renderLambdaAnswer(result: ReturnType<typeof evaluateLambdaFacts
       return `${title}${item.pageLabel ? `，印刷页码 ${item.pageLabel}` : ""}`;
     }).join("；");
     lines.push(`- ${fact.name}（${labels[fact.subjectType]}）：λ=${fact.value} W/(m·K)。来源：${source}。`);
+    if (fact.matchingSpecs?.length) lines.push(`  符合厚度条件的发布规格：${fact.matchingSpecs.map(spec => `${spec.code}（${spec.thicknessMm}mm，版本${spec.version}）`).join("、")}。`);
   }
   if (distinctFacts.length > 12) lines.push(`共找到 ${distinctFacts.length} 项，先列出12项。可以按产品、材料名称或数值范围继续筛选。`);
   if (facts.some(fact => fact.subjectType === "MATERIAL_LAYER"))
@@ -262,7 +273,10 @@ export async function readProductParameters(ctx: ReferenceReadContext) {
           pageLabel: visiblePageLabel(page), title: document.title, constructionId: construction.constructionId, layerId: layer.layerId } });
     }
   }
-  const result = evaluateLambdaFacts(completeParameterSubject(query, ctx.userMessage ?? "", known), rows, [...aliases, ...approvedCatalogAliases(products)], limited, known);
+  const confirmedAliases = (decision.nameBindings ?? []).filter(binding => known.some(row => row.name === binding.name || row.systemName === binding.name
+    || binding.field === "systemText" && !!row.systemName && normalizeSystemFamily(row.systemName) === normalizeEntityText(binding.name)))
+    .map(binding => ({ term: binding.name, alias: binding.original }));
+  const result = evaluateLambdaFacts(completeParameterSubject(query, ctx.userMessage ?? "", known), rows, [...aliases, ...approvedCatalogAliases(products), ...confirmedAliases], limited, known, specs);
   parameterObservers.get((ctx.app as { server?: object }).server ?? ctx.app)?.(result);
   if ((pending?.need?.goal === "SCHEMES" || decision.semantic.readGoal === "SCHEMES") && result.facts.length) {
     return { query: result.query, facts: [], sources: [], diagnostics: { ...result.diagnostics,

@@ -12,6 +12,7 @@ import {
   knowledgeDocumentVersions,
   nodeDrawings,
   productAttachments,
+  publicLibraryDocuments,
   reportArtifacts,
   reports,
   thermalImportJobs
@@ -22,6 +23,7 @@ import { NotFoundError } from "../../shared/errors.js";
 export type FileReference = {
   bizType:
     | "KNOWLEDGE"
+    | "PUBLIC_LIBRARY"
     | "REPORT_ARTIFACT"
     | "ENTERPRISE_PROFILE"
     | "ENTERPRISE_CERTIFICATE"
@@ -140,7 +142,22 @@ async function selectReferences(db: Db, fileId: string, limit: number | undefine
       bizName: sql<string>`'chat-image'`,
       role: aiMessageAttachments.attachmentType
     }).from(aiMessageAttachments)
-      .where(eq(aiMessageAttachments.fileId, fileId))
+      .where(eq(aiMessageAttachments.fileId, fileId)),
+    // 独立公开文库：资料文件 + 可选封面（未软删除的条目才算引用）
+    db.select({
+      bizType: sql<"PUBLIC_LIBRARY">`'PUBLIC_LIBRARY'`,
+      bizId: publicLibraryDocuments.id,
+      bizName: publicLibraryDocuments.title,
+      role: sql<string>`'FILE'`
+    }).from(publicLibraryDocuments)
+      .where(and(eq(publicLibraryDocuments.fileId, fileId), isNull(publicLibraryDocuments.deletedAt))),
+    db.select({
+      bizType: sql<"PUBLIC_LIBRARY">`'PUBLIC_LIBRARY'`,
+      bizId: publicLibraryDocuments.id,
+      bizName: publicLibraryDocuments.title,
+      role: sql<string>`'COVER'`
+    }).from(publicLibraryDocuments)
+      .where(and(eq(publicLibraryDocuments.coverFileId, fileId), isNull(publicLibraryDocuments.deletedAt)))
   ]);
 
   const seen = new Set<string>();
@@ -172,31 +189,36 @@ export async function getFileReferenceCount(db: Db, fileId: string): Promise<num
 export async function getFileReferenceCounts(db: Db, fileIds: string[]): Promise<Map<string, number>> {
   const result = new Map<string, number>();
   if (fileIds.length === 0) return result;
+  const ids = sql`ARRAY[${sql.join(fileIds.map(id => sql`${id}::uuid`), sql`, `)}]`;
   const rows = await db.execute(sql`
     select file_id, count(*)::int as total from (
-      select file_id from knowledge_document_assets where file_id = any(${fileIds}::uuid[])
+      select file_id from knowledge_document_assets where file_id = any(${ids})
       union all
-      select file_id from knowledge_document_versions where file_id = any(${fileIds}::uuid[])
+      select file_id from knowledge_document_versions where file_id = any(${ids})
       union all
-      select file_id from report_artifacts where file_id = any(${fileIds}::uuid[])
+      select file_id from report_artifacts where file_id = any(${ids})
       union all
-      select logo_file_id as file_id from enterprise_profiles where logo_file_id = any(${fileIds}::uuid[])
+      select logo_file_id as file_id from enterprise_profiles where logo_file_id = any(${ids})
       union all
-      select file_id from enterprise_certificates where file_id = any(${fileIds}::uuid[])
+      select file_id from enterprise_certificates where file_id = any(${ids})
       union all
-      select file_id from product_attachments where file_id = any(${fileIds}::uuid[])
+      select file_id from product_attachments where file_id = any(${ids})
       union all
-      select drawing_file_id as file_id from construction_schemes where drawing_file_id = any(${fileIds}::uuid[])
+      select drawing_file_id as file_id from construction_schemes where drawing_file_id = any(${ids})
       union all
-      select image_file_id as file_id from node_drawings where image_file_id = any(${fileIds}::uuid[])
+      select image_file_id as file_id from node_drawings where image_file_id = any(${ids})
       union all
-      select cad_file_id as file_id from node_drawings where cad_file_id = any(${fileIds}::uuid[])
+      select cad_file_id as file_id from node_drawings where cad_file_id = any(${ids})
       union all
-      select file_id from thermal_import_jobs where file_id = any(${fileIds}::uuid[])
+      select file_id from thermal_import_jobs where file_id = any(${ids})
       union all
-      select result_file_id as file_id from collection_tasks where result_file_id = any(${fileIds}::uuid[])
+      select result_file_id as file_id from collection_tasks where result_file_id = any(${ids})
       union all
-      select file_id from ai_message_attachments where file_id = any(${fileIds}::uuid[])
+      select file_id from ai_message_attachments where file_id = any(${ids})
+      union all
+      select file_id from public_library_documents where deleted_at is null and file_id = any(${ids})
+      union all
+      select cover_file_id as file_id from public_library_documents where deleted_at is null and cover_file_id = any(${ids})
     ) refs
     where file_id is not null
     group by file_id

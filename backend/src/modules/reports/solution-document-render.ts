@@ -1,3 +1,4 @@
+import { customerCandidateName, customerDateTime, customerName, customerEntityText } from "../../shared/customer-display.js";
 import type { SolutionDocumentModel } from "../ai/solution-document-model.js";
 import { solutionCandidateSchema } from "../ai/solution-workflow.js";
 import type { KnowledgePageRenderModel } from "../../shared/knowledge-page-render.js";
@@ -38,8 +39,8 @@ function solutionTable(model: SolutionDocumentModel, alternatives = false) {
   const candidates = alternatives ? model.alternatives : model.solutions;
   const layerInput = candidates.some(candidate => candidate.inputThicknessLayerName);
   return table(["体系 / 构造", "基层 / 基层厚度 mm", layerInput ? "产品 / 计算层厚度 mm" : "产品 / 产品厚度 mm", "热阻 R（口径见各行）\n(m²·K)/W", "总热阻 R₀\n(m²·K)/W", "K\nW/(m²·K)"], candidates.map(c => [
-    `${text(c.systemName)}<br><strong>${text(c.constructionCode)}</strong>`, `${text(c.substrateMaterial)}<br>${number(c.substrateThickness)}`,
-    `${text(c.productName ?? c.specCode ?? c.specClass)}${c.inputThicknessLayerName ? `<br>计算输入层：${text(c.inputThicknessLayerName)}` : ""}<br>${number(c.thicknessMm)}`,
+    `${text(c.systemName)}<br><strong>${text(customerCandidateName(c))}</strong>`, `${text(c.substrateMaterial)}<br>${number(c.substrateThickness)}`,
+    `${text(customerName(c.productName, customerName(c.specClass, "保温板"), [c.productId, c.productSpecId, c.specCode]))}${c.inputThicknessLayerName ? `<br>计算输入层：${text(c.inputThicknessLayerName)}` : ""}<br>${number(c.thicknessMm)}`,
     `${c.productThermalResistanceScope === "PRODUCT_LAYER_ROWS_ONLY" ? "仅产品层行；" : "产品层热阻 R；"}${number(c.productThermalResistance)}`, number(c.totalThermalResistance), number(c.kValue)
   ]));
 }
@@ -47,9 +48,9 @@ function solutionTable(model: SolutionDocumentModel, alternatives = false) {
 /** 只投影确认快照已包含的步骤/分层，不运行热工引擎、不推导工程数值。 */
 function calculationDetails(model: SolutionDocumentModel): string {
   return model.solutions.filter(c => c.sourceType === "CALCULATED").map(c => {
-    if (c.calcMode === "REFERENCE_TABLE") return `<p>${text(c.constructionCode)}：已发布参考表取值，无需重复计算。</p>`;
+    if (c.calcMode === "REFERENCE_TABLE") return `<p>${text(customerCandidateName(c))}：已发布参考表取值，无需重复计算。</p>`;
     if (!["EQUIVALENT", "LAYERED"].includes(c.calcMode ?? ""))
-      return `<p>${text(c.constructionCode)}：快照未包含可展示的计算过程。</p>`;
+      return `<p>${text(customerCandidateName(c))}：快照未包含可展示的计算过程。</p>`;
     const p = buildThermalCalcPresentation({ mode: c.calcMode!, result: c.resultSnapshot,
       steps: c.provenanceSnapshot?.steps, layers: c.provenanceSnapshot?.layers });
     // DocumentModel未带正式合规核验合同；既有计算器judgment步骤不能冒充报告合规结论。
@@ -62,7 +63,7 @@ function calculationDetails(model: SolutionDocumentModel): string {
       return [text(layer.layerName), number(typeof layer.thicknessM === "number" ? layer.thicknessM * 1000 : undefined),
         number(layer.lambda), number(layer.correctionFactor)];
     })) : "";
-    return `<h3>${text(c.constructionCode)} · 冻结计算过程</h3>${steps}${layers}`;
+    return `<h3>${text(customerCandidateName(c))} · 冻结计算过程</h3>${steps}${layers}`;
   }).join("");
 }
 
@@ -88,23 +89,23 @@ export function renderFrozenReferenceTables(pages: unknown, model?: SolutionDocu
 function sourceSections(model: SolutionDocumentModel, pages: unknown) {
   const frozenPages = Array.isArray(pages) ? pages : [];
   const citations = [...model.solutions, ...model.alternatives].map(c => {
-    if (c.publishedReferenceSource) return `${text(c.constructionCode)}：${text(c.publishedReferenceSource.source)}，${text(c.publishedReferenceSource.reference)}；参考集版本 ${number(c.publishedReferenceSource.setVersion)}、构造版本 ${number(c.publishedReferenceSource.schemeVersion)}、规格版本 ${number(c.publishedReferenceSource.specVersion)}。未关联原文件或图页。`;
+    if (c.publishedReferenceSource) return `${text(customerCandidateName(c))}：${text(c.publishedReferenceSource.source)}，${text(c.publishedReferenceSource.reference)}；参考集版本 ${number(c.publishedReferenceSource.setVersion)}、构造版本 ${number(c.publishedReferenceSource.schemeVersion)}、规格版本 ${number(c.publishedReferenceSource.specVersion)}。未关联原文件或图页。`;
     if (c.sourceType === "CALCULATED") {
       const rule = c.provenanceSnapshot?.rule as Record<string, unknown> | undefined;
       const parameters = Array.isArray(c.provenanceSnapshot?.parameters) ? c.provenanceSnapshot.parameters : [];
       const sources = [...new Set(parameters.flatMap(value => value && typeof value === "object" && "evidenceSource" in value
         ? [`${text(value.evidenceSource)} · ${text("evidenceRef" in value ? value.evidenceRef : null)}`] : []))];
-      return `${text(c.constructionCode)}：正式计算记录 ${text(c.calculationId)}；规则 ${text(rule?.code)}、版本 ${text(rule?.version)}、公式 ${text(rule?.formulaVersion)}。参数来源：${sources.join("；") || "冻结记录未提供"}。未关联图集原页。`;
+      return `${text(customerCandidateName(c))}：已发布热工规则第 ${text(rule?.version)} 版计算。参数来源：${sources.join("；") || "冻结记录未提供"}。未关联图集原页。`;
     }
     const page = model.referencePages.find(p => p.sourcePageId === c.sourcePageId);
-    return `${text(c.constructionCode)}：${text(page?.documentTitle ?? c.evidenceSource)}；资料编号 ${text(page?.docNumber)}；`
+    return `${text(customerCandidateName(c))}：${text(page?.documentTitle ?? c.evidenceSource)}；资料编号 ${text(page?.docNumber)}；`
       + `印刷页 ${text(page ? page.pageLabel : c.sourcePageLabel)}；物理页 ${text(page?.physicalPageNumber)}；`
-      + `构造/档位 ${text(c.optionId ?? c.calculationId)}；来源页标识 ${text(c.sourcePageId)}。`;
+      + `来源构造 ${text(customerCandidateName(c))}。`;
   });
   const appendix = frozenPages.map(page => {
     const image = isEmbeddedReportImage(page.imageDataUrl) ? `<img class="reference-page" src="${escapeHtml(page.imageDataUrl)}" alt="冻结来源原页" />`
       : `<p class="warning">来源图不可用，保留冻结结构化事实与引用；未替换其他原页。</p>`;
-    return `<section class="source-page"><h3>${text(page.documentTitle)}</h3><p>资料编号：${text(page.docNumber)}；印刷页：${text(page.pageLabel)}；物理页：${text(page.physicalPageNumber)}；来源页标识：${text(page.sourcePageId)}</p>${renderFrozenReferenceTables([page], model)}${image}</section>`;
+    return `<section class="source-page"><h3>${text(page.documentTitle)}</h3><p>资料编号：${text(page.docNumber)}；印刷页：${text(page.pageLabel)}；物理页：${text(page.physicalPageNumber)}</p>${renderFrozenReferenceTables([page], model)}${image}</section>`;
   }).join("");
   return `<ul>${citations.map(c => `<li>${c}</li>`).join("")}</ul>${appendix}`;
 }
@@ -115,13 +116,18 @@ export function renderSolutionDocumentHtml(payload: ReportSnapshotPayload, model
     throw new AppError("SOLUTION_DOCUMENT_INVALID", "报告快照与方案文档的确认标识不一致。", 400, { errorCode: "SOLUTION_DOCUMENT_INVALID" });
   const sections = payload.template?.sections ?? [];
   const titleFor = (key: string, fallback: string) => sections.find(s => s.key === key)?.title ?? fallback;
-  const title = payload.settings?.coverTitle?.trim() || payload.title?.trim()
+  /**
+   * 每份报告自己的名字优先于全局封面标题：
+   * 全局 coverTitle 是所有报告共用的一句话，客户改过的名字若不优先，
+   * 就会出现「列表叫 A、PDF 封面还是老名字」的对不上。
+   */
+  const title = payload.title?.trim() || payload.settings?.coverTitle?.trim()
     || (payload.reportType === "project_brief" ? "项目方案简报" : "正式技术方案报告");
   const project = model.project;
   const requirements = model.requirements;
   const conditions: string[] = [];
   const thicknessScope = model.solutions.some(candidate => candidate.inputThicknessLayerName) ? "输入厚度（作用层见各方案）" : "板厚";
-  const fields = [["regionCode", "地区"], ["buildingType", "建筑类型"], ["systemId", "体系标识"], ["substrateMaterial", "基层"], ["thicknessMm", `${thicknessScope} mm`], ["thicknessMin", `${thicknessScope}下限 mm`], ["thicknessMax", `${thicknessScope}上限 mm`]] as const;
+  const fields = [["regionCode", "地区"], ["buildingType", "建筑类型"], ["substrateMaterial", "基层"], ["thicknessMm", `${thicknessScope} mm`], ["thicknessMin", `${thicknessScope}下限 mm`], ["thicknessMax", `${thicknessScope}上限 mm`]] as const;
   for (const [key, label] of fields) if (requirements[key] != null) conditions.push(`${label}${key === "thicknessMin" && requirements.thicknessMinExclusive || key === "thicknessMax" && requirements.thicknessMaxExclusive ? "（不含边界）" : ""}：${requirements[key]}`);
   const modes = { APPROX: "接近", EXACT: "精确值", MAX_LIMIT: "不大于", MIN_LIMIT: "不小于", LT: "严格小于", GT: "严格大于" };
   for (const filter of requirements.filters ?? []) conditions.push(`${filter.metric === "K" ? "K" : filter.metric === "PRODUCT_R" ? "产品 R" : "总 R₀"}：${filter.mode ? modes[filter.mode] : "未指定匹配方式"} ${filter.targetValue} ${filter.metric === "K" ? "W/(m²·K)" : "(m²·K)/W"}`);
@@ -129,7 +135,7 @@ export function renderSolutionDocumentHtml(payload: ReportSnapshotPayload, model
     if (requirements.targetK != null) conditions.push(`K目标：${requirements.targetK} W/(m²·K)`);
     if (requirements.targetR != null) conditions.push(`热阻目标：${requirements.targetR} (m²·K)/W`);
   }
-  if (!requirements.regionCode) conditions.push("地区：未提供正式地区编码");
+  if (!requirements.regionCode) conditions.push("地区：未填写");
   if (!requirements.buildingType) conditions.push("建筑类型：未提供");
   if (model.preferences.preferThinner) conditions.push("偏好：在硬条件满足后优先较薄方案");
   if (model.preferences.preferLowerK) conditions.push("偏好：在硬条件满足后优先较低K");
@@ -138,20 +144,20 @@ export function renderSolutionDocumentHtml(payload: ReportSnapshotPayload, model
   const brand = payload.branding;
   const logo = isEmbeddedReportImage(brand?.logoDataUrl) ? `<img class="company-logo" src="${escapeHtml(brand.logoDataUrl)}" alt="企业Logo" />`
     : brand?.logoUnavailable ? '<p class="warning">企业Logo不可用。</p>' : "";
-  const cover = `<div class="cover">${logo}${brand?.companyName ? `<p>${text(brand.companyName)}</p>` : ""}<p class="eyebrow">蓝格智配 · ${payload.reportType === "project_brief" ? "项目方案简报" : "综合技术方案报告"}</p><h1>${text(title)}</h1><p>项目：${text(project?.name ?? "独立已确认方案（未关联项目）")}</p><p>生成时间：${text(payload.generatedAt)}</p><p>确认时间：${text(new Date(model.confirmedAt).toISOString())}</p><p>确认人标识：${text(model.confirmedBy)}</p><p>方案快照：${text(model.solutionSnapshotId)}</p><p class="warning">本文件为已确认方案的冻结事实报告；生成文件不等于已审核或已发布。</p></div>`;
+  const cover = `<div class="cover">${logo}${brand?.companyName ? `<p>${text(brand.companyName)}</p>` : ""}<p class="eyebrow">蓝格智配 · ${payload.reportType === "project_brief" ? "项目方案简报" : "综合技术方案报告"}</p><h1>${text(title)}</h1><p>项目：${text(project?.name ?? "未关联项目")}</p><p>报告生成人：${text(customerName(payload.generatedByName, "未记录"))}</p><p>生成时间：${text(customerDateTime(payload.generatedAt))}</p><p>方案确认人：${text(customerName(model.confirmedByName, "未记录"))}</p><p>确认时间：${text(customerDateTime(model.confirmedAt))}</p><p>时间采用北京时间（UTC+8）</p><p class="warning">本报告根据已确认方案生成，工程结论需经专业人员复核。</p></div>`;
   const assumptions = section(titleFor("project", "需求与选型前提"), list(conditions) + `<p class="warning">${text(model.compliance?.note ?? "未进行地区/项目合规性核验。")}</p>`);
   const frozenLayers = model.solutions.filter(candidate => candidate.publishedReferenceSource && candidate.layers?.length).map(candidate =>
-    `<h3>${text(candidate.schemeName ?? candidate.constructionCode)} · 分层做法</h3>${table(["顺序", "材料层", "厚度 mm"], candidate.layers!.map(layer =>
+    `<h3>${text(customerCandidateName(candidate))} · 分层做法</h3>${table(["顺序", "材料层", "厚度 mm"], candidate.layers!.map(layer =>
       [number(layer.order), text(layer.name), number(layer.thicknessMm)]))}<p>来源：${text(candidate.evidenceSource)}，${text(candidate.evidenceRef)}；构造版本 ${number(candidate.schemeVersion)}。以上分层与方案一并冻结，未重新计算或补写施工节点。</p>`).join("");
   const final = section(`${titleFor("construction", "构造方案")}（最终采用）`, solutionTable(model) + frozenLayers);
   const showProcess = payload.settings?.showCalculationProcess !== false && payload.reportType !== "project_brief"
     && !sections.some(s => s.key === "thermal" && !s.enabled);
-  const basis = section("热工参数与依据", model.solutions.map(c => `<p><strong>${text(c.constructionCode)}</strong>：${c.sourceType === "CALCULATED" ? "确定性引擎计算值" : c.publishedReferenceSource ? "已发布热工参考行值" : c.sourcePageId ? "图集查表值" : "参考记录值"}；产品层热阻 R=${number(c.productThermalResistance)} (m²·K)/W；总热阻 R₀=${number(c.totalThermalResistance)} (m²·K)/W；K=${number(c.kValue)} W/(m²·K)。${c.calculationId ? `计算记录 ${text(c.calculationId)}；计算模式 ${text(c.calcMode)}。` : ""}</p>`).join("") + (showProcess ? calculationDetails(model) : ""));
+  const basis = section("热工参数与依据", model.solutions.map(c => `<p><strong>${text(customerCandidateName(c))}</strong>：${c.sourceType === "CALCULATED" ? "确定性引擎计算值" : c.publishedReferenceSource ? "已发布热工参考行值" : c.sourcePageId ? "图集查表值" : "参考记录值"}；产品层热阻 R=${number(c.productThermalResistance)} (m²·K)/W；总热阻 R₀=${number(c.totalThermalResistance)} (m²·K)/W；K=${number(c.kValue)} W/(m²·K)。${c.calculationId ? `计算方法：${c.calcMode === "LAYERED" ? "分层法" : c.calcMode === "EQUIVALENT" ? "整体当量法" : "参考表取值"}。` : ""}</p>`).join("") + (showProcess ? calculationDetails(model) : ""));
   const alternatives = model.alternatives.length ? section("备选方案对比（未作为最终采用方案）", solutionTable(model, true)) : "";
   const sources = section(titleFor("sources", "知识来源与冻结原表"), sourceSections(model,
     payload.settings?.showSourceReferences === false || sections.some(s => s.key === "sources" && !s.enabled)
       ? [] : payload.referencePages ?? model.referencePages));
-  const risks = section("风险与限制", list([...new Set([...model.warnings, "工程指标仅来自确认时的方案快照，未重检索、重算或读取最新产品参数。", "图集选型及计算结果不等同于地区合规、审图通过或施工验收结论。"])]), true);
+  const risks = section("风险与限制", list([...new Set([...model.warnings.map(warning => customerEntityText(warning, [...model.solutions, ...model.alternatives])), "工程指标以你确认时保存的方案为准；本报告没有重新查询资料或进行计算。", "图集选型及计算结果不等同于地区合规、审图通过或施工验收结论。"])]), true);
   const disclaimer = payload.settings?.showDisclaimer === false ? undefined : sections.find(s => s.key === "disclaimer" && s.enabled && s.sourceType === "TEXT");
   const disclaimerContent = payload.settings?.disclaimerText?.trim() || disclaimer?.content;
   const extra = sections.filter(s => s.enabled && s.sourceType === "TEXT" && s.key !== "disclaimer").map(s => section(s.title, `<p>${text(s.content)}</p>`)).join("");

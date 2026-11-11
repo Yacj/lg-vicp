@@ -27,6 +27,15 @@ const page: ReferencePageBlock = { type: "REFERENCE_PAGE", page: { documentId: "
 const optionId = model.constructions[0]!.options[0]!.optionId;
 
 describe("已确认页面模型与回答引用", () => {
+  it("原表显示映射已标为归属未知时，摘要保留原值并说明疑点，不冒称完整产品热阻", () => {
+    const annotated = structuredClone(page), before = structuredClone(page);
+    annotated.renderModel!.constructions[0]!.sourceDisplayColumns = [{ fieldKey: "productThermalResistance", label: "热阻", scope: "UNKNOWN" }];
+    const snapshotBefore = structuredClone(annotated);
+    const answer = formatConfirmedLookupAnswer([annotated], [optionId], [], { readOnlyPageFacts: true });
+    expect(answer).toContain("原表热阻 **2.880**"); expect(answer).toContain("资料没有说明是整块板还是其中一层的热阻"); expect(answer).toContain("不能直接当作产品自身热阻比较");
+    expect(answer).not.toContain("归属待核");
+    expect(answer).not.toContain("产品整体热阻 **2.880**"); expect(annotated).toEqual(snapshotBefore); expect(page).toEqual(before);
+  });
   it("只问K和基层时只投影所问列，引用不夹带产品R或整体R；模型仍保留完整表", () => {
     const answer = formatConfirmedLookupAnswer([page], [optionId], [], { readOnlyPageFacts: true, readFields: ["kValue", "baseMaterial"] });
     expect(answer).toContain("传热系数 K **0.303**");
@@ -137,7 +146,7 @@ describe("已确认页面模型与回答引用", () => {
     const answer = formatConfirmedLookupAnswer([page], ids, normalizeConversationLookupQuery({}, "传热系数0.3").query.filters);
     const stream = new KnowledgeReferenceCitationStream();
     const visible = stream.push(answer, true);
-    expect(visible).toContain("18mm"); expect(visible).toContain("整构造传热阻（源文符号待核）=3.297"); expect(visible).toContain("K=0.303");
+    expect(visible).toContain("18mm"); expect(visible).toContain("传热阻=3.297"); expect(visible).toContain("K=0.303");
     expect(visible).not.toContain("[[KP:"); expect(visible).not.toContain("20mm");
     expect(stream.resolve([page], ids)[0]!.matches).toHaveLength(2);
     expect(stream.resolve([page], ids)[0]!.renderModel?.constructions[0]!.options).toHaveLength(3);
@@ -151,7 +160,7 @@ describe("已确认页面模型与回答引用", () => {
     expect(answer).not.toContain("已确认记录"); expect(answer).not.toContain("产品层热阻 R=");
     expect(answer).toContain("工程选用"); expect(answer).toContain(`[[KP:${optionId}:`);
     const resistance = formatConfirmedLookupAnswer([page], [optionId], normalizeConversationLookupQuery({}, "总热阻3.3").query.filters, { compact: true });
-    expect(resistance).toContain("源文符号待核"); expect(resistance).toContain("3.297"); expect(resistance).not.toContain("R₀=");
+    expect(resistance).not.toContain("源文符号待核"); expect(resistance).toContain("传热阻"); expect(resistance).toContain("3.297"); expect(resistance).not.toContain("R₀=");
     expect(formatConfirmedLookupAnswer([page], [optionId], filters)).toContain("产品层热阻 R=2.880");
   });
 });

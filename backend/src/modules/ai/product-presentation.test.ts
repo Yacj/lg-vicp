@@ -25,8 +25,20 @@ it("原表疑点跟随对应参数行显示，原值与后续参数焦点都保�
       attributes: [{ key: "THICKNESS", value, unit: "mm", scope: "CONSTRUCTION_OPTION", source }] };
   });
   const text = formatProductFactsAnswer(f);
-  expect(text).toContain("24mm（原表待核对）"); expect(text).not.toContain("14mm（原表待核对）");
+  expect(text).toContain("24mm"); expect(text).toContain("资料说明：\n1. 板材1");
+  expect(text).toContain("原文厚度待资料负责人核对");
+  expect(text).not.toContain("（原表待核对）");
+  expect(text.split("\n").find(line => line.startsWith("| 板材1"))).toContain("见说明1");
+  expect(text.split("\n").find(line => line.startsWith("| 板材0"))).not.toContain("见说明");
   expect(buildProductParameterFocus(f, "THICKNESS").map(item => item.value)).toEqual([14, 24, 34, 44]);
+});
+it("单项参数的具体资料问题不依赖总警告字段，原来源、数值和输入不变", () => {
+  const f = facts(), item = f.knowledgeItems![0]!;
+  for (const attribute of item.attributes) attribute.source.issues = ["原表厚度为24mm，尚无修订资料，不能替代正式计算参数。"];
+  const before = JSON.stringify(f), text = formatProductFactsAnswer(f);
+  expect(text).toContain("原表厚度为24mm，尚无修订资料，不能替代正式计算参数。");
+  expect(text).toContain("构造甲"); expect(text).toContain("0.018"); expect(text).not.toContain("（原表待核对）");
+  expect(JSON.stringify(f)).toBe(before);
 });
 it("产品咨询的优势不足目标传到事实表达层，缺正文时不退回产品清单或编造宣传", () => {
   const input = facts(), semantic = domainSemanticFixture("介绍已知的优点和限制", "PRODUCT_DISCOVERY", { adviceFocus: "PROS_CONS" });
@@ -53,7 +65,7 @@ it("多产品用同源行表格承接筛选，每个数值仍对应原页，不�
  const f=facts(); f.knowledgeItems=Array.from({length:4},(_,i)=>({...f.knowledgeItems![0]!,id:`board-${i}`,name:`甲板${i}`}));
  f.parameterFilter={field:"LAMBDA",operator:"LT",targetValue:.026,unit:"W/(m·K)",scope:"MATERIAL_LAYER",referenceName:"原板"};
  const answer=formatProductFactsAnswer(f);
- expect(answer).toContain("导热系数 λ<0.026 W/(m·K)"); expect(answer).toContain("| 名称 | 参数（按原表口径） | 来源 |");
+ expect(answer).toContain("导热系数 λ<0.026 W/(m·K)"); expect(answer).toContain("| 名称 | 原表参数 | 来源 |");
  for(let i=0;i<4;i++)expect(answer).toContain(`| 甲板${i} | 材料层λ=0.018 W/(m·K)；α=1.2；原表厚度 16、24、38mm | 《客户原表》第17页，构造甲 |`);
  expect(answer).not.toContain("16-38");expect(buildProductParameterFocus(f)).toHaveLength(20);
 });
@@ -89,6 +101,15 @@ it("概览可归纳部分对象，篇幅与段落有合同限制，校验失败�
   expect(validateProductNarrative({paragraphs:[{entityKey:key,text:"甲保温板".repeat(90)}]},f)).toBeNull();
   expect(validateProductNarrative({paragraphs:Array.from({length:3},()=>({entityKey:key,text:"甲保温板。"}))},f)).toBeNull();
   const fallback=formatProductFactsAnswer(f);expect(fallback.length).toBeLessThan(180);expect(fallback).not.toContain("λ=");
+});
+it("系统概览只给少量可继续了解的做法，不把全部型号和层名称铺给普通客户", () => {
+  const f = facts(); f.mode = "INTRODUCTION"; f.knowledgeItems = []; f.products = [];
+  f.knowledgeFamilies = Array.from({ length: 12 }, (_, i) => ({ name: `参考做法甲${i}`, pageCount: 2, layerNames: ["材料层"] }));
+  const text = formatProductFactsAnswer(f);
+  expect(text).toContain("参考做法甲0、参考做法甲1"); expect(text).not.toContain("参考做法甲2");
+  expect(text).not.toContain("材料层："); expect(text).not.toContain("目录当前未匹配");
+  expect(text).toContain("不等于已确认的可销售型号");
+  expect(f.knowledgeFamilies).toHaveLength(12);
 });
 it("多产品概览的字段存在性审核容量覆盖全部对象，仍逐项拒绝虚报参数",()=>{
  const f=facts();f.mode="INTRODUCTION";

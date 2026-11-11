@@ -28,8 +28,9 @@ export function createGetProjectStateTool(ctx: ToolRuntimeContext) {
         }), { summary: "当前会话未关联项目" });
       }
       const profile = await loadProjectProfile(ctx.app, ctx.conversation.projectId);
+      // 项目记忆由创建者私有对话蒸馏，只有内容所有者才能读取；他人可见项目只返回档案字段。
       const memories = includeMemories
-        ? await listInjectableProjectMemories(ctx.app, ctx.conversation.projectId)
+        ? await listInjectableProjectMemories(ctx.app, ctx.conversation.projectId, { user: ctx.user })
         : [];
       const verifiedMemories = memories.map((item) => ({
         title: item.title,

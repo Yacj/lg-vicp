@@ -66,6 +66,17 @@ const envSchema = z.object({
   STORAGE_PRESIGN_EXPIRES_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   // 单文件上传上限：默认 1GB（甲方图纸/规范文件可达数百 MB），对象存储直传本身无此限制
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
+  // 站点采集（01 模块）：限额由 Backend 强制，Skill 与前端只能在其内收敛，不能放大
+  COLLECTION_SITE_MAX_PAGES: z.coerce.number().int().min(1).max(200).default(30),
+  COLLECTION_SITE_MAX_DEPTH: z.coerce.number().int().min(0).max(5).default(2),
+  COLLECTION_SITE_MAX_BYTES_PER_PAGE: z.coerce.number().int().min(10_000).max(20 * 1024 * 1024).default(2 * 1024 * 1024),
+  COLLECTION_SITE_MAX_TOTAL_BYTES: z.coerce.number().int().min(100_000).max(200 * 1024 * 1024).default(20 * 1024 * 1024),
+  COLLECTION_SITE_MAX_DURATION_MS: z.coerce.number().int().min(5_000).max(1_800_000).default(180_000),
+  COLLECTION_SITE_MIN_INTERVAL_MS: z.coerce.number().int().min(200).max(60_000).default(800),
+  COLLECTION_SITE_USER_AGENT: z.string().default("lg-vicp-collector/1.0 (+collection; contact: admin)"),
+  COLLECTION_SITE_MAX_RECORDS: z.coerce.number().int().min(1).max(2000).default(200),
+  /** 单次采集最多生成多少条 AI 摘要，避免一个数据源跑掉大量模型调用 */
+  COLLECTION_AI_SUMMARY_PER_RUN: z.coerce.number().int().min(0).max(200).default(20),
   // 页面图片批量上传保护（P1）：单次批次总字节上限（默认 300MB，与 ZIP 解压上限对齐）
   PAGE_BATCH_MAX_TOTAL_BYTES: z.coerce.number().int().positive().default(300 * 1024 * 1024),
   // 页面图片批量上传保护：单次批次图片数量上限（默认 200，与 ZIP 条目上限对齐）

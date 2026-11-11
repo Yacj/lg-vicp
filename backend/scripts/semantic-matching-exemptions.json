@@ -779,6 +779,120 @@
         "src/modules/ai/ai-domain-turn-decision.service.test.ts",
         "scripts/check-semantic-matching.test.ts"
       ]
+    },
+    {
+      "file": "src/modules/ai/ai-domain-turn-decision.service.ts",
+      "fingerprint": "6ded1ed36f2cb3bb484ecfc08e6ca5496eae35b30e493477396c3c1bfbc16d63",
+      "ruleId": "SM-ID-01",
+      "category": "FACT_VALIDATION",
+      "reason": "只核对会话名称绑定是否仍存在于当前有权正式名称集合；不以用户词形判断意图，不授予实体或操作权限。",
+      "code": "names.includes(binding.name)",
+      "tests": [
+        "src/modules/ai/consultation-guidance.test.ts",
+        "src/modules/ai/ai-domain-turn-decision.service.test.ts",
+        "scripts/check-semantic-matching.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/ai-domain-turn-decision.service.ts",
+      "fingerprint": "75154b96ebd2a08df08fa7a9eb5d85c105b4b241d613341cc6721fa71a6209df",
+      "ruleId": "SM-ID-01",
+      "category": "FACT_VALIDATION",
+      "reason": "只核对会话名称绑定是否仍存在于当前有权正式名称集合；不以用户词形判断意图，不授予实体或操作权限。",
+      "code": "names.includes(acceptedName.name)",
+      "tests": [
+        "src/modules/ai/consultation-guidance.test.ts",
+        "src/modules/ai/ai-domain-turn-decision.service.test.ts",
+        "scripts/check-semantic-matching.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/ai-domain-turn-decision.service.ts",
+      "fingerprint": "f8a431ee492491655826486661c919322a06b9f6692e11a0d531373bc529cf39",
+      "ruleId": "SM-EVIDENCE-01",
+      "category": "EVIDENCE",
+      "reason": "只核对疑似名称是否为当前原话或同会话待澄清原问的连续片段；原数值、比较符和来源仍完整校验。",
+      "code": "message.includes(originalName)",
+      "tests": [
+        "src/modules/ai/consultation-guidance.test.ts",
+        "src/modules/ai/ai-domain-turn-decision.service.test.ts",
+        "scripts/check-semantic-matching.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/ai-domain-turn-decision.service.ts",
+      "fingerprint": "e827b3becdae4424242ba740bc154319c8ace2a7d9fac7dbc634f5658511efed",
+      "ruleId": "SM-EVIDENCE-01",
+      "category": "EVIDENCE",
+      "reason": "只核对疑似名称是否为当前原话或同会话待澄清原问的连续片段；原数值、比较符和来源仍完整校验。",
+      "code": "pendingClarification?.message.includes(originalName)",
+      "tests": [
+        "src/modules/ai/consultation-guidance.test.ts",
+        "src/modules/ai/ai-domain-turn-decision.service.test.ts",
+        "scripts/check-semantic-matching.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/ai-domain-turn-decision.service.ts",
+      "fingerprint": "e06bb1e29ff2c84e62acbdd609509d1a12fb6e0b0754f45c6a04be3e54f923fa",
+      "ruleId": "SM-ID-01",
+      "category": "FACT_VALIDATION",
+      "reason": "只核对正式名称与名称片段的包含关系，判断是否需要给出纠错建议；相似名称不绑定ID，不改查询范围或正式授权。",
+      "code": "normalizeSemanticText(name).includes(normalizeSemanticText(originalName))",
+      "tests": [
+        "src/modules/ai/consultation-guidance.test.ts",
+        "src/modules/ai/ai-domain-turn-decision.service.test.ts",
+        "scripts/check-semantic-matching.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/ai-domain-turn-decision.service.ts",
+      "fingerprint": "d9f2d2e36cdf4c314c45e8d7dfc294e66e2e9b271b2fe0630b37dcf8dc75f801",
+      "ruleId": "SM-ID-01",
+      "category": "FACT_VALIDATION",
+      "reason": "只核对正式名称与名称片段的包含关系，判断是否需要给出纠错建议；相似名称不绑定ID，不改查询范围或正式授权。",
+      "code": "normalizeSemanticText(originalName).includes(normalizeSemanticText(name))",
+      "tests": [
+        "src/modules/ai/consultation-guidance.test.ts",
+        "src/modules/ai/ai-domain-turn-decision.service.test.ts",
+        "scripts/check-semantic-matching.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/ai-domain-turn-decision.service.ts",
+      "fingerprint": "c770038b21ce7e4fc99d886b3db465f6e991da893c275b9834522e805a9bdb18",
+      "ruleId": "SM-PRODUCT-NAME-READ-01",
+      "category": "ENUM_MEMBERSHIP",
+      "reason": "只核验上一轮唯一建议仍在本轮有权正式名称集合中；不解析自然语言、不绑定ID、不改变参数、身份或操作门禁。",
+      "code": "[...names, ...await knowledgeNames()].includes(namedRead.name)",
+      "tests": [
+        "src/modules/ai/product-scope-review.test.ts",
+        "src/modules/ai/product-name-suggestion-context.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/product-parameter-query.ts",
+      "fingerprint": "85336956f1c8b69a0a7e2b99b5e28b8557a443a64867cea95bd7263f46b631e1",
+      "ruleId": "SM-PRODUCT-SPEC-THICKNESS-01",
+      "category": "EVIDENCE",
+      "reason": "仅核验规格板厚连续原话证据，并剥离已独立校验的长度片段以避免比较符串到λ；不识别开放意图、不新增数值或正式身份。",
+      "code": "message.includes(filter.evidence)",
+      "tests": [
+        "src/modules/ai/product-multi-parameter.test.ts",
+        "src/modules/ai/parameter-continuation.test.ts"
+      ]
+    },
+    {
+      "file": "src/modules/ai/product-parameter-query.ts",
+      "fingerprint": "0d4ff2166f32abba3cfad47e0f93b2e61baf803d6fd512887d55f62a0495ba0f",
+      "ruleId": "SM-PRODUCT-SPEC-THICKNESS-01",
+      "category": "EVIDENCE",
+      "reason": "仅核验规格板厚连续原话证据，并剥离已独立校验的长度片段以避免比较符串到λ；不识别开放意图、不新增数值或正式身份。",
+      "code": "comparisonScope.replace(query.specThickness.evidence, \"\")",
+      "tests": [
+        "src/modules/ai/product-multi-parameter.test.ts",
+        "src/modules/ai/parameter-continuation.test.ts"
+      ]
     }
   ]
 }

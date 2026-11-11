@@ -24,6 +24,8 @@ export interface ReferencePageMatch extends Partial<PageReferenceHighlight> {
 
 export interface ReferencePageBlock {
   type: "REFERENCE_PAGE";
+  /** 来源内容指纹核验得到的具体疑点，仅用于显示，不修改事实或候选资格。 */
+  sourceIssues?: string[];
   /** 仅确定性查表摘要允许客户端以正式方案卡替换关联段落。 */
   answerStyle?: "THERMAL_SOLUTIONS";
   primaryFieldKeys?: PageReferenceHighlight["fieldKeys"];
@@ -132,10 +134,10 @@ export function buildHighlights(candidate: ReferencePageCandidate, sourceColumns
     highlights.push({ field: "thicknessMm", label: "厚度", value: `${formatNumber(candidate.thicknessMm)} mm` });
   }
   if (candidate.productThermalResistance != null) {
-    highlights.push({ field: "productR", label: label("productThermalResistance", "产品整体热阻（源文待核）"), value: formatNumber(candidate.productThermalResistance) });
+    highlights.push({ field: "productR", label: label("productThermalResistance", "档位热阻"), value: formatNumber(candidate.productThermalResistance) });
   }
   if (candidate.totalThermalResistance != null) {
-    highlights.push({ field: "rValue", label: label("totalThermalResistance", "整构造传热阻（源文符号待核）"), value: formatNumber(candidate.totalThermalResistance) });
+    highlights.push({ field: "rValue", label: label("totalThermalResistance", "传热阻"), value: formatNumber(candidate.totalThermalResistance) });
   }
   if (candidate.kValue != null) {
     highlights.push({ field: "kValue", label: label("kValue", "传热系数 K"), value: formatNumber(candidate.kValue) });

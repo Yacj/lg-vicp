@@ -108,20 +108,33 @@ export interface ReviewQueueQuery {
   status?: "PENDING_REVIEW" | "APPROVED" | "REJECTED";
 }
 
+/** 实体类型中文名：队列 / 工作台待办共用，未知类型回退原始编码 */
+export function getReviewEntityLabel(entityType: string): string {
+  return ENTITY_REVIEWERS[entityType]?.label ?? entityType;
+}
+
+/**
+ * 审核队列的项目可见范围（队列、工作台统计共用，单一口径）：
+ * - 未传 actor 或 SUPER_ADMIN：不做范围收窄；
+ * - 其他账号：可见「自己创建的项目 + 公开项目」，外加不挂项目的审核记录（entityType 级配置类审核）。
+ * 注意：本口径比 projects 列表（platformProjectScopeWhere，仅 createdById）更宽，因为公开项目
+ * 的审核记录对平台账号是可见的；工作台口径说明文案必须与这里保持一致。
+ */
+export async function reviewScopeWhere(app: FastifyInstance, actor?: AuthUser) {
+  if (!actor || actor.role === "SUPER_ADMIN") return undefined;
+  const projectIds = await app.db.select({ id: projects.id }).from(projects).where(and(
+    isNull(projects.deletedAt),
+    or(eq(projects.createdById, actor.id), eq(projects.visibility, "PUBLIC"))
+  ));
+  return or(
+    isNull(professionalReviews.projectId),
+    projectIds.length > 0 ? inArray(professionalReviews.projectId, projectIds.map(({ id }) => id)) : undefined
+  );
+}
+
 export async function listReviewQueue(app: FastifyInstance, query: ReviewQueueQuery, actor?: AuthUser) {
   const { skip, take } = getPagination(query.page, query.pageSize);
-  const projectIds = actor && actor.role !== "SUPER_ADMIN"
-    ? await app.db.select({ id: projects.id }).from(projects).where(and(
-        isNull(projects.deletedAt),
-        or(eq(projects.createdById, actor.id), eq(projects.visibility, "PUBLIC"))
-      ))
-    : [];
-  const projectScope = actor && actor.role !== "SUPER_ADMIN"
-    ? or(
-        isNull(professionalReviews.projectId),
-        projectIds.length > 0 ? inArray(professionalReviews.projectId, projectIds.map(({ id }) => id)) : undefined
-      )
-    : undefined;
+  const projectScope = await reviewScopeWhere(app, actor);
   const where = and(
     query.entityType ? eq(professionalReviews.entityType, query.entityType) : undefined,
     query.status ? eq(professionalReviews.status, query.status) : undefined,
@@ -135,7 +148,7 @@ export async function listReviewQueue(app: FastifyInstance, query: ReviewQueueQu
   return {
     items: items.map((item) => ({
       ...item,
-      label: ENTITY_REVIEWERS[item.entityType]?.label ?? item.entityType
+      label: getReviewEntityLabel(item.entityType)
     })),
     total: totalRow?.value ?? 0,
     page: query.page,

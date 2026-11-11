@@ -10,7 +10,7 @@ export const supportedMimeTypes = [
   "application/dxf"
 ] as const;
 
-export const filePurposeSchema = z.enum(["GENERAL", "CHAT_IMAGE", "KNOWLEDGE_SOURCE"]);
+export const filePurposeSchema = z.enum(["GENERAL", "CHAT_IMAGE", "KNOWLEDGE_SOURCE", "PUBLIC_LIBRARY"]);
 
 export const createUploadIntentBodySchema = z.object({
   projectId: z.uuid("项目 ID 格式不正确").optional(),
@@ -19,6 +19,34 @@ export const createUploadIntentBodySchema = z.object({
   mimeType: z.enum(supportedMimeTypes, "暂不支持该文件类型"),
   sizeBytes: z.number().int().positive("文件大小必须大于 0"),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i, "SHA-256 格式不正确").optional()
+}).superRefine((value, ctx) => {
+  // 公开文库资料：只允许 PDF/DOCX，且扩展名必须与 MIME 一致；封面走同一 purpose + 图片 MIME
+  if (value.purpose !== "PUBLIC_LIBRARY") return;
+  const lower = value.fileName.toLowerCase();
+  const isDoc = value.mimeType === "application/pdf" || value.mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const isCover = value.mimeType === "image/png" || value.mimeType === "image/jpeg";
+  if (!isDoc && !isCover) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["mimeType"],
+      message: "公开文库仅支持 PDF、DOCX 资料文件，或 PNG/JPG 封面"
+    });
+    return;
+  }
+  if (isDoc && !(lower.endsWith(".pdf") || lower.endsWith(".docx"))) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["fileName"],
+      message: "公开文库资料扩展名必须为 .pdf 或 .docx"
+    });
+  }
+  if (isCover && !(lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg"))) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["fileName"],
+      message: "公开文库封面扩展名必须为 .png / .jpg / .jpeg"
+    });
+  }
 });
 
 export const fileParamsSchema = z.object({ id: z.uuid("文件 ID 格式不正确") });

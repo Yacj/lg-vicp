@@ -71,7 +71,7 @@ describe("批量确认安全条件", () => {
   it("缺全文 → 不安全", () => {
     const result = assessBatchConfirmSafety({ fullText: "", systems: [] });
     expect(result.safe).toBe(false);
-    expect(result.reasons.join(" ")).toContain("全文");
+    expect(result.reasons.join(" ")).toContain("识别出正文");
   });
 
   it("热工选项缺少完整 R/K → 禁止批量确认", () => {
@@ -89,7 +89,7 @@ describe("批量确认安全条件", () => {
       systems: [{ options: [{ thicknessMm: 18, productThermalResistance: 2.88, totalThermalResistance: 3.297, kValue: 0.303 }] }]
     });
     expect(result.safe).toBe(false);
-    expect(result.reasons.join(" ")).toContain("constructionCode");
+    expect(result.reasons.join(" ")).toContain("没有编号");
   });
 
   it("解释性备注不阻断完整候选，厚度离群值保留原值并跳过自动确认", () => {

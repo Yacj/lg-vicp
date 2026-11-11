@@ -18,6 +18,8 @@ export const GENERATABLE_REPORT_TYPE_CODES = [
   "energy_design",
   "design_note",
   "marketing_copy",
+  "reference_scheme",
+  "vicp_selection",
   "TEMPLATE"
 ] as const;
 
@@ -45,6 +47,10 @@ export type PublicReportType = Pick<
 >;
 
 const REPORT_TYPE_CATALOG: readonly ReportTypeDefinition[] = [
+  {
+    code: "reference_scheme", name: "参考方案报告", description: "按已核验的阅读资料整理，保留原值、来源和疑点，不代表正式确认或工程达标",
+    requiresProject: false, enabled: true, listed: false, renderer: "ai_content", templateCode: null, needsSelection: false, requiresReview: false
+  },
   {
     code: "technical_scheme",
     name: "综合技术方案报告",
@@ -80,6 +86,18 @@ const REPORT_TYPE_CATALOG: readonly ReportTypeDefinition[] = [
     templateCode: "material_compare",
     needsSelection: false,
     requiresReview: true
+  },
+  {
+    code: "vicp_selection",
+    name: "智能选型综合报告",
+    description: "由已确认的选型任务冻结生成，包含分部位条件和可选的传统材料对比。不能从标准名称推算 K。",
+    requiresProject: false,
+    enabled: true,
+    listed: false,
+    renderer: "ai_content",
+    templateCode: null,
+    needsSelection: false,
+    requiresReview: false
   },
   {
     code: "ai_conversation",

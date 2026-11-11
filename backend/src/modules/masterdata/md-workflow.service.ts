@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import type { AnyPgTable, PgColumn } from "drizzle-orm/pg-core";
 import type { DbExecutor } from "../../db/client.js";
 import {
@@ -148,7 +148,21 @@ export async function assertKeyAvailable(
   meta: VersionedEntityMeta,
   keyValues: Record<string, unknown>
 ) {
-  const conditions = meta.keyColumns.map((column) => eq(column as never, keyValues[column.name]));
+  // 调用方可能按 drizzle 列名（region_code）或属性名（regionCode）传值，两种都要认；
+  // 逻辑键允许包含可空列（如标准限值的部位/建筑类型），空值必须用 IS NULL 比较，
+  // 否则 eq(col, null) 永远不成立，重复行会被放进去。
+  const valueOf = (column: PgColumn) => {
+    const byDbName = keyValues[column.name];
+    if (byDbName !== undefined) return byDbName;
+    const camel = column.name.replace(/_([a-z0-9])/g, (_match, char: string) => char.toUpperCase());
+    return keyValues[camel];
+  };
+  const conditions = meta.keyColumns.map((column) => {
+    const value = valueOf(column);
+    return value === null || value === undefined
+      ? isNull(column as never)
+      : eq(column as never, value);
+  });
   const [existing] = await db.select({ id: meta.idColumn }).from(meta.table).where(and(...conditions)).limit(1);
   if (existing) {
     throw new MdError("MD_DUPLICATE_KEY", `${meta.label}同键记录已存在，请先处理已有草稿或使用新版本`);

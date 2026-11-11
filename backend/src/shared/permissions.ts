@@ -59,3 +59,14 @@ export function canDeleteProject(user: AuthUser, project: Pick<Project, "created
 export function canManageProject(user: AuthUser, project: Pick<Project, "createdById">): boolean {
   return project.createdById === user.id || (isSuperAdmin(user) && user.clientType === AUTH_CLIENTS.B_ADMIN);
 }
+
+/**
+ * 项目「内容」访问（AI 会话、聊天附件、AI 长期记忆、Snapshot、报告草稿与 PDF）：
+ * 仅创建者或 B 端超级管理员。
+ *
+ * 项目可见性（PUBLIC / DEPARTMENT）只授予项目元数据可见，**不**自动授予创建者的私有资料。
+ * 唯一例外是创建者显式发布的报告正文/文件，见 reports/report-access.ts。
+ */
+export function canViewProjectContent(user: AuthUser, project: Pick<Project, "createdById">): boolean {
+  return canManageProject(user, project);
+}

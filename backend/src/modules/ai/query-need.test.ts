@@ -11,6 +11,20 @@ import { inheritParameterTarget } from "./product-parameter-query.js";
 const query = { parameter: "LAMBDA" as const, subjectType: "ANY" as const, subjectText: null, systemText: null,
   operator: "READ" as const, targetValue: null, tolerance: null, unit: "W/(m·K)" as const, evidence: "导热系数" };
 
+it("澄清后重复原条件保留原始证据；新值、否定或比较方式变化仍要求本轮证据", () => {
+  const old: SemanticQuery = { intent: "REFERENCE_LOOKUP", queryMode: "NEW_QUERY", confidence: .94, preferences: [], unresolved: [],
+    constraints: [{ type: "METRIC", operation: "SET", field: null, entityText: null, resolvedText: null, metric: "K", operator: "LT",
+      value: .38, evidence: "K小于0.38", hard: true, confidence: .94 }] };
+  const repeated = { ...old, constraints: [{ ...old.constraints[0]!, evidence: "其他条件不变", confidence: .82 }] };
+  const merged = mergePendingPageQuery(repeated, old);
+  expect(merged.constraints).toEqual(old.constraints);
+  expect(applySemanticQuery("K小于0.38\n其他条件不变", merged, { entities: [], aliases: [] }, undefined, { currentMessage: "其他条件不变", contractVersion: 2 }).unresolved).toEqual([]);
+  for (const change of [{ value: .24 }, { operator: "MAX_LIMIT" as const }, { operation: "REMOVE" as const }]) {
+    const next = { ...repeated, constraints: [{ ...repeated.constraints[0]!, ...change }] };
+    expect(mergePendingPageQuery(next, old).constraints[0]!.evidence).toBe("其他条件不变");
+  }
+});
+
 it("未解析的旧基层厚度不能被后续另一组板厚数字掩盖", () => {
   const pending = { messageId: "root", message: "用180mm混凝土基层的发布示例", question: "请补充查询对象", inheritPrevious: false };
   const make = (value: number, evidence: string, field: "substrateThickness" | null = null) => ({ type: "THICKNESS" as const,

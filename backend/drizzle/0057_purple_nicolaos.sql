@@ -1,0 +1,2 @@
+CREATE TYPE "public"."collection_source_frequency" AS ENUM('MANUAL', 'DAILY', 'WEEKLY');--> statement-breakpoint
+ALTER TABLE "collection_sources" ADD COLUMN "frequency" "collection_source_frequency" DEFAULT 'MANUAL' NOT NULL;

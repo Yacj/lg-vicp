@@ -9,7 +9,7 @@ const schema = z.object({ faithfulQuery: z.boolean(), confidence: z.number().min
   sourceLabels: z.array(z.string().min(1)).min(1).max(8) }).strict();
 const missingSourceSchema = z.object({ sourceReferenced: z.boolean(), faithfulQuery: z.boolean(),
   confidence: z.number().min(0).max(1), evidence: z.string().nullable(), sourceLabels: z.array(z.string().min(1)).max(8) }).strict();
-const sourceDeltaSchema = z.object({ operation: z.enum(["KEEP", "SET", "CURRENT", "UNCERTAIN"]),
+const sourceDeltaSchema = z.object({ operation: z.enum(["KEEP", "SET", "CLEAR", "CURRENT", "UNCERTAIN"]),
   evidence: z.string().min(1).nullable(), confidence: z.number().min(0).max(1) }).strict();
 const sourceReviewReason = "这次提到的资料范围还没核对清楚，请确认具体资料名称；已经给出的基层和参数条件会保留。";
 function sourceReviewState(original: SemanticQuery) {
@@ -57,14 +57,15 @@ export function bindMissingQuerySource(raw: unknown, message: string, original: 
 }
 /** 主/备用解析均独立核对来源是否真的由用户限定，不能因已有提案或高置信度跳过。 */
 export async function reviewMissingQuerySource(model: LanguageModel, message: string, original: SemanticQuery,
-  sources: NonNullable<SemanticDictionary["sourceSets"]>, abortSignal: AbortSignal, previousQuery?: ThermalQueryState) {
+  sources: NonNullable<SemanticDictionary["sourceSets"]>, abortSignal: AbortSignal, previousQuery?: ThermalQueryState,
+  currentMessage = message) {
   const { passed, pending } = sourceReviewState(original);
   const hasPreviousSource = Boolean(previousQuery?.referenceSetIds?.length || previousQuery?.documentIds?.length || previousQuery?.knowledgeVersionIds?.length);
   // 来源存在性不接收来源目录或上游提案，避免把“有这份资料”误判为“用户限定了这份资料”。
   const presenceResult = await generateObject({ model, output: "no-schema", maxRetries: 0, abortSignal,
     ...languageModelSamplingOptions("SEMANTIC_QUERY"),
-    system: `你只解释本轮对资料来源的变更提案，不重建业务状态、不匹配工程对象、不判断查询忠实度或数据库能否命中，也不选择资料。输出JSON：${JSON.stringify(z.toJSONSchema(sourceDeltaSchema))}。没有新增资料来源要求用KEEP、evidence=null；KEEP表示后台原来源保持，不表示来源不存在。只继续、重复或修改整组工程查询条件时也用KEEP，无需知道旧条件的内容；不能把工程条件的继续当作来源意思不明。体系、型号、基层、厚度、指标及数据发布状态不代表资料来源。明确指定文件/表名或来源范围（含明确不限来源）用SET；仅明确指此前资料本身才用CURRENT；确实存在无法理解的来源变更要求才用UNCERTAIN。非KEEP的evidence仅取来源变更原话，不用整句工程条件代替，不输出身份或工程数值。未知资料名仍是SET，不能忽略。置信度只评价语言变更，不包含旧状态、资料是否存在或身份能否绑定的未知；这些由Backend核对。不能为了执行提高confidence。`,
-    prompt: JSON.stringify({ message }) });
+    system: `你只解释本轮对资料来源的变更提案，不重建业务状态、不匹配工程对象、不判断查询忠实度或数据库能否命中，也不选择资料。输出JSON：${JSON.stringify(z.toJSONSchema(sourceDeltaSchema))}。没有新增资料来源要求用KEEP、evidence=null；KEEP表示后台原来源保持，不表示来源不存在。只继续、重复或修改整组工程查询条件时也用KEEP，无需知道旧条件的内容；不能把工程条件的继续当作来源意思不明。体系、型号、基层、厚度、指标及数据发布状态不代表资料来源。对资料准确性、完整性、可靠性或能否正式选用的要求属于资料质量要求，不是指定文件或来源范围，不能据此用SET或UNCERTAIN；未指定来源身份仍用KEEP。明确指定文件/表名或来源范围用SET；明确撤销来源限制或不限来源用CLEAR；仅明确指此前资料本身才用CURRENT；确实存在无法理解的来源变更要求才用UNCERTAIN。非KEEP的evidence仅取来源变更原话，不用整句工程条件代替，不输出身份或工程数值。未知资料名仍是SET，不能忽略。置信度只评价语言变更，不包含旧状态、资料是否存在或身份能否绑定的未知；这些由Backend核对。不能为了执行提高confidence。`,
+    prompt: JSON.stringify({ message: currentMessage }) });
   const presence = sourceDeltaSchema.safeParse(presenceResult.object);
   if (!presence.success || presence.data.confidence < .9 || presence.data.operation === "UNCERTAIN") return pending();
   if (presence.data.operation === "KEEP") {
@@ -76,7 +77,12 @@ export async function reviewMissingQuerySource(model: LanguageModel, message: st
     // 已有封闭文件格式或正式名称与KEEP矛盾：触发完整来源/查询复核，不据词直接选择来源或放宽范围。
   }
   const sourceMention = presence.data.evidence;
-  if (presence.data.operation !== "KEEP" && (!sourceMention || !message.includes(sourceMention))) return pending();
+  if (presence.data.operation !== "KEEP" && (!sourceMention || !currentMessage.includes(sourceMention))) return pending();
+  if (presence.data.operation === "CLEAR") {
+    // 只应用本轮有逐字证据的来源撤销，不替换其他筛选字段，不提高置信度或授予任何正式操作权限。
+    const verified = passed();
+    return verified.sourceScope ? { ...verified, sourceScope: null } : verified;
+  }
   if (presence.data.operation === "CURRENT") {
     if (!hasPreviousSource || original.queryMode !== "REFINE_QUERY"
       || previousQuery?.referenceSetIds?.some(id => !sources.some(source => source.id === id))) return pending();
@@ -130,3 +136,5 @@ export async function reviewSourceQuery(model: LanguageModel, message: string, o
   return { ...original, confidence: parsed.data.confidence, pageQuery: { ...original.pageQuery!, confidence: parsed.data.confidence,
     sourceScope: { ...scope, ids, evidence: parsed.data.evidence } } };
 }
+
+

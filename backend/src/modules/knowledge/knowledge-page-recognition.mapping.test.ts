@@ -85,7 +85,7 @@ function makeDb(fixtures: {
 describe("Recognition 正式映射", () => {
   it("一键核对在缺参考集或正式映射不完整时跳过，完整映射才允许", async () => {
     const { db: emptyDb } = makeDb({});
-    expect((await assessBatchConfirmMapping(emptyDb, page, structured(), null)).join(" ")).toContain("热工参考集");
+    expect((await assessBatchConfirmMapping(emptyDb, page, structured(), null)).join(" ")).toContain("图集选用表");
     expect((await assessBatchConfirmMapping(emptyDb, page, structured(), set.id)).join(" ")).toContain("未匹配到已发布方案");
     const { db: mappedDb } = makeDb({ schemes: [scheme], specs: [spec], options: [{ schemeId: scheme.id, productSpecId: spec.id }] });
     expect(await assessBatchConfirmMapping(mappedDb, page, structured(), set.id)).toEqual([]);

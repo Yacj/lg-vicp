@@ -19,7 +19,7 @@ beforeEach(() => { vi.clearAllMocks(); m.access.mockResolvedValue({ projectId: n
 it.each(["COMPARE", "ACTION", "CLARIFY"])("%s说明当前核验的资料冲突，不换ID、不部分执行", async purpose => {
   const c = ctx(), before = structuredClone(c.taskState), result = await explainCandidateAvailability(c, purpose as any);
   expect(result?.answer).toContain("| 参考表中的保温厚度 | 42 mm |");
-  expect(result?.answer).toContain("| 关联规格的板厚 | 28 mm | SPEC-28"); expect(result?.answer).toContain("APPROVED（28mm）");
+  expect(result?.answer).toContain("| 关联规格的板厚 | 28 mm | 已发布产品规格"); expect(result?.answer).toContain("保温参考方案（28mm）");
   expect(result?.answer).toContain("候选卡片"); if (purpose === "ACTION") expect(result?.answer).toContain("还没有执行");
   expect(m.query.mock.calls[0][1]).toEqual(before.lastReferenceLookup.query); expect(c.taskState).toEqual(before);
   expect(c.app.db.insert).not.toHaveBeenCalled(); expect(c.app.db.update).not.toHaveBeenCalled();
@@ -49,7 +49,7 @@ it("后续比较/操作展示重新读取的两处来源，而不采用历史诊
     queryDiagnostics: { specThicknessMismatches: [mismatch], dataConflicts: [conflict] } });
   const context = ctx(), result = await explainCandidateAvailability(context, "ACTION");
   expect(result?.answer).toContain("当前热工表，Sheet B，版本 4");
-  expect(result?.answer).toContain("SPEC-28，版本 2");
+  expect(result?.answer).toContain("已发布产品规格，版本 2");
   expect(result?.diagnostics.dataConflicts).toEqual([conflict]);
   expect(context.app.db.insert).not.toHaveBeenCalled(); expect(context.app.db.update).not.toHaveBeenCalled();
 });

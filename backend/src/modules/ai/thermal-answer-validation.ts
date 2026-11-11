@@ -1,3 +1,4 @@
+import { customerCandidateName, customerConditionLabel } from "../../shared/customer-display.js";
 import { normalizeSubstrateMaterial } from "./thermal-substrate-facts.js";
 import type { ReferenceLookupCandidate } from "./conversation-task.js";
 import { normalizeThermalLookupQuery, THERMAL_METRIC_LABELS, type ThermalLookupMetric } from "../thermal/thermal-lookup-mode.js";
@@ -84,6 +85,7 @@ export interface ReferenceSourceConflict {
   thermalRowId?: string; optionId?: string; sourceVersionId?: string | null;
   /** 构造身份（方案编码优先，退到构造编码/体系名）+ 厚度 */
   identity: string;
+  displayName?: string;
   thicknessMm: number | null;
   metric: ThermalLookupMetric;
   thermalRow?: number;
@@ -120,6 +122,7 @@ export function detectReferenceSourceConflicts(
       conflicts.push({
         thermalRowId: thermal.id, optionId: group.knowledgePage.optionId, sourceVersionId: thermal.sourceVersionId,
         identity: referenceIdentity(thermal),
+        displayName: customerCandidateName(thermal),
         thicknessMm: group.thermalRow.thicknessMm ?? null,
         metric,
         thermalRow: left,
@@ -138,7 +141,7 @@ export function detectReferenceSourceConflicts(
 
 /** 冲突的可读说明（确定性文本，供 fallback 与模型事实清单共用）。 */
 export function renderSourceConflict(conflict: ReferenceSourceConflict): string {
-  const scope = `${conflict.identity}${conflict.thicknessMm != null ? ` ${conflict.thicknessMm} mm` : ""}`;
+  const scope = `${conflict.displayName ?? "该参考构造"}${conflict.thicknessMm != null ? ` ${conflict.thicknessMm} mm` : ""}`;
   return `${scope}的${THERMAL_METRIC_LABELS[conflict.metric]}在两个来源上不一致：${REFERENCE_SOURCE_LABELS.THERMAL_ROW}为 ${conflict.thermalRow}，${REFERENCE_SOURCE_LABELS.KNOWLEDGE_PAGE}为 ${conflict.knowledgePage}。`;
 }
 
@@ -161,7 +164,7 @@ function describeQuery(query: ThermalQueryState) {
 
 function renderCandidate(candidate: Readonly<ReferenceLookupCandidate>, detailed: boolean) {
   const values = [candidate.systemName,
-    candidate.substrateMaterial ? `基层 ${candidate.substrateMaterial}${candidate.substrateThickness != null ? ` ${candidate.substrateThickness} mm` : ""}` : undefined, candidate.schemeCode ? `方案 ${candidate.schemeCode}` : undefined,
+    candidate.substrateMaterial ? `基层 ${candidate.substrateMaterial}${candidate.substrateThickness != null ? ` ${candidate.substrateThickness} mm` : ""}` : undefined, `方案 ${customerCandidateName(candidate)}`,
     candidate.specCode ? `规格 ${candidate.specCode}` : candidate.specClass ? `${candidate.specClass}型` : undefined,
     candidate.thicknessMm != null ? `厚度 ${candidate.thicknessMm} mm` : undefined,
     candidate.productThermalResistance != null ? `产品层热阻 R=${candidate.productThermalResistance} m²·K/W` : undefined,
@@ -179,7 +182,7 @@ export { renderCandidate as renderReferenceCandidate };
 /**
  * 澄清文案：reason 字段只存「缺什么」的名词短语，这里统一渲染成自然的短问句。
  * 即使某个 reason 仍带「请确认 / 请补充」这类内部引导词，也先剥掉再拼接，
- * 避免出现「想确认一下：请确认……」这种重复前缀。
+ * 完整的缺项说明直接呈现，不统一套上澄清开场。
  */
 export function renderClarification(query: ThermalQueryState, message = ""): string {
   const unresolved = query.unresolved ?? [];
@@ -195,7 +198,7 @@ export function renderClarification(query: ThermalQueryState, message = ""): str
     return "这几个条件是都要同时满足（AND），还是满足其中一个就行？目前只支持同时满足。";
   }
   const phrases = unresolved.map(item => stripLeadIn(item.reason)).filter(Boolean);
-  if (phrases.length) { const text = phrases.join("；"); return `想确认一下：${text}${/[？?]$/.test(text) ? "" : "。"}`; }
+  if (phrases.length) { const text = phrases.join("；"); return `${text}${/[？?]$/.test(text) ? "" : "。"}`; }
   return "想确认一下你这次要查的具体条件。";
 }
 
@@ -274,9 +277,8 @@ export function setThermalAnswerFacts(
 
 /** 单条候选的紧凑事实行（给模型看的原子事实，不含任何推理）。 */
 function factLine(candidate: Readonly<ReferenceLookupCandidate>, detailed: boolean) {
-  return [`候选ID ${candidate.id}`, candidate.systemName,
+  return [`方案名称 ${customerCandidateName(candidate)}`, candidate.systemName,
     candidate.substrateMaterial ? `基层材料 ${candidate.substrateMaterial}` : undefined,
-    candidate.schemeCode ? `方案编码 ${candidate.schemeCode}` : undefined,
     candidate.specCode ? `规格编码 ${candidate.specCode}` : candidate.specClass ? `规格分类 ${candidate.specClass}` : undefined,
     candidate.thicknessMm != null ? `厚度 ${candidate.thicknessMm} mm` : undefined,
     candidate.substrateThickness != null ? `基层厚度 ${candidate.substrateThickness} mm` : undefined,
@@ -321,7 +323,7 @@ export function renderAllowedFactsForModel(facts: AllowedAnswerFacts, detailed =
   }
   if (facts.nearbyCandidates?.length) {
     lines.push("相邻但未完全满足条件的候选（必须明确说未满足，不得称为命中）：");
-    facts.nearbyCandidates.forEach((candidate, index) => lines.push(`${index + 1}. ${factLine(candidate, detailed)}；未满足条件：${validateCandidateAgainstQueryState(candidate, query).failed.join("、")}`));
+    facts.nearbyCandidates.forEach((candidate, index) => lines.push(`${index + 1}. ${factLine(candidate, detailed)}；未满足条件：${validateCandidateAgainstQueryState(candidate, query).failed.map(customerConditionLabel).join("、")}`));
   }
   if (facts.calculation) {
     const calculation = facts.calculation;
@@ -340,7 +342,7 @@ export function renderAllowedFactsForModel(facts: AllowedAnswerFacts, detailed =
   }
   if (facts.identityMatchedButMetricFailed?.length) {
     lines.push("以下只匹配方案身份与厚度，指标未满足，不得当成正式命中：");
-    facts.identityMatchedButMetricFailed.forEach(candidate => lines.push(`${factLine(candidate, detailed)}；未满足条件：${validateCandidateAgainstQueryState(candidate, query).failed.join("、")}`));
+    facts.identityMatchedButMetricFailed.forEach(candidate => lines.push(`${factLine(candidate, detailed)}；未满足条件：${validateCandidateAgainstQueryState(candidate, query).failed.map(customerConditionLabel).join("、")}`));
   }
   if (facts.sourceConflicts?.length) {
     lines.push("跨来源数值不一致（两个来源审核链路不同，必须如实说明并建议核对原页，不得静默择一或互相覆盖）：");
@@ -514,6 +516,13 @@ export function validateAnswerFacts(answer: string, allowedFacts: Pick<AllowedAn
   let bundlePool = pool;
   let bundleCode: string | undefined;
   for (const segment of segmentAnswer(answer, pool.map(candidate => candidate.schemeCode?.toLowerCase()).filter((code): code is string => Boolean(code)))) {
+    // 客户名称也是显式的候选锚点；编码退出正文后仍逐条绑定同源事实，不能跨方案拼参数。
+    const displayNames = [...new Set(pool.map(customerCandidateName))];
+    const named = displayNames.filter(name => segment.text.includes(name));
+    if (named.length === 1) {
+      bundlePool = pool.filter(candidate => customerCandidateName(candidate) === named[0]);
+      bundleCode = segment.code;
+    }
     // 自然句中出现正式体系全名时同样绑定候选，不要求用户或模型添加「系统：」标签。
     const names = [...new Set(pool.map(candidate => candidate.systemName).filter((name): name is string => Boolean(name)))];
     const mentions = names.flatMap(name => [...segment.text.matchAll(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))]

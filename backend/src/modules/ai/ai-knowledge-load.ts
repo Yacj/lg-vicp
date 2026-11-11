@@ -6,12 +6,10 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { aiRetrievalLogs } from "../../db/schema.js";
 import { searchProjectKnowledge, type WikiHit } from "../knowledge/knowledge.service.js";
 import { parseSpecClassHint } from "./tools/thermal-lookup.js";
+import { requestedSpecClasses } from "./product-class-filter.js";
+export { requestedSpecClasses } from "./product-class-filter.js";
 
 /** 型号工程格式提取，不判断意图、不签发正式ID或副作用。 */
-export function requestedSpecClasses(message: string) {
-  const terms = message.normalize("NFKC").match(/(?:III|II|I|[123一二三])型/gi) ?? [];
-  return [...new Map(terms.flatMap(term => { const specClass = parseSpecClassHint(term); return specClass ? [[specClass, { term, specClass }] as const] : []; })).values()];
-}
 
 export async function loadKnowledgeForGeneration(options: {
   app: FastifyInstance;

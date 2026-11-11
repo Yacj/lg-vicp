@@ -45,6 +45,7 @@ it("独立已授权动作只解析引用，操作置信来自完整原话目标�
   expect(result).toMatchObject({ action: "SET_FINAL", candidateIds: ["B"], semantic: { confidence: .96 } });
   expect(mocks.generate.mock.calls[0]![0].system).toContain("不再分类操作");
   expect(JSON.parse(mocks.generate.mock.calls[0]![0].prompt).currentReferencePositions).toEqual([2]);
+  expect(JSON.parse(mocks.generate.mock.calls[0]![0].prompt).pool.every((item: any) => item.publication === "FORMAL_SOLUTION_CANDIDATE")).toBe(true);
   expect(await parseSolutionAction({ ...ctx, domainDecision: { ...decision, referenceFocusIds: ["A", "B"] } }, message, pool())).toHaveProperty("clarification");
 });
 it("采用与阅读并行时只将已核验阅读字段交给引用层，不能把解释歧义变成身份或放过未知筛选条件", async () => {

@@ -564,6 +564,8 @@ export async function updateDocument(
     evidenceLevel?: KnowledgeEvidenceLevel | null;
     allowedPurposes?: string[];
     categoryId?: string | null;
+    calculationMode?: "EQUIVALENT" | "LAYERED" | null;
+    recommendPriority?: number | null;
   }
 ) {
   const existing = await requireDocument(app, id);
@@ -578,6 +580,8 @@ export async function updateDocument(
       evidenceLevel: input.evidenceLevel === undefined ? existing.evidenceLevel : input.evidenceLevel,
       allowedPurposes: input.allowedPurposes ?? existing.allowedPurposes,
       categoryId: input.categoryId === undefined ? existing.categoryId : input.categoryId,
+      calculationMode: input.calculationMode === undefined ? existing.calculationMode : input.calculationMode,
+      recommendPriority: input.recommendPriority === undefined ? existing.recommendPriority : input.recommendPriority,
       updatedById: actor.id,
       updatedAt: new Date()
     }).where(eq(knowledgeDocuments.id, id)).returning();

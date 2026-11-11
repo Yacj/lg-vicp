@@ -128,6 +128,10 @@ export async function createAutoCollectionTask(
   source: typeof collectionSources.$inferSelect,
   createdById: string | null
 ) {
+  // 网站采集走确定性爬虫（site_run），不能落到 AI Agent 分支
+  if (source.kind === "SITE") {
+    throw new CollectionError("COLLECTION_SOURCE_DISABLED", "网站采集源不走自动采集任务，请使用「立即采集」");
+  }
   if (await hasInflightTask(deps, source.id)) {
     throw new CollectionError("COLLECTION_INFLIGHT");
   }
@@ -385,7 +389,10 @@ async function createKnowledgeDraftFromAnyFile(
 
 /** 扫描启用中的自动源：超过固定间隔且无进行中任务则创建 AUTO 任务（不发布） */
 export async function scanEnabledCollectionSources(deps: CollectionDeps) {
-  const sources = await deps.db.select().from(collectionSources).where(eq(collectionSources.enabled, true));
+  // 只扫文件采集源（kind=FILE）。网站采集源（kind=SITE）有自己的频率与 site_run 任务，
+  // 被这里捡走会变成 AI「采集 Agent」任务，因为场景没绑模型而直接失败。
+  const sources = await deps.db.select().from(collectionSources)
+    .where(and(eq(collectionSources.enabled, true), eq(collectionSources.kind, "FILE")));
   const now = Date.now();
   const created: string[] = [];
   for (const source of sources) {
@@ -530,8 +537,7 @@ export async function getCollectionDashboard(deps: CollectionDeps) {
   };
 }
 
-export async function getCollectionTrends(deps: CollectionDeps, granularity: "day" | "month" | "year") {
-  const bucket = granularity === "day"
+export async function getCollectionTrends(deps: CollectionDeps, granularity: "day" | "month" | "year") {  const bucket = granularity === "day"
     ? sql<string>`to_char(${collectionRecords.collectedAt}, 'YYYY-MM-DD')`
     : granularity === "month"
       ? sql<string>`to_char(${collectionRecords.collectedAt}, 'YYYY-MM')`

@@ -21,7 +21,8 @@ export const TOOL_STATUS_LABELS: Record<AgentToolName, string> = {
   thermal: "正在处理热工查询…",
   compare_solutions: "正在比较方案…",
   compare_products: "正在比较产品…",
-  generate_report: "正在生成报告…"
+  generate_report: "正在生成报告…",
+  search_collected_records: "正在检索外部采集记录…"
 };
 
 const DEFAULT_TOOL_TIMEOUT_MS = 20_000;

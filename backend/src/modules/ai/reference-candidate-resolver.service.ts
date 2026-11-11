@@ -1,3 +1,4 @@
+import { customerCandidateName } from "../../shared/customer-display.js";
 import { validateCandidateAgainstQueryState } from "../thermal/thermal-query-state.js";
 import { referenceRowsStillCurrent } from "./reference-candidate-source.service.js";
 import { querySelectedKnowledgeCandidates, readConsumableReferencePages, toReferencePageBlock } from "./ai-reference-pages.service.js";
@@ -12,6 +13,7 @@ import { readHistoricalConfirmedPage } from "./confirmed-page-reference-read.js"
 import { hasPublishedReferenceSource } from "./published-reference-source.js";
 import { explainCandidateAvailability } from "./candidate-availability.service.js";
 import { solutionSelectionSummary } from "./solution-selection-summary.js";
+import { readCurrentQueryReference } from "./reference-query-continuation.js";
 
 export type ReferenceReadContext = Pick<ToolRuntimeContext, "app" | "request" | "user" | "conversation" | "userMessage" | "taskState" | "onEvent" | "domainDecision" | "candidateQueryRevision"> & { candidatePublication?: "READ_ONLY_ADVICE" };
 /** 重验会话/客户端/项目，只读取当前确认来源，不重新绑定旧optionId。 */
@@ -113,6 +115,8 @@ export async function resolveCandidateReference(ctx: ReferenceReadContext) {
 export async function resolveReferenceRead(ctx: ReferenceReadContext) {
   const historicalPage = await readHistoricalConfirmedPage(ctx);
   if (historicalPage) return historicalPage;
+  const queryReference = await readCurrentQueryReference(ctx);
+  if (queryReference) return queryReference;
   const resolved = await resolveCandidateReference(ctx);
   const availability = resolved.reason && ctx.domainDecision?.intent === "COMPARE_CANDIDATES"
     ? await explainCandidateAvailability(ctx, "COMPARE") : undefined;
@@ -127,14 +131,14 @@ export async function resolveReferenceRead(ctx: ReferenceReadContext) {
   const extreme = complete ? (comparison.direction === "MIN" ? Math.min : Math.max)(...resolved.candidates.map(candidate => candidate[key]!)) : undefined;
   const winners = extreme === undefined ? [] : resolved.candidates.filter(candidate => candidate[key] === extreme);
   const conclusion = comparison ? complete
-    ? `在本次已展示的 ${resolved.candidates.length} 条完整构造中，${winners.map(candidate => candidate.constructionCode ?? candidate.schemeCode ?? candidate.id).join("、")} 的 ${comparison.metric} ${comparison.direction === "MIN" ? "最低" : "最高"}，为 ${extreme}。此结论仅针对当前列表，不代表全库极值，也不能据此替换项目实际基层。\n`
+    ? `在本次已展示的 ${resolved.candidates.length} 条完整构造中，${winners.map(candidate => customerCandidateName(candidate)).join("、")} 的 ${comparison.metric} ${comparison.direction === "MIN" ? "最低" : "最高"}，为 ${extreme}。此结论仅针对当前列表，不代表全库极值，也不能据此替换项目实际基层。\n`
     : "当前候选存在该指标缺失，无法判断完整列表的极值。\n" : "";
   facts.canonicalAnswers = [availability?.answer ?? resolved.reason ?? (resolved.candidates.length
     ? `${conclusion}${conflicting.length ? "部分已选候选不满足当前筛选条件，仅供参数查看与比较。\n" : ""}当前候选的已核验参数：\n${display}` : "当前没有可引用的候选。")];
   if (!resolved.reason && ctx.domainDecision?.intent === "COMPARE_CANDIDATES" && resolved.candidates.length > 1) {
     const cell = (value: unknown) => String(value ?? "未提供").replaceAll("|", "／").replaceAll("\n", " ");
     facts.canonicalAnswers = [`${conclusion}${conflicting.length ? "部分已选候选不满足当前筛选条件，仅供参数查看与比较。\n" : ""}| 构造 | 基层 / 厚度 mm | 保温档厚 mm | 产品热阻 R | 总热阻 R₀ | K | 来源 |\n| --- | --- | ---: | ---: | ---: | ---: | --- |\n${resolved.candidates.map(candidate =>
-      `| ${cell(candidate.schemeName ?? candidate.constructionCode ?? candidate.schemeCode)} | ${cell(candidate.substrateMaterial)} / ${cell(candidate.substrateThickness)} | ${cell(candidate.thicknessMm)} | ${cell(candidate.productThermalResistance)} | ${cell(candidate.totalThermalResistance)} | ${cell(candidate.kValue)} | ${cell(candidate.evidenceRef ?? candidate.sourcePageLabel)} |`).join("\n")}\nR、R₀单位为 m²·K/W，K单位为 W/(m²·K)。各行保持原输入及来源口径；不同厚度不是同厚度性能对比，不能仅凭K替代实际构造条件或自动选定最终方案。`];
+      `| ${cell(customerCandidateName(candidate))} | ${cell(candidate.substrateMaterial)} / ${cell(candidate.substrateThickness)} | ${cell(candidate.thicknessMm)} | ${cell(candidate.productThermalResistance)} | ${cell(candidate.totalThermalResistance)} | ${cell(candidate.kValue)} | ${cell(candidate.evidenceRef ?? candidate.sourcePageLabel)} |`).join("\n")}\nR、R₀单位为 m²·K/W，K单位为 W/(m²·K)。各行保持原输入及来源口径；不同厚度不是同厚度性能对比，不能仅凭K替代实际构造条件或自动选定最终方案。`];
   }
   const publishedVersions = resolved.candidates.filter(candidate => hasPublishedReferenceSource(candidate)).map(candidate =>
     `以上参数来自发布资料；本轮没有重新计算。构造版本 ${candidate.schemeVersion}，规格版本 ${candidate.specVersion}。`);

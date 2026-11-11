@@ -10,6 +10,10 @@ export default defineConfig({
     hookTimeout: 30_000,
     fileParallelism: true,
     maxWorkers: "50%",
-    minWorkers: 1
+    minWorkers: 1,
+    // docs/deploy/evidence 下存放的是发布取证时的前端源码副本（含 *.test.ts），
+    // 它们不是本仓库的测试，被默认 glob 收集后会产生大量 window/OOM 类假失败，
+    // 掩盖真实回归。测试只认 src/ 与 tests/。
+    exclude: ["**/node_modules/**", "**/dist/**", "docs/**"]
   }
 });

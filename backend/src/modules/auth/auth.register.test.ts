@@ -34,6 +34,22 @@ describe("客户端手机号密码注册", () => {
     })).toMatchObject({ clientType: "PC_AI", phone: "+8613800138000" });
   });
 
+  it("设计师必须带单位，普通用户可以不填", () => {
+    expect(clientRegisterBodySchema.safeParse({
+      clientType: "C_APP",
+      phone: "13800138000",
+      password: "correct-horse-123",
+      businessIdentity: "DESIGNER"
+    }).success).toBe(false);
+    expect(clientRegisterBodySchema.parse({
+      clientType: "C_APP",
+      phone: "13800138000",
+      password: "correct-horse-123",
+      businessIdentity: "DESIGNER",
+      companyName: "蓝格设计"
+    }).companyName).toBe("蓝格设计");
+  });
+
   it("拒绝 B_ADMIN、非法手机号和弱密码", () => {
     expect(clientRegisterBodySchema.safeParse({
       clientType: "B_ADMIN",

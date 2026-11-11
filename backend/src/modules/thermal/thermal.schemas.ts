@@ -44,6 +44,10 @@ export const thermalSetCreateSchema = z.object({
   name: z.string().trim().min(1).max(160),
   description: z.string().trim().max(4000).nullable().optional(),
   atlasDocumentId: z.uuid("图集文档 ID 格式不正确").nullable().optional(),
+  /** 这张选用表是当量口径还是分层口径；为空表示未配置 */
+  calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).nullable().optional(),
+  /** 文档级优先推荐序：数字越大越推荐（行级为空时继承） */
+  recommendPriority: z.number().int().min(0).max(9999).nullable().optional(),
   changeNote: z.string().trim().max(2000).nullable().optional(),
   evidenceSource: z.string().trim().max(500).nullable().optional(),
   evidenceRef: z.string().trim().max(120).nullable().optional(),
@@ -60,6 +64,8 @@ export const thermalSetDto = z.object({
   name: z.string(),
   description: z.string().nullable(),
   atlasDocumentId: z.string().uuid().nullable(),
+  calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).nullable(),
+  recommendPriority: z.number().nullable(),
   changeNote: z.string().nullable(),
   evidenceSource: z.string().nullable(),
   evidenceRef: z.string().nullable(),
@@ -108,9 +114,28 @@ export const thermalRowCreateSchema = z.object({
   sourceDocumentId: z.uuid().nullable().optional(),
   sourcePageId: z.uuid().nullable().optional(),
   sourcePageLabel: z.string().trim().max(32).nullable().optional(),
-  sortOrder: z.number().int().min(0).max(99999).optional()
+  sortOrder: z.number().int().min(0).max(99999).optional(),
+  /**
+   * 记录设置（V1）：计算方式、推荐优先级、页次是否已核验。
+   * 三者都不参与公式，但它们决定排序与「当量/分层能否互相替代」，
+   * 所以必须能在 B 端逐条或批量维护（Q07）。
+   */
+  calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).nullable().optional(),
+  recommendPriority: z.number().int().min(0).max(2147483647).nullable().optional(),
+  pageLabelVerified: z.boolean().optional()
 });
 export const thermalRowUpdateSchema = thermalRowCreateSchema.partial();
+
+/** 批量记录设置：只改这三项，不碰数值与来源，避免批量操作误改原始数据 */
+export const thermalRowBatchSettingsSchema = z.object({
+  ids: z.array(z.uuid("记录 ID 格式不正确")).min(1, "至少选择一条记录").max(200, "一次最多 200 条"),
+  calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).nullable().optional(),
+  recommendPriority: z.number().int().min(0, "优先推荐从 0 起").max(2147483647, "优先推荐超出整数范围").nullable().optional(),
+  pageLabelVerified: z.boolean().optional()
+}).refine(
+  value => value.calculationMode !== undefined || value.recommendPriority !== undefined || value.pageLabelVerified !== undefined,
+  { message: "至少指定一项要修改的设置" }
+);
 
 export const thermalRowDto = z.object({
   id: z.uuid(),
@@ -132,6 +157,13 @@ export const thermalRowDto = z.object({
   sourceDocumentId: z.string().uuid().nullable(),
   sourcePageId: z.string().uuid().nullable(),
   sourcePageLabel: z.string().nullable(),
+  calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).nullable(),
+  recommendPriority: z.number().nullable(),
+  pageLabelVerified: z.boolean(),
+  /** 列表接口附带：构造编号与体系名（便于人工核对；创建/更新接口不返回） */
+  schemeCode: z.string().optional(),
+  schemeName: z.string().optional(),
+  systemName: z.string().optional(),
   sortOrder: z.number(),
   createdById: z.string().uuid().nullable(),
   updatedById: z.string().uuid().nullable(),
@@ -140,7 +172,10 @@ export const thermalRowDto = z.object({
 });
 
 export const thermalRowListQuerySchema = paginationQuerySchema.extend({
-  schemeId: z.uuid("构造方案 ID 格式不正确").optional()
+  schemeId: z.uuid("构造方案 ID 格式不正确").optional(),
+  /** 关键字：命中构造编号 / 构造名 / 体系名 */
+  keyword: z.string().trim().max(80).optional(),
+  calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).optional()
 });
 
 // ---------------------------------------------------------------- 导入作业

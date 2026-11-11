@@ -100,6 +100,15 @@ export const AUDIT_ACTIONS = {
   FILE_RESTORED: "file.restored",
   FILE_PERMANENT_DELETED: "file.permanent_deleted",
   KNOWLEDGE_ASSET_REPLACED: "knowledge.asset_replaced",
+  PUBLIC_LIBRARY_CREATED: "public_library.created",
+  PUBLIC_LIBRARY_UPDATED: "public_library.updated",
+  PUBLIC_LIBRARY_PUBLISHED: "public_library.published",
+  PUBLIC_LIBRARY_UNPUBLISHED: "public_library.unpublished",
+  PUBLIC_LIBRARY_DELETED: "public_library.deleted",
+  PUBLIC_LIBRARY_DOWNLOADED: "public_library.downloaded",
+  PUBLIC_LIBRARY_CATEGORY_CREATED: "public_library.category_created",
+  PUBLIC_LIBRARY_CATEGORY_UPDATED: "public_library.category_updated",
+  PUBLIC_LIBRARY_CATEGORY_DELETED: "public_library.category_deleted",
   AI_PROVIDER_CREATED: "ai.provider_created",
   AI_PROVIDER_UPDATED: "ai.provider_updated",
   AI_MODEL_CREATED: "ai.model_created",
@@ -179,12 +188,21 @@ export const AUDIT_ACTIONS = {
   COLLECTION_SOURCE_CREATED: "collection.source_created",
   COLLECTION_SOURCE_UPDATED: "collection.source_updated",
   COLLECTION_SOURCE_TOGGLED: "collection.source_toggled",
+  COLLECTION_SOURCE_DELETED: "collection.source_deleted",
   COLLECTION_TASK_CREATED: "collection.task_created",
   COLLECTION_TASK_IMPORTED: "collection.task_imported",
   COLLECTION_SKILL_CREATED: "collection.skill_created",
   COLLECTION_SKILL_UPDATED: "collection.skill_updated",
   COLLECTION_RUN_STARTED: "collection.run_started",
   COLLECTION_RUN_COMPLETED: "collection.run_completed",
+  COLLECTION_RUN_CANCELLED: "collection.run_cancelled",
+  COLLECTION_SITE_TASK_CREATED: "collection.site_task_created",
+  COLLECTION_SITE_TASK_UPDATED: "collection.site_task_updated",
+  COLLECTION_SITE_TASK_AI_SETTINGS: "collection.site_task_ai_settings",
+  COLLECTION_SITE_TASKS_TRIGGERED: "collection.site_tasks_triggered",
+  COLLECTION_RECORD_APPROVED: "collection.record_approved",
+  COLLECTION_RECORD_REJECTED: "collection.record_rejected",
+  COLLECTION_RECORD_DELETED: "collection.record_deleted",
   AI_BUSINESS_PROMPT_UPDATED: "ai.business_prompt_updated",
   AI_BUSINESS_PROMPT_RESET: "ai.business_prompt_reset",
   PRODUCT_CREATED: "product.created",
@@ -254,7 +272,9 @@ export const AUDIT_ACTIONS = {
   REPORT_TEMPLATE_VERSION_CREATED: "report.template_version_created",
   REVIEW_QUEUED: "review.queued",
   REVIEW_APPROVED: "review.approved",
-  REVIEW_REJECTED: "review.rejected"
+  REVIEW_REJECTED: "review.rejected",
+  /** 热工计算执行（此前硬编码在 thermal-calc.service.ts，登记到此以统一审计文案映射） */
+  THERMAL_CALC_EXECUTED: "thermal.calc_executed"
 } as const;
 
 export const AI_SCENES = {

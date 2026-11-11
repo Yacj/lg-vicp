@@ -46,6 +46,13 @@ export const DEPRECATED_MENU_ROUTE_PATHS = [
  * - /ai-config/prompt：旧提示词页路径，统一为 /ai-config/prompts（对齐前端静态路由）。
  */
 export const LEGACY_MENU_ROUTE_PATHS = [
+  // 采集管理收敛为「网站采集」单入口后，旧菜单节点在 seed 时删除（页面本身仍保留深链接）
+  "/collection/manual",
+  "/collection/dashboard",
+  "/collection/skills",
+  "/collection/sources",
+  "/collection/tasks",
+  "/collection/records",
   "/system/ai",
   "/monitor/ai",
   "/ai-config/prompt",
@@ -74,11 +81,16 @@ export const HIDDEN_MENU_ROUTE_PATHS = [
   "/products/catalog",
   "/products/materials",
   "/products/construction",
-  "/products/thermal",
   "/products/nodes",
   "/products/comparison",
   // 知识库旧抓取源菜单迁出：普通入口改为独立采集管理
-  "/knowledge/crawlers"
+  "/knowledge/crawlers",
+  // 地区与标准：按钮权限保留，但不作为可见菜单项（操作在列表行内）
+  "/system/region/add",
+  "/system/region/edit",
+  "/system/region/remove",
+  "/system/region/approve",
+  "/system/region/publish"
 ] as const;
 
 const actionButtons = (
@@ -185,13 +197,15 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
         visible: false,
         children: [
           leaf("保温系统", "/construction/systems", 10, "system:construction:list", { children: crudButtons("/construction/systems", "system:construction", "构造数据") }),
-          leaf("构造方案", "/construction/schemes", 20, "system:construction:list", { children: crudButtons("/construction/schemes", "system:construction", "构造数据") })
+          leaf("构造方案", "/construction/schemes", 20, "system:construction:list", { children: crudButtons("/construction/schemes", "system:construction", "构造数据") }),
+          leaf("体系最低厚度", "/construction/thickness-rules", 30, "system:construction:list")
         ]
       }),
       directory("热工数据", "/products/thermal", 40, {
-        visible: false,
+        // 图集档位与记录设置是 V1 的正式维护入口（客户要自己配当量/分层与优先推荐），
+        // 不再是 Legacy 隐藏项，因此本目录可见。
         children: [
-          leaf("图集热工参考表", "/thermal/sets", 10, "system:thermal:list", {
+          leaf("图集档位", "/thermal/sets", 10, "system:thermal:list", {
             children: actionButtons("/thermal/sets", [
               { suffix: "add", name: "图集热工参考表新增", permissionCode: "system:thermal:add" },
               { suffix: "edit", name: "图集热工参考表编辑", permissionCode: "system:thermal:edit" },
@@ -238,6 +252,7 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
           { suffix: "remove", name: "知识资料删除", permissionCode: "system:knowledge:doc:remove" }
         ])
       }),
+      leaf("知识库记录设置", "/thermal/record-settings", 15, "system:thermal:list"),
       directory("标准规范", "/knowledge/standards", 20, {
         children: [
           leaf("标准文件", "/standard/documents", 10, "system:standard:list", { children: crudButtons("/standard/documents", "system:standard", "标准文件") }),
@@ -265,7 +280,9 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
           leaf("标准限值", "/thermal/standard-limits", 50, "system:thermal:list", { children: crudButtons("/thermal/standard-limits", "system:thermal", "标准限值") })
         ]
       }),
-      leaf("公开文库", "/knowledge/public-library", 30, "system:knowledge:doc:list"),
+      // 旧「公开文库」实为知识库 PUBLIC 文档只读视图（可能参与 AI 检索），与独立公开文库不是同一域；
+      // 名称改为「公开知识（兼容）」并保留 routePath，避免运营把两者混为一谈。
+      leaf("公开知识（兼容）", "/knowledge/public-library", 30, "system:knowledge:doc:list"),
       leaf("资料分类", "/knowledge/categories", 40, "system:knowledge:category:list", {
         children: actionButtons("/knowledge/categories", [
           { suffix: "add", name: "资料分类新增", permissionCode: "system:knowledge:category:add" },
@@ -304,33 +321,50 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
     ]
   }),
 
-  // ===== 采集管理（独立 Domain：获取外部候选资料，确认后导入 Knowledge）=====
+  // ===== 网站采集（独立 Domain：B 端配置任务 → Worker 采集 → 记录 → 授权 AI 查询）=====
+  // 2026-10-25 收敛：手动下载/自动源/采集任务/采集看板/采集技能不再占用菜单，
+  // 旧页面保留前端深链接（?tab=manual|auto|dashboard），功能不删除。
   directory("采集管理", "/collection", 45, {
     icon: "tdesign:cloud-download",
     children: [
-      leaf("手动采集", "/collection/manual", 10, "system:collection:manual:create"),
-      leaf("采集看板", "/collection/dashboard", 15, "system:collection:dashboard"),
-      leaf("采集技能", "/collection/skills", 18, "system:collection:skill:list", {
-        children: actionButtons("/collection/skills", [
-          { suffix: "add", name: "采集技能新增", permissionCode: "system:collection:skill:create" },
-          { suffix: "edit", name: "采集技能编辑", permissionCode: "system:collection:skill:update" }
+      leaf("网站采集", "/collection/site", 10, "system:collection:list", {
+        children: actionButtons("/collection/site", [
+          { suffix: "create", name: "新建采集任务", permissionCode: "system:collection:auto:create" },
+          { suffix: "edit", name: "编辑采集任务", permissionCode: "system:collection:auto:update" },
+          { suffix: "remove", name: "删除采集任务", permissionCode: "system:collection:auto:remove" },
+          { suffix: "run", name: "执行采集任务", permissionCode: "system:collection:manual:create" },
+          { suffix: "view", name: "查看采集详情", permissionCode: "system:collection:task:view" },
+          { suffix: "record", name: "查看采集记录", permissionCode: "system:collection:record:list" },
+          { suffix: "review", name: "审核采集记录", permissionCode: "system:collection:record:review" },
+          // 与「删除采集任务」同叫 remove 会产生相同 routePath，seed 按 routePath upsert 会互相覆盖，
+          // 导致其中一个权限按钮在库里丢失；这里用独立后缀区分。
+          { suffix: "record-remove", name: "删除采集记录", permissionCode: "system:collection:record:remove" },
+          { suffix: "ai-settings", name: "配置 AI 查询范围", permissionCode: "system:collection:auto:update" }
+        ])
+      })
+    ]
+  }),
+
+  // ===== 公开文库（独立 Domain：B 端上传管理 → C 端浏览/预览/下载；不进入知识库与 AI 检索）=====
+  directory("公开文库", "/library", 46, {
+    icon: "tdesign:book-open",
+    children: [
+      leaf("文库资料", "/library/documents", 10, "system:library:list", {
+        children: actionButtons("/library/documents", [
+          { suffix: "add", name: "公开文库资料新增", permissionCode: "system:library:add" },
+          { suffix: "edit", name: "公开文库资料编辑", permissionCode: "system:library:edit" },
+          { suffix: "publish", name: "公开文库上架", permissionCode: "system:library:publish" },
+          { suffix: "unpublish", name: "公开文库下架", permissionCode: "system:library:publish" },
+          { suffix: "remove", name: "公开文库资料删除", permissionCode: "system:library:remove" }
         ])
       }),
-      leaf("自动采集源", "/collection/sources", 20, "system:collection:auto:list", {
-        children: actionButtons("/collection/sources", [
-          { suffix: "add", name: "自动采集源新增", permissionCode: "system:collection:auto:create" },
-          { suffix: "edit", name: "自动采集源编辑", permissionCode: "system:collection:auto:update" },
-          { suffix: "enable", name: "启用自动采集源", permissionCode: "system:collection:auto:toggle" },
-          { suffix: "disable", name: "停用自动采集源", permissionCode: "system:collection:auto:toggle" }
+      leaf("文库分类", "/library/categories", 20, "system:library:list", {
+        children: actionButtons("/library/categories", [
+          { suffix: "add", name: "公开文库分类新增", permissionCode: "system:library:add" },
+          { suffix: "edit", name: "公开文库分类编辑", permissionCode: "system:library:edit" },
+          { suffix: "remove", name: "公开文库分类删除", permissionCode: "system:library:remove" }
         ])
-      }),
-      leaf("采集任务", "/collection/tasks", 30, "system:collection:list", {
-        children: actionButtons("/collection/tasks", [
-          { suffix: "view", name: "查看采集任务", permissionCode: "system:collection:task:view" },
-          { suffix: "import", name: "确认入库知识库", permissionCode: "system:collection:task:import" }
-        ])
-      }),
-      leaf("采集记录", "/collection/records", 40, "system:collection:record:list")
+      })
     ]
   }),
 
@@ -416,6 +450,23 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
       leaf("部门管理", "/system/dept", 40, "system:dept:list"),
       leaf("岗位管理", "/system/post", 50, "system:post:list"),
       leaf("字典管理", "/system/dict", 60, "system:dict:list"),
+      // 地区与气候区主数据：城市映射 337 条，供选型第 1 步与热工计算限值共同引用
+      leaf("地区与标准", "/system/region", 65, "system:md:region:list", {
+        children: [
+          { suffix: "add", name: "新增城市", permissionCode: "system:md:region:add" },
+          { suffix: "edit", name: "编辑城市", permissionCode: "system:md:region:edit" },
+          { suffix: "remove", name: "删除城市", permissionCode: "system:md:region:remove" },
+          { suffix: "approve", name: "审核城市", permissionCode: "system:md:region:approve" },
+          { suffix: "publish", name: "发布城市", permissionCode: "system:md:region:publish" }
+        ].map((button, index) => ({
+          menuType: "BUTTON" as const,
+          name: button.name,
+          routePath: `/system/region/${button.suffix}`,
+          sortOrder: index + 1,
+          permissionCode: button.permissionCode,
+          visible: false
+        }))
+      }),
       directory("企业信息", "/system/enterprise", 70, {
         children: [
           leaf("企业简介", "/content/profile", 10, "system:md:enterprise:list"),

@@ -1,0 +1,1 @@
+ALTER TABLE "task_parts" ADD COLUMN "system_scope_names" jsonb DEFAULT '[]'::jsonb NOT NULL;

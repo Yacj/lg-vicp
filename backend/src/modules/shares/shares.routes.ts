@@ -20,6 +20,7 @@ import { ForbiddenError, NotFoundError } from "../../shared/errors.js";
 import { canManageProject } from "../../shared/permissions.js";
 import { ok } from "../../shared/response.js";
 import { writeAuditLog } from "../audit-logs/audit-log.service.js";
+import { canManageReport } from "../reports/report-access.js";
 
 const shareTargetValues = [
   SHARE_TARGET_TYPES.AI_MESSAGES,
@@ -167,27 +168,29 @@ export async function shareRoutes(app: FastifyInstance) {
       };
     } else {
       if (!request.body.reportId || !request.body.artifactType) throw new NotFoundError("请选择要分享的报告文件");
-      const [row] = await app.db.select({ report: reports, project: projects, artifact: reportArtifacts })
-        .from(reportArtifacts)
-        .innerJoin(reports, eq(reports.id, reportArtifacts.reportId))
-        .innerJoin(projects, eq(projects.id, reports.projectId))
-        .where(and(
-          eq(reports.id, request.body.reportId),
-          eq(reportArtifacts.type, request.body.artifactType),
-          isNull(reports.deletedAt),
-          isNull(projects.deletedAt)
-        ))
+      // 文件分享只暴露产物本身，独立报告（未关联项目）也允许创建者分享；
+      // REPORT 网页分享的快照含原始 contentJson，仍要求项目边界，不在这里放开。
+      const [row] = await app.db.select({ report: reports, project: projects })
+        .from(reports)
+        .leftJoin(projects, eq(projects.id, reports.projectId))
+        .where(and(eq(reports.id, request.body.reportId), isNull(reports.deletedAt)))
         .limit(1);
-      if (!row || !canManageProject(user, row.project)) throw new NotFoundError("报告文件不存在或无权分享");
+      const project = row?.project && !row.project.deletedAt ? row.project : null;
+      if (!row || !canManageReport(user, row.report, project)) throw new NotFoundError("报告文件不存在或无权分享");
       if (row.report.status !== "READY") throw new ForbiddenError("报告尚未生成完成，不能分享");
-      projectId = row.project.id;
-      targetId = row.artifact.id;
+      const [artifact] = await app.db.select({ artifact: reportArtifacts })
+        .from(reportArtifacts)
+        .where(and(eq(reportArtifacts.reportId, row.report.id), eq(reportArtifacts.type, request.body.artifactType)))
+        .limit(1);
+      if (!artifact) throw new NotFoundError("报告文件不存在或无权分享");
+      projectId = project?.id ?? null;
+      targetId = artifact.artifact.id;
       title ??= `${request.body.artifactType} 报告文件分享`;
       snapshotJson = {
         type: SHARE_TARGET_TYPES.REPORT_ARTIFACT,
         reportId: row.report.id,
-        artifactId: row.artifact.id,
-        artifactType: row.artifact.type
+        artifactId: artifact.artifact.id,
+        artifactType: artifact.artifact.type
       };
     }
 

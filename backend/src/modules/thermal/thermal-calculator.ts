@@ -7,7 +7,18 @@
  * - 禁止事项：本文件不含任何产品参数 / 图集 K 值 / 标准限值的默认值，全部由调用方传入。
  */
 
+/**
+ * 公式族版本。
+ * - VICP-CALC-1：初版，LAYERED 的产品热阻只累加 PRODUCT_LAYER 行；
+ * - VICP-CALC-2：允许显式给出产品内部子层（包覆浆料等），产品热阻按子层热阻累加，
+ *   使「产品整体 R」与甲方 Excel 分层示例口径一致（5.0 = 0.1 + 4.8 + 0.1）。
+ *
+ * 规则行（thermal_calc_rules.formula_version）决定用哪个版本；历史规则与历史计算记录
+ * 一律保持 v1 只读，不回算、不改写。
+ */
 export const FORMULA_VERSION = "VICP-CALC-1" as const;
+export const FORMULA_VERSION_V2 = "VICP-CALC-2" as const;
+export const SUPPORTED_FORMULA_VERSIONS = [FORMULA_VERSION, FORMULA_VERSION_V2] as const;
 
 export type RoundingMode = "HALF_UP" | "HALF_EVEN" | "TRUNCATE" | "NONE";
 export type CompareField = "K_VALUE" | "TOTAL_RESISTANCE";
@@ -75,13 +86,12 @@ export interface CalcOutcome {
   /**
    * 产品热阻。
    * - EQUIVALENT：产品层按当量参数计算的热阻（多个产品层按厚度累加）；
-   * - LAYERED：**仅** `PRODUCT_LAYER` 行的热阻之和。
+   * - LAYERED：`PRODUCT_LAYER` 行热阻之和；若规则为 VICP-CALC-2 且传入产品子层，
+   *   再累加子层热阻，此时该值等于「产品整体 R」。
    *
-   * 已知口径差异（P0-A1，待甲方确认 + 公式版本治理）：当产品由多个子层组成
-   * （如包覆浆料 + 真空绝热板 + 包覆浆料）时，甲方 Excel 的「产品整体 R」包含
-   * 包覆子层（分层例 5.0 = 0.1 + 4.8 + 0.1），而当前实现只累加 PRODUCT_LAYER，
-   * 得到的是芯材热阻 4.8。本字段在修正前**不等于**产品整体热阻，
-   * 对外展示不得把它标成「产品整体 R」。修正需派生新 formulaVersion。
+   * 已知口径差异（P0-A1）：甲方 Excel 的「产品整体 R」包含包覆子层（分层例 5.0 = 0.1 + 4.8 + 0.1）。
+   * v1 只累加 PRODUCT_LAYER 行，得到的是芯材热阻；v2 在提供子层时才能还原 5.0。
+   * 未提供子层时不得把它标成「产品整体 R」。
    */
   productResistance: number | null;
   productResistanceRounded: number | null;
@@ -163,15 +173,25 @@ export function collectInputErrors(input: {
   rules: ResolvedRules;
   layers: CalcLayer[];
   equivalentParams?: EquivalentParams;
+  productSubLayers?: CalcLayer[];
 }): FieldError[] {
   const errors: FieldError[] = [];
   const { rules, layers } = input;
 
-  if (rules.formulaVersion !== FORMULA_VERSION) {
+  if (!(SUPPORTED_FORMULA_VERSIONS as readonly string[]).includes(rules.formulaVersion)) {
     errors.push({
       field: "rules.formulaVersion",
       code: "CALC_FORMULA_UNSUPPORTED",
       message: `规则引用的公式版本 ${rules.formulaVersion} 不受当前计算引擎支持`
+    });
+  }
+  // 产品子层会改变「产品整体 R」口径，只允许在 VICP-CALC-2 及以上启用，
+  // 避免在同一公式版本内悄悄改变历史结果。
+  if (input.productSubLayers?.length && rules.formulaVersion !== FORMULA_VERSION_V2) {
+    errors.push({
+      field: "productSubLayers",
+      code: "CALC_FORMULA_SUBLAYER_UNSUPPORTED",
+      message: "产品内部子层口径需要 VICP-CALC-2 及以上规则版本"
     });
   }
   if (rules.precision < 0 || rules.precision > 8) {
@@ -208,6 +228,14 @@ export function collectInputErrors(input: {
     }
   }
 
+  // 产品子层必须自带可追溯的材料参数：缺任何一项都不能把部分热阻当成整体热阻
+  for (const layer of input.productSubLayers ?? []) {
+    const f = (suffix: string) => `productSubLayers[${layer.layerOrder}].${suffix}`;
+    if (layer.thicknessM <= 0) errors.push(positiveError(f("thicknessM"), `产品子层「${layer.layerName}」厚度`));
+    if (layer.lambda === null || layer.lambda <= 0) errors.push(positiveError(f("lambda"), `产品子层「${layer.layerName}」导热系数`));
+    if (layer.correctionFactor !== null && layer.correctionFactor <= 0) errors.push(positiveError(f("correctionFactor"), `产品子层「${layer.layerName}」修正系数`));
+  }
+
   return errors;
 }
 
@@ -242,6 +270,8 @@ export function calculateThermal(input: {
   rules: ResolvedRules;
   layers: CalcLayer[];
   equivalentParams?: EquivalentParams;
+  /** 产品内部子层（包覆浆料等）；仅 VICP-CALC-2 且 LAYERED 时参与产品热阻 */
+  productSubLayers?: CalcLayer[];
   standardLimit?: StandardLimitInput | null;
 }): CalcOutcome {
   const { mode, rules, layers, standardLimit } = input;
@@ -314,8 +344,23 @@ export function calculateThermal(input: {
     });
   }
 
-  let totalResistance = productResistance + nonProductResistance;
-  let totalFormula = `${FORMULAS.totalResistance}（ΣR = 产品层 ${productResistance.toFixed(8)}${rules.includeNonProductLayers ? ` + 其余层 ${nonProductResistance.toFixed(8)}` : ""}）`;
+  // VICP-CALC-2：产品整体 R = 产品层行热阻 + 产品内部子层热阻（包覆浆料等）。
+  // v1 规则不允许带子层（collectInputErrors 已拒绝），因此历史计算结果逐位不变。
+  if (mode === "LAYERED" && input.productSubLayers?.length) {
+    for (const layer of input.productSubLayers) {
+      const r = layerResistance(layer);
+      productResistance += r;
+      steps.push({
+        key: `product_sub_${layer.layerOrder}`,
+        label: `产品子层「${layer.layerName}」热阻（δ=${layer.thicknessM}m，λ=${layer.lambda}，a=${layer.correctionFactor ?? 1}）`,
+        value: r,
+        rounded: roundBy(r, rules.precision, rules.roundingMode),
+        formula: FORMULAS.layerResistance
+      });
+    }
+  }
+
+  let totalResistance = productResistance + nonProductResistance;  let totalFormula = `${FORMULAS.totalResistance}（ΣR = 产品层 ${productResistance.toFixed(8)}${rules.includeNonProductLayers ? ` + 其余层 ${nonProductResistance.toFixed(8)}` : ""}）`;
   if (rules.includeSurfaceResistances) {
     totalResistance += rules.interiorSurfaceResistance + rules.exteriorSurfaceResistance;
     totalFormula += `（R_i=${rules.interiorSurfaceResistance} + R_e=${rules.exteriorSurfaceResistance}）`;

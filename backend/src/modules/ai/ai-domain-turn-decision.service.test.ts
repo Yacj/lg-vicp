@@ -2,6 +2,7 @@ import { domainSemanticFixture } from "./domain-semantic.fixture.js";
 import "dotenv/config";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ runtime: vi.fn(), generate: vi.fn(), history: vi.fn(), dictionary: vi.fn(), currentRows: vi.fn(), clarification: vi.fn(), active: vi.fn() }));
+vi.mock("./calculation-mode-review.js", () => ({ reviewCalculationMode: async () => ({}), bindCalculationMode: (_message: string, semantic: unknown) => semantic }));
 vi.mock("./reference-candidate-source.service.js", () => ({ referenceRowsStillCurrent: mocks.currentRows }));
 vi.mock("./solution-state.service.js", () => ({ loadActiveSolution: async () => mocks.active() ?? null }));
 vi.mock("../thermal/thermal-query-dictionary.service.js", () => ({ loadThermalQueryDictionary: mocks.dictionary }));
@@ -11,8 +12,13 @@ vi.mock("ai", () => ({ generateObject: mocks.generate }));
 vi.mock("./ai-runtime.service.js", () => ({ resolveSceneRuntime: mocks.runtime }));
 import { resolveDomainTurn, DOMAIN_SEMANTIC_PROMPT, observeDomainSemantic } from "./ai-domain-turn-decision.service.js";
 import { currentConfirmedPageLookup } from "./confirmed-page-lookup-state.js";
+import { pendingNeedForAnswer } from "./query-need.js";
 function ctx(message: string) { return { app: { db: {}, log: { warn: vi.fn() } }, conversation: { scene: "general_chat" },
   userMessage: message, taskState: { taskType: "GENERAL", lastReferenceLookup: { query: {}, candidates: [{ id: "one" }] } } } as any; }
+function mockSemanticWithBasis(semantic: unknown, message: string, basis = "CURRENT_CONSTRUCTION") {
+  mocks.generate.mockImplementation(async (options: { system?: string }) => ({ object: options.system?.includes('"basis"')
+    ? { basis, confidence: .98, evidence: message } : semantic }));
+}
 it.each(["valid", "withdrawn", "ambiguous"])("沿用当前构造改厚查询：%s仍由Backend绑定身份并核验来源", async variant => {
   const message = "保留这个做法，查看46mm的参考参数", conversation = { id: "c", userId: "u", clientApp: "c_app", projectId: null, scene: "general_chat" };
   const candidate = { id: "real", systemId: "system", schemeId: "scheme", schemeCode: "SOURCE-CODE", productSpecId: "spec", catalogProductId: "product" };
@@ -20,10 +26,10 @@ it.each(["valid", "withdrawn", "ambiguous"])("沿用当前构造改厚查询：%
   const ids = variant === "ambiguous" ? ["real", "other"] : ["real"];
   mocks.history.mockResolvedValue([{ content: "刚才的构造参数", createdAt: new Date(), metadata: { queryScope: conversation,
     backendDecision: { domainIntent: "REFERENCE_VIEW", referenceRevision: 3, candidateIdList: ids } } }]);
-  mocks.generate.mockResolvedValue({ object: domainSemanticFixture(message, "REFERENCE_REFINE", { relation: "REFINE", reference: { scope: "NONE", revision: null, items: [] },
+  mockSemanticWithBasis(domainSemanticFixture(message, "REFERENCE_REFINE", { relation: "REFINE", reference: { scope: "NONE", revision: null, items: [] },
     queryBasis: { scope: "CURRENT_REFERENCE", evidence: "保留这个做法" }, pageQuery: { intent: "REFERENCE_LOOKUP", queryMode: "REFINE_QUERY", confidence: .98,
       constraints: [{ type: "THICKNESS", operation: "SET", field: null, entityText: null, resolvedText: null, metric: null,
-        operator: "EXACT", value: 46, evidence: "46mm", hard: true, confidence: .98 }], preferences: [], unresolved: [], readFields: ["kValue"] } }) });
+        operator: "EXACT", value: 46, evidence: "46mm", hard: true, confidence: .98 }], preferences: [], unresolved: [], readFields: ["kValue"] } }), message);
   const actual = await resolveDomainTurn({ ...ctx(message), conversation, user: { id: "u" }, taskState: { taskType: "GENERAL", lastReferenceLookup: {
     projectId: null, createdAt: new Date().toISOString(), candidateQueryRevision: 3, query: { filters: [{ metric: "K", mode: "MAX_LIMIT", targetValue: .28 }] },
     candidates: variant === "ambiguous" ? [candidate, { ...candidate, id: "other" }] : [candidate]
@@ -39,10 +45,10 @@ it("零命中后沿用当前构造改厚，保持最新严格指标而非旧候�
   mocks.currentRows.mockResolvedValue(true);
   mocks.history.mockResolvedValue([{ content: "已展示的构造", createdAt: new Date(), metadata: { queryScope: conversation,
     backendDecision: { domainIntent: "REFERENCE_VIEW", referenceRevision: 3, candidateIdList: ["real"] } } }]);
-  mocks.generate.mockResolvedValue({ object: domainSemanticFixture(message, "REFERENCE_REFINE", { relation: "REFINE", reference: { scope: "NONE", revision: null, items: [] },
+  mockSemanticWithBasis(domainSemanticFixture(message, "REFERENCE_REFINE", { relation: "REFINE", reference: { scope: "NONE", revision: null, items: [] },
     queryBasis: { scope: "CURRENT_REFERENCE", evidence: "保留这个做法" }, pageQuery: { intent: "REFERENCE_LOOKUP", queryMode: "REFINE_QUERY", confidence: .98,
       constraints: [{ type: "THICKNESS", operation: "SET", field: null, entityText: null, resolvedText: null, metric: null,
-        operator: "EXACT", value: 46, evidence: "46mm", hard: true, confidence: .98 }], preferences: [], unresolved: [], readFields: ["kValue"] } }) });
+        operator: "EXACT", value: 46, evidence: "46mm", hard: true, confidence: .98 }], preferences: [], unresolved: [], readFields: ["kValue"] } }), message);
   const actual = await resolveDomainTurn({ ...ctx(message), conversation, user: { id: "u" }, taskState: { taskType: "GENERAL",
     confirmedPageLookup: { conversationId: "c", userId: "u", projectId: null, clientApp: "c_app", createdAt: new Date().toISOString(), query: latestQuery, requestQuery: latestQuery },
     lastReferenceLookup: { projectId: null, createdAt: new Date().toISOString(), candidateQueryRevision: 3,
@@ -51,7 +57,71 @@ it("零命中后沿用当前构造改厚，保持最新严格指标而非旧候�
   expect(actual).toMatchObject({ intent: "REFERENCE_REFINE", mutation: "QUERY", queryContractVersion: 2,
     queryBase: { ...latestQuery, systemId: "system", schemeId: "scheme", productSpecId: "spec" } });
 });
+it("全部参考结果只有一个正式候选时，继续按厚度筛选不自动锁定该候选身份", async () => {
+  const message = "先筛选28毫米的，K低于0.31", conversation = { id: "c", userId: "u", clientApp: "c_app", projectId: null, scene: "general_chat" };
+  mocks.history.mockResolvedValue([{ content: "同时有多条原表参考记录", createdAt: new Date(), metadata: { queryScope: conversation,
+    backendDecision: { domainIntent: "REFERENCE_QUERY", referenceQueryRevisionBefore: 2, referenceQueryRevisionAfter: 3, candidateIdList: ["only-formal"] } } }]);
+  mockSemanticWithBasis(domainSemanticFixture(message, "REFERENCE_REFINE", { relation: "REFINE",
+    reference: { scope: "NONE", revision: null, items: [] }, queryBasis: { scope: "CURRENT_REFERENCE", evidence: message },
+    pageQuery: { intent: "REFERENCE_LOOKUP", queryMode: "REFINE_QUERY", confidence: .98, preferences: [], unresolved: [], constraints: [
+      { type: "THICKNESS", operation: "SET", field: null, entityText: null, resolvedText: null, metric: null, operator: "EXACT", value: 28, evidence: "28毫米", hard: true, confidence: .98 },
+      { type: "METRIC", operation: "SET", field: null, entityText: null, resolvedText: null, metric: "K", operator: "LT", value: .31, evidence: "K低于0.31", hard: true, confidence: .98 }
+    ] } }), message, "CURRENT_SEARCH");
+  const result = await resolveDomainTurn({ ...ctx(message), conversation, user: { id: "u" }, taskState: { taskType: "GENERAL",
+    confirmedPageLookup: { conversationId: "c", userId: "u", projectId: null, clientApp: "c_app", createdAt: new Date().toISOString(),
+      matchedCount: 83, query: { substrateThickness: 200, filters: [] } },
+    lastReferenceLookup: { candidateQueryRevision: 3, projectId: null, createdAt: new Date().toISOString(), query: { filters: [] },
+      candidates: [{ id: "only-formal", systemId: "system", schemeId: "scheme", productSpecId: "spec" }] } } });
+  expect(result).toMatchObject({ intent: "REFERENCE_REFINE", mutation: "QUERY", semantic: { queryBasis: null } });
+  expect(result.queryBase).toBeUndefined(); expect(mocks.currentRows).not.toHaveBeenCalled();
+});
 beforeEach(() => { vi.resetAllMocks(); mocks.clarification.mockResolvedValue(null); mocks.runtime.mockResolvedValue({ primary: { languageModel: {} } }); mocks.history.mockResolvedValue([]); mocks.dictionary.mockResolvedValue({ entities: [], aliases: [] }); });
+it.each([true, false, "repeat" as const])("日常咨询补充具体条件时不会被空guidance吞掉或丢失已保存偏好：修正成功=%s", async repaired => {
+  const message = "墙是200厚的钢筋混凝土", conversation = { id: "c", userId: "u", clientApp: "c_app", projectId: null, scene: "general_chat" };
+  const guidanceContext = { createdAt: new Date().toISOString(), application: "EXTERNAL_WALL", preferences: ["INSULATION", "THIN"] };
+  mocks.history.mockResolvedValue([{ id: "previous", content: "墙体是什么材料？", createdAt: new Date(), metadata: { queryScope: conversation,
+    backendDecision: { domainIntent: "PRODUCT_DISCOVERY", guidanceContext } } }]);
+  const invalid = domainSemanticFixture(message, "PRODUCT_DISCOVERY", { reference: { scope: "NONE", revision: null, items: [] },
+    productQuery: { scope: "CATALOG", entityText: null, granularity: "CATALOG", evidence: message }, guidance: { evidence: message, preferences: [], application: null } });
+  const corrected = domainSemanticFixture(message, "REFERENCE_QUERY", { effectRequest: null, reference: { scope: "NONE", revision: null, items: [] },
+    pageQuery: { intent: "REFERENCE_LOOKUP", queryMode: "REFINE_QUERY", confidence: .96, preferences: [], unresolved: [], constraints: [
+      { type: "ENTITY", operation: "SET", field: "substrateMaterial", entityText: "钢筋混凝土", resolvedText: null, metric: null, operator: null, value: null, evidence: "钢筋混凝土", hard: true, confidence: .96 },
+      { type: "THICKNESS", operation: "SET", field: "substrateThickness", entityText: null, resolvedText: null, metric: null, operator: "EXACT", value: 200, evidence: "200厚", hard: true, confidence: .96 }
+    ] } });
+  if (repaired === "repeat") {
+    corrected.pageQuery!.constraints.push({ type: "ENTITY", operation: "SET", field: "applicationPart", entityText: "外墙", resolvedText: null,
+      metric: null, operator: null, value: null, evidence: "外墙", hard: true, confidence: .95 });
+    corrected.pageQuery!.preferences.push({ field: "preferThinner", enabled: true, evidence: "客户不想做太厚" });
+  }
+  mocks.dictionary.mockResolvedValue({ entities: [{ field: "substrateMaterial", value: "钢筋混凝土", names: ["钢筋混凝土"] }], aliases: [] });
+  mocks.generate.mockResolvedValueOnce({ object: invalid }).mockResolvedValue({ object: repaired ? corrected : invalid });
+  const actual = await resolveDomainTurn({ ...ctx(message), conversation, taskState: { taskType: "GENERAL" } });
+  if (repaired) expect(actual).toMatchObject({ intent: "REFERENCE_QUERY", mutation: "QUERY", queryBase: { applicationPart: "EXTERNAL_WALL", preferences: { preferThinner: true } } });
+  else expect(actual).toMatchObject({ intent: "CLARIFY", mutation: "NONE", guidanceContext });
+});
+it.each([false,true])("未知体系确认后由Backend恢复原查询，遗漏部位走一次窄复核：%s", async includesPart => {
+  const message = `${includesPart ? "外墙" : ""}薄膜会K小于0.35的有吗`, conversation = { id: "c", userId: "u", clientApp: "c_app", projectId: null, scene: "general_chat" };
+  mocks.dictionary.mockResolvedValue({ entities: [{ field: "systemId", value: "system", names: ["薄抹灰"] }], aliases: [] });
+  const proposal = domainSemanticFixture(message, "REFERENCE_QUERY", { relation: "NEW", effectRequest: null,
+    reference: { scope: "NONE", revision: null, items: [] }, pageQuery: { intent: "REFERENCE_LOOKUP", queryMode: "NEW_QUERY", confidence: .95, preferences: [], unresolved: [], constraints: [
+      { type: "ENTITY", operation: "SET", field: "systemHint", entityText: "薄膜会", resolvedText: null, metric: null, operator: null, value: null, evidence: "薄膜会", hard: true, confidence: .95 },
+      { type: "METRIC", operation: "SET", field: null, entityText: null, resolvedText: null, metric: "K", operator: "LT", value: .35, evidence: "K小于0.35", hard: true, confidence: .95 }
+    ] } });
+  mocks.generate.mockResolvedValue({ object: proposal });
+  const first = await resolveDomainTurn({ ...ctx(message), conversation });
+  expect(first).toMatchObject({ intent: "CLARIFY", mutation: "NONE", nameSuggestion: { original: "薄膜会", options: ["薄抹灰"] } });
+  const need = pendingNeedForAnswer("original", message, first.semantic, undefined, undefined, false, first.nameSuggestion)!;
+  mocks.clarification.mockResolvedValue({ messageId: "original", message, question: first.unresolved![0], inheritPrevious: false, need });
+  mocks.generate.mockClear();
+  if (includesPart) mocks.generate.mockResolvedValueOnce({object:{confidence:.95,unresolved:[],constraints:[...proposal.pageQuery!.constraints,
+    { type:"ENTITY",operation:"SET",field:"applicationPart",entityText:"外墙",resolvedText:null,metric:null,operator:null,value:null,evidence:"外墙",hard:true,confidence:.95 }]}});
+  const second = await resolveDomainTurn({ ...ctx("对"), conversation });
+  expect(second).toMatchObject({ intent: "REFERENCE_QUERY", mutation: "QUERY", queryContextMessageId: "original",
+    nameBindings: [{ original: "薄膜会", name: "薄抹灰", field: "systemHint" }] });
+  expect(second.semantic?.pageQuery?.constraints).toContainEqual(expect.objectContaining({ metric: "K", value: .35, operator: "LT" }));
+  if (includesPart) { expect(mocks.generate).toHaveBeenCalledTimes(1); expect(second.semantic?.pageQuery?.constraints.some(item=>item.field==="applicationPart")).toBe(true); }
+  else expect(mocks.generate).not.toHaveBeenCalled();
+});
 it.each(["complete", "dropped-value", "dropped-name", "identity-field", "extra-field", "action"])("查询字段复核%s使用窄合同，仍完整检查原条件且不授予动作", async variant => {
   const message = "查甲板外墙，基层180mm，K低于0.28", field = (field: "systemHint" | "applicationPart", entityText: string) => ({
     type: "ENTITY" as const, operation: "SET" as const, field, entityText, resolvedText: null, value: null, metric: null, operator: null,
@@ -720,7 +790,92 @@ it.each(["PREPARE", "EXECUTE", "UNCLEAR"] as const)("报告提案%s须独立复�
     .mockResolvedValueOnce({ object: { operation, confidence: .95, evidence: message } });
   const actual = await resolveDomainTurn({ ...ctx(message), user: { id: "u" } });
   if (operation === "EXECUTE") expect(actual).toMatchObject({ intent: "REPORT_REQUEST", mutation: "REPORT", semantic: { requestedEffect: "REPORT_GENERATION" } });
-  else if (operation === "PREPARE") expect(actual).toMatchObject({ intent: "REFERENCE_DETAIL", mutation: "NONE", semantic: { requestedEffect: "READ_ONLY", effectRequest: null, reference: { scope: "CURRENT_CONFIRMED" } } });
+  else if (operation === "PREPARE") expect(actual).toMatchObject({ intent: "REFERENCE_DETAIL", mutation: "NONE", reportPreparation: true, semantic: { requestedEffect: "READ_ONLY", effectRequest: null, reference: { scope: "CURRENT_CONFIRMED" } } });
   else expect(actual).toMatchObject({ intent: "CLARIFY", mutation: "NONE", policyReason: "REPORT_AUTHORIZATION_UNCLEAR" });
   expect(mocks.generate).toHaveBeenCalledTimes(2);
+});
+it("未核验使用部位的只读选型建议也不能声称已经找到或没有方案", async () => {
+  const message = "阳台顶板想做保温，有能参考的方案吗？";
+  const proposal = domainSemanticFixture(message, "SOLUTION_ADVICE", { confidence: .95, readGoal: "SCHEMES",
+    adviceMode: "GENERAL_REFERENCE", adviceFocus: "SELECTION", constructionUse: { text: "阳台顶板", evidence: message, part: null },
+    reference: { scope: "NONE", revision: null, items: [] } });
+  mocks.generate.mockResolvedValue({ object: proposal });
+  const actual = await resolveDomainTurn({ ...ctx(message), taskState: { taskType: "GENERAL" } });
+  expect(actual).toMatchObject({ intent: "CLARIFY", mutation: "NONE", policyReason: "APPLICATION_SCOPE_UNVERIFIED" });
+  expect(actual.unresolved?.join()).toContain("阳台顶板");
+  expect(actual.unresolved?.join()).toContain("对应节点图");
+});
+it("已核验部位由Backend保留，模型复述旧部位不能把本轮正确厚度查询整轮拒绝", async () => {
+  const message = "板厚先看30毫米", conversation = { id: "c", userId: "u", clientApp: "c_app", projectId: null, scene: "general_chat" };
+  const use = { text: "外墙", part: "EXTERNAL_WALL", createdAt: new Date().toISOString() };
+  mocks.history.mockResolvedValue([{ content: "已保留外墙使用位置", createdAt: new Date(), metadata: { queryScope: conversation, backendDecision: { constructionUse: use } } }]);
+  const proposal = domainSemanticFixture(message, "REFERENCE_QUERY", { constructionUse: { text: "外墙", part: "EXTERNAL_WALL", evidence: message },
+    reference: { scope: "NONE", revision: null, items: [] }, pageQuery: { intent: "REFERENCE_LOOKUP", queryMode: "NEW_QUERY", confidence: .95,
+      constraints: [{ type: "THICKNESS", operation: "SET", field: null, entityText: null, resolvedText: null, metric: null,
+        operator: "EXACT", value: 30, evidence: "30毫米", hard: true, confidence: .95 }], preferences: [], unresolved: [] } });
+  mocks.generate.mockResolvedValue({ object: proposal });
+  const actual = await resolveDomainTurn({ ...ctx(message), conversation, user: { id: "u" }, taskState: { taskType: "GENERAL" } });
+  expect(actual, JSON.stringify(actual)).toMatchObject({ intent: "REFERENCE_QUERY", mutation: "QUERY", constructionUse: use, semantic: { constructionUse: null } });
+});
+it("已明确使用部位的选型开场只问缺少的基层，不重新问外墙还是屋面", async () => {
+  const message = "外墙想做得薄一点，先看看怎么选";
+  const proposal = domainSemanticFixture(message, "SOLUTION_ADVICE", { confidence: .86, readGoal: "SCHEMES",
+    constructionUse: { text: "外墙", evidence: message, part: "EXTERNAL_WALL" },
+    guidance: { preferences: [{ kind: "THIN", operation: "SET", evidence: "薄一点" }], application: { value: "EXTERNAL_WALL", evidence: "外墙" }, evidence: message },
+    reference: { scope: "NONE", revision: null, items: [] } });
+  mocks.generate.mockResolvedValue({ object: proposal });
+  const actual = await resolveDomainTurn(ctx(message));
+  expect(actual).toMatchObject({ intent: "CLARIFY", mutation: "NONE" });
+  expect(actual.unresolved?.join()).toContain("基层是什么材料");
+  expect(actual.unresolved?.join()).not.toContain("外墙还是屋面");
+});
+it("上游超时只说明未完成，保留已核验的使用部位，不抹去未知部位保护", async () => {
+  const message = "厚度照刚才的，继续核对", conversation = { id: "c", userId: "u", clientApp: "c_app", projectId: null, scene: "general_chat" };
+  const use = { text: "阳台顶板", createdAt: new Date().toISOString() };
+  mocks.history.mockResolvedValue([{ content: "该部位还需对应做法资料", createdAt: new Date(), metadata: { queryScope: conversation, backendDecision: { constructionUse: use } } }]);
+  mocks.generate.mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+  const actual = await resolveDomainTurn({ ...ctx(message), conversation, taskState: { taskType: "GENERAL" } });
+  expect(actual).toMatchObject({ intent: "CLARIFY", mutation: "NONE", policyReason: "SEMANTIC_UNAVAILABLE", constructionUse: use });
+  expect(actual.unresolved?.join()).toContain("暂时没有完成");
+  expect(actual.unresolved?.join()).not.toContain("补充要查询");
+});
+it.each(["PREPARE", "EXECUTE", "UNCLEAR"] as const)("只读报告入口保留具体目标，但不能借复核%s升级生成权限", async operation => {
+  const message = "把报告入口给我，我自己操作";
+  mocks.active.mockResolvedValue({ stage: "READY_TO_CONFIRM", confirmedSnapshotId: null, version: 4,
+    payload: { selectedCandidateIds: ["one"], finalCandidateIds: ["one"] } });
+  mocks.generate.mockResolvedValueOnce({ object: domainSemanticFixture(message, "REFERENCE_DETAIL", { relation: "CONTINUE", reportRead: { evidence: message },
+    reference: { scope: "CURRENT_SELECTED", revision: null, items: [] } }) })
+    .mockResolvedValueOnce({ object: { operation, confidence: .95, evidence: message } });
+  const actual = await resolveDomainTurn({ ...ctx(message), user: { id: "u" } });
+  expect(actual.mutation).toBe("NONE");
+  if (operation === "PREPARE") expect(actual).toMatchObject({ intent: "REFERENCE_DETAIL", reportPreparation: true });
+  else expect(actual).toMatchObject({ intent: "CLARIFY", policyReason: "REPORT_AUTHORIZATION_UNCLEAR" });
+});
+
+it.each(["PRODUCT_EQUIVALENT", "ANY", "forged-value"])("多参数产品查询的ANY归属矛盾只做窄复核：%s", async variant => {
+  const message = "保温产品导热系数小于0.009，板厚不超过28毫米";
+  const proposal = domainSemanticFixture(message, "PRODUCT_PARAMETER_QUERY", { readGoal: "PRODUCTS", confidence: .9,
+    reference: { scope: "NONE", revision: null, items: [] }, parameterQuery: { parameter: "LAMBDA", subjectType: "ANY",
+      subjectText: null, systemText: null, operator: "LT", targetValue: .009, tolerance: null, unit: "W/(m·K)",
+      specThickness: { operator: "LTE", valueMm: 28, evidence: "板厚不超过28毫米" }, evidence: message } });
+  mocks.generate.mockResolvedValueOnce({ object: proposal }).mockResolvedValue({ object: { subjectType: variant === "ANY" ? "ANY" : "PRODUCT_EQUIVALENT",
+    confidence: .96, evidence: "保温产品", ...(variant === "forged-value" ? { targetValue: .1 } : {}) } });
+  const actual = await resolveDomainTurn(ctx(message));
+  if (variant === "PRODUCT_EQUIVALENT") expect(actual).toMatchObject({ intent: "PRODUCT_PARAMETER_QUERY", mutation: "NONE",
+    semantic: { confidence: .9, parameterQuery: { subjectType: "PRODUCT_EQUIVALENT", targetValue: .009, operator: "LT",
+      specThickness: { operator: "LTE", valueMm: 28 } } } });
+  else expect(actual).toMatchObject({ intent: "CLARIFY", mutation: "NONE", policyReason: "PARAMETER_IDENTITY_SCOPE_REQUIRED" });
+  expect(mocks.generate).toHaveBeenCalledTimes(2);
+});
+
+it("计算输入合同全空时独立核对只读缺项目标，不让模型的缺参unresolved造成循环",async()=>{
+ const message="这种楼板能算传热系数吗？先说说还缺什么条件";
+ mocks.generate.mockResolvedValueOnce({object:domainSemanticFixture(message,"THERMAL_CALCULATE",{
+  confidence:.86,reference:{scope:"NONE",revision:null,items:[]},unresolved:"缺少已发布构造与层参数",
+  calculationRequest:{schemeId:null,productSpecId:null,targetLayerId:null,mode:null,thicknessMm:null,evidence:message,thicknessEvidence:null}})})
+ .mockResolvedValueOnce({object:{purpose:"INPUT_REQUIREMENTS",evidence:message,confidence:.96}});
+ const result=await resolveDomainTurn(ctx(message));
+ expect(result).toMatchObject({intent:"REFERENCE_DETAIL",mutation:"NONE",semantic:{requestedEffect:"READ_ONLY",calculationRead:{purpose:"INPUT_REQUIREMENTS"},unresolved:null}});
+ expect(result.semantic?.calculationRequest).toBeNull();expect(mocks.generate).toHaveBeenCalledTimes(2);
+ expect(new Set(mocks.generate.mock.calls.map(call=>call[0].abortSignal)).size).toBe(1);
 });

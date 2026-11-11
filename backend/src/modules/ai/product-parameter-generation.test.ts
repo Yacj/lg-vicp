@@ -2,7 +2,8 @@ import "dotenv/config";
 import { EventEmitter } from "node:events";
 import { getTableName } from "drizzle-orm";
 import { beforeEach, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ domain: vi.fn(), parameters: vi.fn(), explanation: vi.fn(), compliance: vi.fn(), stream: vi.fn(), events: [] as any[], knowledge: vi.fn(), save: vi.fn(), formal: vi.fn(), reference: vi.fn(), advice: vi.fn(), publish: vi.fn() }));
+const m = vi.hoisted(() => ({ domain: vi.fn(), parameters: vi.fn(), explanation: vi.fn(), compliance: vi.fn(), stream: vi.fn(), events: [] as any[], knowledge: vi.fn(), save: vi.fn(), formal: vi.fn(), reference: vi.fn(), advice: vi.fn(), publish: vi.fn(), readOnlyAvailability: vi.fn() }));
+vi.mock("./read-only-reference-availability.service.js", () => ({ explainReadOnlyReferenceAvailability: m.readOnlyAvailability }));
 vi.mock("./reference-query.service.js", () => ({ resolveReferenceQueryWithoutAgent: m.reference }));
 vi.mock("./solution-advice.service.js", () => ({ resolveSolutionAdvice: m.advice,
   emitSolutionAdvice: (_reply: unknown, result: { answer: string }) => m.events.push({ event: "delta", data: { text: result.answer } }) }));
@@ -29,7 +30,7 @@ vi.mock("../audit-logs/audit-log.service.js", () => ({ writeAuditLog: async () =
 vi.mock("./ai-sse.js", () => ({ startSseStream: () => {}, writeProgress: () => {}, writeSse: (_r: any, event: string, data: any) => m.events.push({ event, data }), isAbortError: () => false }));
 import { streamConversationReply } from "./ai-generation.service.js";
 import { domainSemanticFixture } from "./domain-semantic.fixture.js";
-beforeEach(() => { vi.clearAllMocks(); m.events.length = 0; m.knowledge.mockResolvedValue({ chunks: [], retrievalFailed: false }); m.reference.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); m.events.length = 0; m.knowledge.mockResolvedValue({ chunks: [], retrievalFailed: false }); m.reference.mockResolvedValue(undefined); m.readOnlyAvailability.mockResolvedValue(undefined); });
 
 function progressFixture() {
   const saved: any[] = [];
@@ -219,6 +220,19 @@ it("动作分类后Parser返回无动作时直接说明实际状态，不调用�
   expect(m.stream).not.toHaveBeenCalled();expect(m.formal).not.toHaveBeenCalled();
   expect(writes.find(w=>w.table==="ai_messages" && w.values.status==="COMPLETED").values.metadata.backendDecision)
     .toMatchObject({solutionStateMutated:false,reportQueued:false});
+});
+it("采用未执行时优先解释已重新核验的实际资料，不编造选用、候选或报告", async () => {
+  const fixture = progressFixture(), content = "就用这条资料";
+  fixture.options.content = content;
+  m.domain.mockResolvedValue({ intent: "SOLUTION_ACTION", mutation: "SOLUTION", semantic: domainSemanticFixture(content, "SOLUTION_ACTION") });
+  m.readOnlyAvailability.mockResolvedValue({ answer: "这条原表有具体资料疑点，暂不能正式采用，可以继续核对。", sourceMessageId: "actual-source", pageIds: ["page"], validationCode: "READ_ONLY_REFERENCE_REVALIDATED" });
+  await streamConversationReply(fixture.options);
+  expect(m.events.find(event => event.event === "error")).toBeUndefined();
+  expect(m.events.filter(event => event.event === "delta").map(event => event.data.text).join("")).toContain("具体资料疑点");
+  const completed = fixture.saved.find(values => values.status === "COMPLETED");
+  expect(completed.metadata.readOnlyReferenceSourceMessageId).toBe("actual-source");
+  expect(completed.metadata.backendDecision).toMatchObject({ solutionStateMutated: false, reportQueued: false });
+  expect(m.formal).not.toHaveBeenCalled(); expect(m.publish).not.toHaveBeenCalled(); expect(m.stream).not.toHaveBeenCalled();
 });
 it.each([false, true])("生成编排Mock：通用澄清与真实查询缺项区分保存，queryClarification=%s", async queryClarification => {
   const content = "需要明确当前资料对象";

@@ -361,6 +361,70 @@ describe("executeThermalCalc REFERENCE_TABLE 图集查表", () => {
     expect(result.compliant).toBe(false);
   });
 
+  it("附带验算：按方案层厚度重算并与参考值对账，不改写参考值", async () => {
+    // 产品层带材料与厚度 → 走分层验算；参考值仍是图集原值，验算只做对照。
+    const layeredProductLayer = { ...productLayerRow, thickness: 15 };
+    const { db, insertCalls } = makeDb([
+      [schemeRow],
+      [layeredProductLayer, baseLayerRow],
+      [optionRow],
+      [],
+      [ruleRow],
+      [],   // STANDARD_LIMIT facts
+      [limitRow],
+      [{ id: "set-1", code: "ATLAS-2026", version: 1, name: "图集 X", status: "PUBLISHED" }],
+      [{ setId: "set-1" }],
+      [refRow],
+      [],       // MATERIAL facts（产品层）
+      [matProd],
+      [],       // MATERIAL facts（基层）
+      [matBase],
+      [recordRow({ mode: "REFERENCE_TABLE" })],
+      []
+    ]);
+    const execution = await executeThermalCalc(app(db), request, actor, { ...refInput, includeVerification: true });
+
+    expect(execution.valid).toBe(true);
+    const record = insertCalls[0] as Record<string, unknown>;
+    const result = record.resultJson as Record<string, any>;
+    // 参考值不被验算结果覆盖
+    expect(result.candidates[0]).toMatchObject({ thicknessMm: 20, kValue: 1.3754 });
+    // 验算：15mm 产品层(λ=.03,α=1.2) + 20mm 基层(λ=.93) + 0.15 = 0.588172；K = 1.70018
+    expect(result.verification).toMatchObject({
+      mode: "LAYERED",
+      thicknessBasis: "SCHEME_LAYERS",
+      ruleCode: "VICP-CALC-1",
+      ruleVersion: 1
+    });
+    expect(result.verification.totalResistance).toBeCloseTo(0.588172, 6);
+    expect(result.verification.kValue).toBeCloseTo(1.700178, 5);
+    expect(result.verification.layers).toHaveLength(2);
+    expect(result.verification.layers[0]).toMatchObject({ layerOrder: 1, thicknessMm: 15 });
+    expect(result.verification.compare.referenceKValue).toBe(1.3754);
+    expect(result.verification.compare.kValueDelta).toBeCloseTo(1.700178 - 1.3754, 5);
+  });
+
+  it("未要求验算时不额外查询，结果里也没有 verification 字段", async () => {
+    const { db, insertCalls } = makeDb([
+      [schemeRow],
+      [productLayerRow, baseLayerRow],
+      [optionRow],
+      [],
+      [ruleRow],
+      [],
+      [limitRow],
+      [{ id: "set-1", code: "ATLAS-2026", version: 1, name: "图集 X", status: "PUBLISHED" }],
+      [{ setId: "set-1" }],
+      [refRow],
+      [recordRow({ mode: "REFERENCE_TABLE" })],
+      []
+    ]);
+    const execution = await executeThermalCalc(app(db), request, actor, refInput);
+    expect(execution.valid).toBe(true);
+    const result = (insertCalls[0] as Record<string, unknown>).resultJson as Record<string, unknown>;
+    expect(result.verification).toBeNull();
+  });
+
   it("无精确匹配行 → 空候选 + 提示禁止插值，仍落库（结果可追溯）", async () => {
     const { db, insertCalls } = makeDb([
       [schemeRow],

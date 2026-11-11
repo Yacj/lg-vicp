@@ -1,5 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+import { renderReferenceSourceNotices } from "../ai/reference-source-notice.js";
 import { knowledgePages } from "../../db/schema.js";
 import { readPageRecognitionMeta } from "../../shared/page-recognition.js";
 import { buildKnowledgePageRenderModel, THERMAL_PAGE_FIELDS, type ThermalPageField } from "../../shared/knowledge-page-render.js";
@@ -12,6 +13,7 @@ import { normalizeConversationLookupQuery, normalizeSystemHint } from "../ai/too
 import { matchThermalCandidates, type CandidateRow } from "../thermal/thermal-candidate-matcher.js";
 import type { PageRecognitionResult } from "../../shared/page-recognition.js";
 import { visiblePageLabel } from "../../shared/page-label.js";
+import { readableReferenceAnnotations } from "../../shared/reference-annotations.js";
 import { readableRenderModel } from "../../shared/readable-page-render.js";
 import { confirmedReferenceQuery, type resolveStructuredReferenceQuery } from "../ai/structured-reference-query.js";
 import { parseSpecClassHint } from "../ai/tools/thermal-lookup.js";
@@ -110,7 +112,12 @@ export function thermalLookupPrimaryFields(filters: ReturnType<typeof normalizeC
   return [...new Set<ThermalPageField>(["thicknessMm", ...metrics.map(metric => metric === "TOTAL_R" ? "totalThermalResistance" as const : metric === "PRODUCT_R" ? "productThermalResistance" as const : "kValue" as const)])];
 }
 
-export function formatConfirmedLookupAnswer(pages: readonly ReferencePageBlock[], optionIds: readonly string[], filters: ReturnType<typeof normalizeConversationLookupQuery>["query"]["filters"], copy?: { scopeLabel?: string; emptyHint?: string; compact?: boolean; displayLimit?: number; totalMatched?: number; totalGroups?: number; readOnlyPageFacts?: boolean; readFields?: ThermalQueryState["readFields"]; diagnostics?: ReferenceQueryDiagnostics; extremum?: ReturnType<typeof confirmedFactExtremum>; structured?: ReturnType<typeof resolveStructuredReferenceQuery> }): string {
+export function formatConfirmedLookupAnswer(...args: Parameters<typeof formatConfirmedLookupBody>): string {
+  const [pages, optionIds] = args;
+  const selected = pages.filter(page => page.renderModel?.constructions.some(construction => construction.options.some(option => optionIds.includes(option.optionId))));
+  return [formatConfirmedLookupBody(...args), renderReferenceSourceNotices(selected)].filter(Boolean).join("\n\n");
+}
+function formatConfirmedLookupBody(pages: readonly ReferencePageBlock[], optionIds: readonly string[], filters: ReturnType<typeof normalizeConversationLookupQuery>["query"]["filters"], copy?: { scopeLabel?: string; emptyHint?: string; compact?: boolean; displayLimit?: number; totalMatched?: number; totalGroups?: number; readOnlyPageFacts?: boolean; readFields?: ThermalQueryState["readFields"]; diagnostics?: ReferenceQueryDiagnostics; extremum?: ReturnType<typeof confirmedFactExtremum>; structured?: ReturnType<typeof resolveStructuredReferenceQuery> }): string {
   filters ??= [];
   const target = filters.map(filter => `${filter.metric === "K" ? "传热系数 K" : filter.metric === "TOTAL_R" ? "整构造传热阻" : "产品层热阻 R"}${filter.mode === "LT" ? "严格小于" : filter.mode === "GT" ? "严格大于" : filter.mode === "EXACT" ? "等于" : filter.mode === "MAX_LIMIT" ? "不超过" : filter.mode === "MIN_LIMIT" ? "不低于" : "接近"} ${filter.targetValue}`).join("、");
   const records = optionIds.flatMap(id => pages.flatMap(page => page.renderModel?.constructions.flatMap(construction => construction.options.filter(option => option.optionId === id).map(option => ({ page, construction, option }))) ?? [])).slice(0, copy?.displayLimit ?? (copy?.structured || copy?.totalMatched != null ? 12 : 3));
@@ -119,12 +126,12 @@ export function formatConfirmedLookupAnswer(pages: readonly ReferencePageBlock[]
     const total = copy.totalMatched ?? records.length;
     if (!records.length) return total ? `已匹配 ${total} 档，但本轮预算未能包含可引用行，请缩小资料范围。`
       : "当前已确认资料中没有符合全部条件且可核验的档位；未给出的参数不会补算。请核对构造属性、厚度或来源。";
-    const originalNotes = copy.readFields?.includes("notes") ? pages.flatMap(page => (page.renderModel?.notes ?? []).map(note => `印刷页码 ${page.page.pageLabel ?? "待核"}：${note}`)) : [];
+    const originalNotes = copy.readFields?.includes("notes") ? pages.flatMap(page => readableReferenceAnnotations(page.renderModel?.notes).map(note => `${page.page.pageLabel ? `印刷页码 ${page.page.pageLabel}` : "未提供印刷页码"}：${note}`)) : [];
     const layerLines: string[] = [];
     if (copy.readFields?.includes("layers")) {
       const groups = [...new Map(records.map(record => [record.construction.constructionId, record])).values()];
       layerLines.push("下面按原表分别列出材料层次；完整施工节点还需核对原始构造简图。",
-        ...groups.map(({ page, construction, option }) => `- **${construction.rawConstructionLabel || construction.constructionCode || construction.systemName || "原页构造"}**：${construction.layers.filter(layer => layer.sourceRegion !== "DIAGRAM").map(layer => `${layer.sourceLayerLabel || layer.order || ""} ${layer.name}${layer.thicknessMm != null ? `（${layer.thicknessMm}mm）` : "（逐档可变）"}`).join(" → ")}。${construction.diagramNotes?.length ? `构造简图原文说明：${construction.diagramNotes.join("；")}。` : ""}来源印刷页码 ${page.page.pageLabel ?? "待核"}。[[KP:${option.optionId}:thicknessMm]]`),
+        ...groups.map(({ page, construction, option }) => `- **${construction.rawConstructionLabel || construction.constructionCode || construction.systemName || "原页构造"}**：${construction.layers.filter(layer => layer.sourceRegion !== "DIAGRAM").map(layer => `${layer.sourceLayerLabel || layer.order || ""} ${layer.name}${layer.thicknessMm != null ? `（${layer.thicknessMm}mm）` : "（逐档可变）"}`).join(" → ")}。${construction.diagramNotes?.length ? `构造简图原文说明：${construction.diagramNotes.join("；")}。` : ""}${page.page.pageLabel ? `来源印刷页码 ${page.page.pageLabel}` : "未提供印刷页码，可查看原页"}。[[KP:${option.optionId}:thicknessMm]]`),
       );
       if (!copy.readFields.some(field => ["kValue", "totalThermalResistance", "productThermalResistance"].includes(field))) return [...layerLines, ...originalNotes].join("\n\n");
     }
@@ -135,10 +142,12 @@ export function formatConfirmedLookupAnswer(pages: readonly ReferencePageBlock[]
       const requested = copy.readFields?.length ? metricFields.filter(field => copy.readFields!.includes(field)) : metricFields;
       const parameters = requested.flatMap(field => {
         const value = option[field]; if (value == null) return [];
-        const columns = construction.sourceColumns?.filter(column => column.fieldKey === field);
+        const columns = (construction.sourceDisplayColumns ?? construction.sourceColumns)?.filter(column => column.fieldKey === field);
         const column = columns?.length === 1 ? columns[0] : undefined;
-        const label = column ? `${column.label}${column.symbol && !column.label.includes(column.symbol) ? ` ${column.symbol}` : ""}`
-          : field === "totalThermalResistance" ? "整构造传热阻（源文符号待核）" : field === "productThermalResistance" ? "产品整体热阻" : "传热系数 K";
+        const unknownProductScope = field === "productThermalResistance" && !construction.sourceColumns?.some(item => item.fieldKey === field && item.scope === "PRODUCT")
+          && (construction.sourceTableLayout?.resistance === "SHARED_LAYER_OPTION" || construction.sourceDisplayColumns?.some(item => item.fieldKey === field && item.scope === "UNKNOWN"));
+        const label = unknownProductScope ? "原表热阻" : column ? `${column.label}${column.symbol && !column.label.includes(column.symbol) ? ` ${column.symbol}` : ""}`
+          : field === "totalThermalResistance" ? "传热阻" : field === "productThermalResistance" ? "档位热阻" : "传热系数 K";
         return [`${label} **${value.toFixed(3)}${column?.unit ? ` ${column.unit}` : ""}**`];
       });
       if (requested.some(field => field === "productThermalResistance" || field === "totalThermalResistance")) {
@@ -149,13 +158,17 @@ export function formatConfirmedLookupAnswer(pages: readonly ReferencePageBlock[]
       }
       const fields = THERMAL_PAGE_FIELDS.filter(field => option[field] != null && (field === "thicknessMm" || requested.includes(field)));
       const base = construction.baseMaterial ? `，基层${construction.baseMaterial}${construction.baseThicknessMm != null ? ` ${construction.baseThicknessMm}mm` : ""}` : "";
-      tableRows.push(`| **${tableCell(construction.rawConstructionLabel || construction.constructionCode || construction.systemName || "原页构造")}** | ${tableCell(construction.baseMaterial)}${construction.baseThicknessMm != null ? ` ${construction.baseThicknessMm}mm` : ""} | ${option.thicknessMm}mm | ${parameters.join("；") || "本轮未指定"} | 《${tableCell(page.page.documentTitle)}》印刷页码 ${tableCell(page.page.pageLabel ?? "待核")} [[KP:${option.optionId}:${fields.join(",")}]] |`);
-      return `- **${construction.rawConstructionLabel || construction.constructionCode || construction.systemName || "原页构造"}**${base}：板厚 **${option.thicknessMm}mm**${parameters.length ? `，${parameters.join("，")}` : ""}。来源：《${page.page.documentTitle}》${page.page.pageLabel ? `，印刷页码 ${page.page.pageLabel}` : "，印刷页码待核"}。[[KP:${option.optionId}:${fields.join(",")}]]`;
+      tableRows.push(`| **${tableCell(construction.rawConstructionLabel || construction.constructionCode || construction.systemName || "原页构造")}** | ${tableCell(construction.baseMaterial)}${construction.baseThicknessMm != null ? ` ${construction.baseThicknessMm}mm` : ""} | ${option.thicknessMm}mm | ${parameters.join("；") || "本轮未指定"} | 《${tableCell(page.page.documentTitle)}》${page.page.pageLabel ? `印刷页码 ${tableCell(page.page.pageLabel)}` : "未提供印刷页码"} [[KP:${option.optionId}:${fields.join(",")}]] |`);
+      return `- **${construction.rawConstructionLabel || construction.constructionCode || construction.systemName || "原页构造"}**${base}：板厚 **${option.thicknessMm}mm**${parameters.length ? `，${parameters.join("，")}` : ""}。来源：《${page.page.documentTitle}》${page.page.pageLabel ? `，印刷页码 ${page.page.pageLabel}` : "，未提供印刷页码"}。[[KP:${option.optionId}:${fields.join(",")}]]`;
     });
     const extreme = copy.extremum ? `在全部 ${total} 条匹配档位内，${copy.extremum.metric === "K" ? "传热系数 K" : copy.extremum.metric === "TOTAL_R" ? "整构造传热阻" : "产品整体热阻"}${copy.extremum.direction === "MIN" ? "最小" : "最大"}为 ${copy.extremum.value.toFixed(3)}，共 ${copy.extremum.tiedCount} 条并列。` : "";
-    const comparisonTable = records.length > 1 ? `| 构造 | 基层 | 保温档厚 | 热工参数（按原表列及层口径） | 来源 |\n| --- | --- | ---: | --- | --- |\n${tableRows.join("\n")}` : null;
+    const comparisonTable = records.length > 1 ? `| 构造 | 基层 | 保温厚度 | 原表热工参数 | 来源 |\n| --- | --- | ---: | --- | --- |\n${tableRows.join("\n")}` : null;
+    const scopeNote = (!copy.readFields?.length || copy.readFields.includes("productThermalResistance")) && records.some(({ construction, option }) =>
+      option.productThermalResistance != null && !construction.sourceColumns?.some(column => column.fieldKey === "productThermalResistance" && column.scope === "PRODUCT")
+      && (construction.sourceTableLayout?.resistance === "SHARED_LAYER_OPTION" || construction.sourceDisplayColumns?.some(column => column.fieldKey === "productThermalResistance" && column.scope === "UNKNOWN")))
+      ? "资料说明：标为‘原表热阻’的数值，资料没有说明是整块板还是其中一层的热阻，不能直接当作产品自身热阻比较或用于计算。" : "";
     return [`原表共找到 ${total} 个符合条件的档位，涉及 ${copy.totalGroups ?? records.length} 种构造；先列出 ${records.length} 个供你查看。`, ...(comparisonTable ? [comparisonTable] : lines),
-      extreme, ...layerLines, ...originalNotes, total > records.length ? "其余匹配档位未全部列入回答；来源表保留完整页面及所有厚度，不以当前引用数量代表全表。" : "",
+      extreme, scopeNote, ...layerLines, ...originalNotes, total > records.length ? "其余匹配档位未全部列入回答；来源表保留完整页面及所有厚度，不以当前引用数量代表全表。" : "",
       "表中的热阻按各自来源口径保留；没有给出的值不补算。具体层次和施工做法可以继续查看对应原表。"].filter(Boolean).join("\n\n");
   }
   if (!records.length && copy?.totalMatched) return `本次资料匹配范围共 ${copy.totalMatched} 条完整档位，本轮展示预算未能包含可引用记录。请按构造或基层缩小查询范围。`;
@@ -168,12 +181,12 @@ export function formatConfirmedLookupAnswer(pages: readonly ReferencePageBlock[]
       const parameters = [
         `保温层厚度 **${option.thicknessMm}mm**`,
         ...(filters.some(filter => filter.metric === "PRODUCT_R") || copy.structured?.queryKind === "REFERENCE_PARAMETERS" ? [`产品层热阻 **R=${option.productThermalResistance!.toFixed(3)} (m²·K)/W**`] : []),
-        ...(filters.some(filter => filter.metric === "TOTAL_R") || copy.structured ? [`整构造传热阻（源文符号待核） **${option.totalThermalResistance!.toFixed(3)} (m²·K)/W**`] : []),
+        ...(filters.some(filter => filter.metric === "TOTAL_R") || copy.structured ? [`传热阻 **${option.totalThermalResistance!.toFixed(3)} (m²·K)/W**`] : []),
         `传热系数 **K=${option.kValue!.toFixed(3)} W/(m²·K)**`
       ];
       return `- **${construction.constructionCode ?? "参考构造"}**${base}：${system}；${parameters.join("，")}。来源：${source}。[[KP:${option.optionId}:${THERMAL_PAGE_FIELDS.join(",")}]]`;
     }
-    return `- **${construction.constructionCode ?? construction.systemName ?? "原页构造"}**${base}：${system}；保温层厚度 **${option.thicknessMm}mm**，产品层热阻 R=${option.productThermalResistance!.toFixed(3)} (m²·K)/W，整构造传热阻（源文符号待核）=${option.totalThermalResistance!.toFixed(3)} (m²·K)/W，**传热系数 K=${option.kValue!.toFixed(3)} W/(m²·K)**。来源：${source}。[[KP:${option.optionId}:${THERMAL_PAGE_FIELDS.join(",")}]]`;
+    return `- **${construction.constructionCode ?? construction.systemName ?? "原页构造"}**${base}：${system}；保温层厚度 **${option.thicknessMm}mm**，产品层热阻 R=${option.productThermalResistance!.toFixed(3)} (m²·K)/W，传热阻=${option.totalThermalResistance!.toFixed(3)} (m²·K)/W，**传热系数 K=${option.kValue!.toFixed(3)} W/(m²·K)**。来源：${source}。[[KP:${option.optionId}:${THERMAL_PAGE_FIELDS.join(",")}]]`;
   });
   const total = copy?.totalMatched ?? optionIds.length;
   const count = total > records.length || copy?.structured ? `本次资料匹配范围共 ${total} 条${copy?.structured?.queryKind === "REFERENCE_COMPARISON" ? `、${copy.totalGroups ?? total} 种基层` : ""}，当前展示 ${records.length} 条。` : "";

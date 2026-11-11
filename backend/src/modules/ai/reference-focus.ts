@@ -18,6 +18,14 @@ export function currentReferenceFocus(rows: readonly { createdAt: Date; metadata
         && b.referenceQueryRevisionBefore !== b.referenceQueryRevisionAfter
         ? b.queryResultMode === "FACTS_ONLY" ? b.candidateIdList?.filter(id => poolIds.includes(id)) ?? [] : poolIds : [];
     }
+    if (b.domainIntent === "THERMAL_CALCULATE") {
+      // 只跟随本会话实际发布的新计算结果；失败计算不回退到旧查询或旧板厚。
+      if (b.referenceQueryRevisionAfter !== lookup.candidateQueryRevision
+        || b.referenceQueryRevisionBefore === b.referenceQueryRevisionAfter) return [];
+      const calculatedIds = lookup.candidates.filter(candidate => candidate.sourceType === "CALCULATED" && candidate.calculationId)
+        .map(candidate => candidate.id);
+      return b.candidateIdList?.filter(id => calculatedIds.includes(id)) ?? [];
+    }
     if (b.domainIntent === "REFERENCE_VIEW" || b.domainIntent === "REFERENCE_DETAIL" || b.domainIntent === "KNOWLEDGE_EXPLAIN") {
       if (b.referenceRevision != null && b.referenceRevision !== lookup.candidateQueryRevision) return [];
       if (b.candidateIdList?.length) return b.candidateIdList.filter(id => poolIds.includes(id));

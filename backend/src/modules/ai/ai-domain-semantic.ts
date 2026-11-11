@@ -1,10 +1,22 @@
 import { z } from "zod";
+import { productClassFiltersSchema } from "./product-class-filter.js";
+import { constructionUseSchema } from "./construction-use.js";
 import { DOMAIN_INTENTS } from "./ai-domain-turn-decision.js";
 import { candidateReferenceSchema } from "./solution-action-semantic.js";
 import { semanticQuerySchema } from "../thermal/semantic-query.js";
 import { productParameterQuerySchema } from "./product-parameter-query.js";
 import { confirmedPageReadFieldSchema } from "../../shared/confirmed-page-query.js";
+import { guidancePatchSchema } from "./consultation-guidance.js";
+import { selectionDeltaSchema } from "../selection/selection-delta.js";
 export const domainTurnSemanticSchema = z.object({
+  /** 原话使用位置，仅作需求上下文，不能替代正式适用依据。 */
+  constructionUse: constructionUseSchema.nullable().optional(),
+  /** 日常选材偏好；没有数值阈值，不代表正式方案推荐或操作授权。 */
+  guidance: guidancePatchSchema.nullable().optional(),
+  /** 只读比较当前做法调整厚度后的已有参考值，不授权重新计算。 */
+  adjustmentComparison: z.object({ evidence: z.string().min(1).max(2000) }).strict().nullable().optional(),
+  reportRead: z.object({ evidence: z.string().min(1).max(2000) }).strict().nullable().optional()
+    .describe("只查看报告入口、生成方法或自行点击操作时填写；它不是查看工程参数，也不授权生成报告"),
   /** 动作目标与候选身份分开；没有CONFIRM，Backend仍独立核验整句授权。 */
   solutionOperation: z.enum(["SELECT", "ADD", "REMOVE", "SET_FINAL", "COMPARE_SELECTED", "KEEP_CONFLICT", "REMOVE_CONFLICT"]).nullable().optional(),
   /** 用户希望得到的对象，与技术指标及执行路由分别保存；不能用材料参数代替方案。 */
@@ -12,7 +24,9 @@ export const domainTurnSemanticSchema = z.object({
   clarificationTarget: z.enum(["METRIC", "PRODUCT_IDENTITY", "SOURCE", "CALC_MODEL", "REFERENCE", "OTHER"]).nullable().optional(),
   /** 仅由 Backend 依据待澄清原问生成的单一客户问题；模型输出不作为授权。 */
   clarificationQuestion: z.string().trim().min(1).max(300).nullable().optional(),
-  calculationRead: z.object({ evidence: z.string().min(1).max(2000) }).strict().nullable().optional(),
+  calculationRead: z.object({ evidence: z.string().min(1).max(2000),
+    purpose: z.enum(["DETAILS", "PROVENANCE", "INPUT_REQUIREMENTS"]).optional(),
+    method: z.enum(["LAYERED", "EQUIVALENT"]).nullable().optional() }).strict().nullable().optional(),
   /** 输入厚度作用的模型与目标层；执行前重验身份、发布关系及证据。 */
   calculationRequest: z.object({ schemeId: z.uuid().nullable(), productSpecId: z.uuid().nullable(),
     targetLayerId: z.uuid().nullable(), mode: z.enum(["LAYERED", "EQUIVALENT"]).nullable(),
@@ -31,7 +45,7 @@ export const domainTurnSemanticSchema = z.object({
   queryBasis: z.object({ scope: z.literal("CURRENT_REFERENCE"), evidence: z.string().min(1).max(2000) }).strict().nullable().optional(),
   parameterQuery: productParameterQuerySchema.nullable().optional(),
   productQuery: z.object({ scope: z.enum(["CATALOG", "IDENTITY", "CATEGORY"]), entityText: z.string().min(1).max(200).nullable(),
-    granularity: z.enum(["CATALOG", "SERIES", "PRODUCT"]), evidence: z.string().min(1).max(2000) }).strict().nullable().optional(),
+    granularity: z.enum(["CATALOG", "SERIES", "PRODUCT"]), specThickness: productParameterQuerySchema.shape.specThickness, classFilters: productClassFiltersSchema.optional(), readStyle: z.enum(["OVERVIEW", "PARAMETERS", "COMPARISON"]).optional(), evidence: z.string().min(1).max(2000) }).strict().nullable().optional(),
   /** 仅绑定服务器提供的上一轮产品事实；参数名不等于相同参数值。 */
   productContinuation: z.object({
     action: z.enum(["REPHRASE", "PARAMETERS", "EXPLAIN_PARAMETER", "FIND_OTHERS"]),
@@ -49,6 +63,7 @@ export const domainTurnSemanticSchema = z.object({
   complianceCheck: z.object({ required: z.boolean(), evidence: z.string().min(1).max(2000) }).strict().nullable().default(null),
   /** 本轮报告目标；不能由后续Tool参数或旧产品上下文覆盖。 */
   reportType: z.enum(["technical_scheme", "project_brief", "material_compare", "ai_conversation"]).nullable().default(null),
+  reportSource: z.object({ kind: z.enum(["LAST_READ", "SOURCE_CONFLICT"]), evidence: z.string().min(1).max(2000) }).strict().nullable().optional(),
   /** 只表达读取目标；数值、型号、编码和来源均由后端提取/重验。 */
   factRead: z.object({ mode: z.enum(["VERIFY", "COMPARE", "EXPLAIN", "DEFINE"]), metric: z.enum(["K", "TOTAL_R", "PRODUCT_R"]).nullable(),
     explanationAspect: z.enum(["MEANING", "SCOPE", "RELATIONSHIP"]).optional()
@@ -58,11 +73,13 @@ export const domainTurnSemanticSchema = z.object({
     historyClaim: z.boolean(), evidence: z.string().min(1).max(2000) }).strict().nullable().default(null),
   relation: z.enum(["NEW", "CONTINUE", "REFINE", "CANCEL", "SWITCH_TOPIC"]),
   continuedGoal: z.object({ recentTurn: z.number().int().min(0).max(1), intent: z.literal("SOLUTION_ADVICE"), evidence: z.string().min(1).max(300) }).strict().nullable().default(null),
-  comparison: z.object({ metric: z.enum(["K", "TOTAL_R", "PRODUCT_R"]), direction: z.enum(["MIN", "MAX"]), evidence: z.string().min(1).max(2000) }).strict().nullable()
+  comparison: z.object({ metric: z.enum(["K", "TOTAL_R", "PRODUCT_R"]), direction: z.enum(["MIN", "MAX"]), topCount: z.number().int().min(1).max(10).optional(), evidence: z.string().min(1).max(2000) }).strict().nullable()
     .describe("仅用户明确要求某指标最低/最高时填写极值目标；普通并排、参数或输入条件比较必须null。evidence只能逐字取本轮连续原话，不能改写、拼接或补充比较方向。"),
   referenceTime: z.enum(["CURRENT", "EARLIER", "UNCERTAIN"]).nullable(),
   adviceMode: z.enum(["GENERAL_REFERENCE", "PRELIMINARY", "PROJECT_SPECIFIC", "OUTLINE"]).nullable(),
   constraintPatch: z.array(z.object({ field: z.enum(["region", "buildingType", "specClass", "thicknessMm", "thicknessMin", "thicknessMax", "metric"]), op: z.enum(["SET", "CLEAR", "KEEP", "EXCLUDE_FROM_THIS_ADVICE"]), value: z.union([z.string().max(100), z.number(), z.null()]), evidence: z.string().min(1).max(2000) }).strict()).max(10),
+  /** 选型五步本轮增量。城市/体系只写原话名称，正式编码由后端绑定；没有新增条件时省略或 null。 */
+  selectionDelta: selectionDeltaSchema.nullable().optional(),
   reference: z.object({ scope: z.enum(["LAST_VISIBLE_CANDIDATES", "CURRENT_SELECTED", "CURRENT_CONFIRMED", "NONE"]), revision: z.number().int().positive().nullable().describe("仅能复制candidates.revision，不是solutionState.stateVersion；不涉及候选序号时可null"),
     items: z.array(z.discriminatedUnion("type", [candidateReferenceSchema.options[0], candidateReferenceSchema.options[1], candidateReferenceSchema.options[2], candidateReferenceSchema.options[6], candidateReferenceSchema.options[7]])).max(12).default([])
       .describe("SOLUTION_ACTION固定空数组，具体引用由独立动作Parser核验；只读请求才给本轮逐字编号、序号或厚度") }).strict(),
@@ -91,12 +108,12 @@ export function normalizeCurrentComparison(semantic: DomainTurnSemantic): Domain
     || semantic.referenceTime === "EARLIER" || semantic.referenceTime === "UNCERTAIN"
     || semantic.parameterQuery || semantic.productQuery || semantic.productContinuation || semantic.factRead
     || semantic.calculationRead || semantic.calculationRequest || semantic.parameterExplanation || semantic.complianceExplanation
-    || semantic.complianceCheck?.required || semantic.reportType || semantic.readGoal && semantic.readGoal !== "SCHEMES") return semantic;
+    || semantic.complianceCheck?.required || semantic.reportType || semantic.readGoal && semantic.readGoal !== "SCHEMES" && semantic.readGoal !== "PARAMETERS") return semantic;
   return { ...semantic, intent: "COMPARE_CANDIDATES", relation: "CONTINUE", requestedEffect: "READ_ONLY", pageQuery: null };
 }
 
 /** 当前集合仅改变读取列，不是新筛选或对单个候选改条件。完整原提案仍由调用方校验字段覆盖。 */
-export function normalizeCurrentProjection(semantic: DomainTurnSemantic, current?: { thicknesses: number[]; queryScopeCurrent: boolean }): DomainTurnSemantic {
+export function normalizeCurrentProjection(semantic: DomainTurnSemantic, current?: { thicknesses: number[]; queryScopeCurrent: boolean; candidateCount?: number }): DomainTurnSemantic {
   const page = semantic.pageQuery;
   const duplicateThickness = !!page?.constraints.length && new Set(page.constraints.map(item => item.value)).size === 1
     && page.constraints.every(item => item.type === "THICKNESS" && item.field == null && item.operation === "SET"
@@ -113,13 +130,13 @@ export function normalizeCurrentProjection(semantic: DomainTurnSemantic, current
     || semantic.constraintPatch.length || semantic.effectRequest || semantic.ambiguity.length || semantic.unresolved || semantic.comparison
     || semantic.solutionOperation || semantic.factRead || semantic.parameterQuery || semantic.productQuery || semantic.productContinuation
     || semantic.calculationRequest || semantic.calculationRead || semantic.parameterExplanation || semantic.complianceExplanation
-    || semantic.complianceCheck?.required || semantic.reportType || semantic.readGoal && semantic.readGoal !== "SCHEMES") return semantic;
+    || semantic.complianceCheck?.required || semantic.reportType || semantic.readGoal && semantic.readGoal !== "SCHEMES" && semantic.readGoal !== "PARAMETERS") return semantic;
   // 重复已核验的当前厚度只作引用；新增指标、范围、来源及不同厚度仍是查询，不在这里删掉。
   const duplicateReferences = duplicateThickness ? page.constraints.filter(item => item.type === "THICKNESS")
     .slice(0, 1).map(item => ({ type: "THICKNESS" as const, value: item.value!, evidence: item.evidence })) : [];
   const items = semantic.reference.items.length ? semantic.reference.items : duplicateReferences;
   const fields = [...new Set([...(semantic.referenceReadFields ?? []), ...page.readFields])];
-  return { ...semantic, intent: fields.includes("originalPage") ? "REFERENCE_VIEW" : items.length ? "REFERENCE_DETAIL" : "COMPARE_CANDIDATES",
+  return { ...semantic, intent: fields.includes("originalPage") ? "REFERENCE_VIEW" : items.length || current?.queryScopeCurrent && current.candidateCount === 1 ? "REFERENCE_DETAIL" : "COMPARE_CANDIDATES",
     relation: "CONTINUE", requestedEffect: "READ_ONLY", pageQuery: null, queryBasis: null,
     referenceTime: currentBasis ? "CURRENT" : semantic.referenceTime,
     reference: { ...semantic.reference, scope: "LAST_VISIBLE_CANDIDATES", items }, referenceReadFields: fields };

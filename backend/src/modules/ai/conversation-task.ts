@@ -121,6 +121,8 @@ export type ConversationTaskState = {
   userGoal?: string;
   lastReferenceLookup?: LastReferenceLookup;
   confirmedPageLookup?: ConfirmedPageLookup;
+  /** 实际读取的差异资料范围；仅供参考文档回读，不是正式Candidate或方案授权。 */
+  referenceReportReadContext?: ConfirmedPageLookup;
   adviceBusinessContext?: AdviceBusinessContext;
   pendingAdviceGoal?: PendingAdviceGoal;
 };
@@ -201,6 +203,7 @@ export function parseConversationTaskState(raw: unknown): ConversationTaskState 
     userGoal: typeof value.userGoal === "string" ? value.userGoal : undefined,
     lastReferenceLookup: parseLastReferenceLookup(value.lastReferenceLookup),
     confirmedPageLookup: confirmedPageLookupSchema.safeParse(value.confirmedPageLookup).data,
+    referenceReportReadContext: confirmedPageLookupSchema.safeParse(value.referenceReportReadContext).data,
     adviceBusinessContext: adviceBusinessContextSchema.safeParse(value.adviceBusinessContext).data,
     pendingAdviceGoal: pendingAdviceGoalSchema.safeParse(value.pendingAdviceGoal).data
   };
@@ -288,6 +291,7 @@ export function mergeConversationTaskState(
       : base.lastReferenceLookup,
     adviceBusinessContext: patch.adviceBusinessContext ?? base.adviceBusinessContext,
     confirmedPageLookup: patch.confirmedPageLookup ?? base.confirmedPageLookup,
+    referenceReportReadContext: patch.referenceReportReadContext ?? base.referenceReportReadContext,
     pendingAdviceGoal: patch.pendingAdviceGoal ?? base.pendingAdviceGoal
   };
 }

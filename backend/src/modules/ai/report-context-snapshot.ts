@@ -320,7 +320,7 @@ export function buildDeterministicReportDraft(snapshot: ReportContextSnapshot) {
             const value = item.insufficient || item.value == null || item.value === ""
               ? (item.note ?? "资料不足")
               : String(item.value);
-            return `  - ${product?.name ?? item.productId}：${value}`;
+            return `  - ${product?.name ?? "未记录产品名称"}：${value}`;
           })
           .join("\n");
         return `${dimension.label}${dimension.insufficient ? "（资料不足）" : ""}\n${rows}`;

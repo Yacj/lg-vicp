@@ -96,8 +96,7 @@ export function validateProductNarrative(raw: unknown, facts: ProductAnswerFacts
 export async function generateProductNarrative(model: LanguageModel, question: string, facts: ProductAnswerFacts, abortSignal: AbortSignal) {
   if (facts.mode === "TECHNICAL") return { answer: formatProductFactsAnswer(facts), usage: undefined,
     code: "VERIFIED_PARAMETER_PRESENTATION", audit: { presentation: "BACKEND_PARAMETERS", fieldsComplete: true } };
-  // 名称/热工表不包含产品介绍正文；模型审稿也不能可靠补足这类证据。
-  // 无描述依据时只展示已有名称和可查字段，不把括注、层关系改写成产品组成或优势。
+  // 名称/热工表不能证明组成、用途或优势；缺正文时仍保留确定性的事实边界。
   if (facts.knowledgeItems?.length || facts.products.some(product => !product.summary?.trim()))
     return { answer: formatProductFactsAnswer(facts), usage: undefined, code: "VERIFIED_OVERVIEW_FACTS",
       audit: { presentation: "BACKEND_OVERVIEW", descriptionEvidenceAvailable: false } };

@@ -1,10 +1,11 @@
-import { and, desc, eq, gte, ilike, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { DbExecutor } from "../../db/client.js";
 import {
   enterpriseProfiles,
   materialParameterVersions,
   materials,
   productParameters,
+  productSeries,
   productSpecs,
   type ProductParameter
 } from "../../db/schema.js";
@@ -34,7 +35,17 @@ export async function listPublishedProductSpecs(
     query.specClass ? eq(productSpecs.specClass, query.specClass) : undefined,
     query.keyword ? ilike(productSpecs.specCode, `%${query.keyword}%`) : undefined
   ];
-  return db.select().from(productSpecs).where(and(...conditions)).orderBy(productSpecs.specCode);
+  const rows = await db.select().from(productSpecs).where(and(...conditions)).orderBy(productSpecs.specCode);
+  // 规格编码（VICP-BOARD-25）是内部标识，业务端需要中文产品名才能看懂；
+  // 系列名随行返回，避免每个调用方各自再查一次系列表。
+  if (rows.length === 0) return rows.map((row) => ({ ...row, seriesName: null }));
+  const seriesIds = [...new Set(rows.map((row) => row.seriesId))];
+  const seriesRows = await db
+    .select({ id: productSeries.id, name: productSeries.name })
+    .from(productSeries)
+    .where(inArray(productSeries.id, seriesIds));
+  const nameById = new Map(seriesRows.map((item) => [item.id, item.name]));
+  return rows.map((row) => ({ ...row, seriesName: nameById.get(row.seriesId) ?? null }));
 }
 
 export interface PublishedParameterQuery {

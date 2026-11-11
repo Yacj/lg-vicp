@@ -102,7 +102,7 @@ it("厚度绑定冲突排除后仍向客户说明真实原因，不把缺少候�
   const result = await querySolutionCandidates(ctx, q);
   expect(result.candidates).toEqual([]);
   expect(result.readOnlyReferences.answer).toContain("| 参考表中的保温厚度 | 35 mm | 热工表甲，Sheet1，版本 2 |");
-  expect(result.readOnlyReferences.answer).toContain("| 关联规格的板厚 | 25 mm | BOARD-25，版本 1 |");
+  expect(result.readOnlyReferences.answer).toContain("| 关联规格的板厚 | 25 mm | 已发布产品规格，版本 1 |");
   expect(result.readOnlyReferences.answer).toContain("厚度不一致");
   expect(result.queryDiagnostics.dataConflicts).toMatchObject([{ kind: "SPEC_THICKNESS_MISMATCH", usage: "READ_ONLY" }]);
   expect(result.readOnlyReferences.solutionCandidates).toEqual([]);

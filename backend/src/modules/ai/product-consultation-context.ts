@@ -22,9 +22,11 @@ export function previousProductQueryContext(rows: readonly { id: string; created
     || metadata?.backendDecision?.domainIntent !== "PRODUCT_DISCOVERY" && metadata?.backendDecision?.domainIntent !== "PRODUCT_DETAIL"
       && metadata?.backendDecision?.domainIntent !== "MATERIAL_COMPARE"
       && !((metadata?.backendDecision?.domainIntent === "CLARIFY" || metadata?.backendDecision?.domainIntent === "GENERAL" || metadata?.backendDecision?.domainIntent === "KNOWLEDGE_EXPLAIN" || metadata?.backendDecision?.domainIntent === "SOLUTION_ADVICE")
-        && metadata.backendDecision.productQueryDiagnostics?.reason === "CONTINUATION_PENDING")) return undefined;
+        && (metadata.backendDecision.productQueryDiagnostics?.reason === "CONTINUATION_PENDING"
+          || metadata.backendDecision.domainIntent === "CLARIFY" && metadata.backendDecision.productQueryDiagnostics?.reason === "NAME_UNRESOLVED"))) return undefined;
   const parsed = domainTurnSemanticSchema.shape.productQuery.safeParse(metadata.backendDecision?.productQueryDiagnostics?.scope);
   return parsed.success && parsed.data ? { messageId: row.id, query: parsed.data, createdAt: createdAt.toISOString(),
+    nameResolved: metadata.backendDecision.productQueryDiagnostics?.reason !== "NAME_UNRESOLVED",
     parameterFilter: filterSchema.safeParse(metadata.backendDecision.productQueryDiagnostics?.parameterFilter).data,
     ...(metadata.backendDecision.productParameterFocus != null ? { parameterFocus: metadata.backendDecision.productParameterFocus } : {}) } : undefined;
 }

@@ -168,7 +168,7 @@ describe("thermal recognition resistance fields", () => {
       totalThermalResistance: null,
       skipFormalWrite: true
     });
-    expect(resolveOptionThermalResistances(option).warnings.join(" ")).toContain("无法区分");
+    expect(resolveOptionThermalResistances(option).warnings.join(" ")).toContain("分不清");
   });
 });
 

@@ -5,19 +5,22 @@ import type { AuthUser } from "../../shared/auth-user.js";
 import { USER_ROLES } from "../../shared/constants.js";
 import { getVisibleProjectStatistics, platformProjectScopeWhere, platformProjectSelect } from "./project.service.js";
 
-const superAdmin: Pick<AuthUser, "id" | "role"> = {
+const superAdmin: Pick<AuthUser, "id" | "role" | "clientType"> = {
   id: "admin-1",
-  role: USER_ROLES.SUPER_ADMIN
+  role: USER_ROLES.SUPER_ADMIN,
+  clientType: "B_ADMIN"
 };
 
-const channelUser: Pick<AuthUser, "id" | "role"> = {
+const channelUser: Pick<AuthUser, "id" | "role" | "clientType"> = {
   id: "channel-1",
-  role: USER_ROLES.CHANNEL_USER
+  role: USER_ROLES.CHANNEL_USER,
+  clientType: "B_ADMIN"
 };
 
-const normalUser: Pick<AuthUser, "id" | "role"> = {
+const normalUser: Pick<AuthUser, "id" | "role" | "clientType"> = {
   id: "normal-1",
-  role: USER_ROLES.NORMAL_USER
+  role: USER_ROLES.NORMAL_USER,
+  clientType: "B_ADMIN"
 };
 
 function makeCountDb(rows: number[]) {
@@ -36,13 +39,17 @@ function makeCountDb(rows: number[]) {
 }
 
 describe("平台项目可见范围", () => {
-  it("超级管理员不附加范围过滤", () => {
+  it("B 端超级管理员不附加范围过滤", () => {
     expect(platformProjectScopeWhere(superAdmin)).toBeUndefined();
   });
 
   it("渠道账号和普通账号都有可见范围，不依赖按钮权限码", () => {
     expect(platformProjectScopeWhere(channelUser)).toBeDefined();
     expect(platformProjectScopeWhere(normalUser)).toBeDefined();
+  });
+
+  it("C 端令牌上的超级管理员不享受平台全量范围", () => {
+    expect(platformProjectScopeWhere({ ...superAdmin, clientType: "C_APP" })).toBeDefined();
   });
 });
 

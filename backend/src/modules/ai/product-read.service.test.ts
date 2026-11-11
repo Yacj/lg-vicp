@@ -16,6 +16,16 @@ beforeEach(()=>{access.mockResolvedValue({projectId:null});});
 it("首轮无ProductId搜索正式目录，字段/规格与产品ID同源",async()=>{const c=ctx();const before=structuredClone(c.taskState);const result=await resolveProductConsultation(c);expect(result.products[0]).toMatchObject({id:"p",productType:"复合板",specClass:"II",specifications:[{id:"spec",thicknessMm:30}]});expect(c.taskState).toEqual(before);expect(c.app.db.insert).not.toHaveBeenCalled();});
 it("正式别名定位产品详情，不要求客户输入全名",async()=>{expect((await resolveProductConsultation(ctx("蓝板参数"))).products.map((p:any)=>p.id)).toEqual(["p"]);});
 it("模型keyword不在本轮原话中拒绝，不能自由猜产品",async()=>{await expect(searchProductCatalog(ctx("看蓝板"),{keyword:"不存在的竞品"})).rejects.toThrow("原话");});
+it("有效产品续问的类别来自本人原产品范围，不能被当前省略名称误拒；跨归属仍拒绝",async()=>{
+  const c=ctx("它的参数有哪些",{...product,productType:"保温板"});c.conversation={id:"c",userId:"u",clientApp:"c_app",projectId:null};
+  const query={scope:"IDENTITY" as const,entityText:"正式保温板",granularity:"PRODUCT" as const,evidence:"介绍正式保温板"};
+  history.mockResolvedValue([{id:"previous",createdAt:new Date(),metadata:{queryScope:c.conversation,backendDecision:{domainIntent:"PRODUCT_DETAIL",productQueryDiagnostics:{scope:query}}}}]);
+  const semantic=domainSemanticFixture(c.userMessage,"PRODUCT_DETAIL",{productQuery:{...query,evidence:c.userMessage},reference:{scope:"NONE",revision:null,items:[]}});
+  c.domainDecision={...applyDomainPolicy(c.userMessage,semantic,c.taskState,{productQuery:query}),productContextMessageId:"previous"};
+  expect((await searchProductCatalog(c,{productType:"保温板"})).products.map((item:any)=>item.id)).toEqual(["p"]);
+  history.mockResolvedValue([{id:"previous",createdAt:new Date(),metadata:{queryScope:{...c.conversation,userId:"other"},backendDecision:{domainIntent:"PRODUCT_DETAIL",productQueryDiagnostics:{scope:query}}}}]);
+  await expect(searchProductCatalog(c,{productType:"保温板"})).rejects.toThrow("失效");
+});
 it("未知具体产品详情澄清，不能把全目录当详情",async()=>{const c=ctx("某未知牌号参数");c.domainDecision={intent:"PRODUCT_DETAIL"};expect((await resolveProductConsultation(c)).needsClarification).toBe(true);});
 it("未知系列不能静默退回唯一目录产品；正式别名才允许绑定",async()=>{
   const c=ctx("介绍下 VLCP 一系列产品");c.domainDecision={intent:"PRODUCT_DISCOVERY",semantic:{productQuery:{scope:"IDENTITY",entityText:"VLCP",granularity:"SERIES",evidence:c.userMessage}}};
@@ -85,4 +95,27 @@ it("消费已经核验的口语改写目标，不把受众身份当成删除参�
  productContinuation:{action:"REPHRASE",field:null,match:null,evidence:c.userMessage}}};
  const result=await resolveProductConsultation(c);
  expect(result.facts.mode).toBe("INTRODUCTION");expect(result.answer).not.toContain("λ=");
+});
+
+it("跨目标产品指代回读用户原话，当前板厚只筛已发布同产品规格；源消息变化拒绝",async()=>{
+ const c=ctx("先不选方案，给我看看咱们30毫米板材本身的参数");
+ c.conversation={id:"c",userId:"u",clientApp:"c_app",projectId:null};
+ const time=new Date(Date.now()-1000),common={conversationId:"c",userId:"u",clientApp:"c_app",projectId:null};
+ c.tables.ai_messages=[{...common,id:"current",content:c.userMessage,createdAt:new Date()},
+  {...common,id:"source",content:"就咱们的正式保温板，能算楼板吗？",createdAt:time}];
+ c.tables.product_specs.push({id:"different-thickness",catalogProductId:"p",specClass:"II",thicknessMm:35});
+ c.domainDecision={intent:"PRODUCT_DETAIL",semantic:domainSemanticFixture(c.userMessage,"PRODUCT_DETAIL",{reference:{scope:"NONE",revision:null,items:[]},
+  productQuery:{scope:"IDENTITY",entityText:"正式保温板",granularity:"PRODUCT",readStyle:"PARAMETERS",specThickness:{operator:"EXACT",valueMm:30,evidence:"30毫米"},evidence:c.userMessage}}),
+  productSubjectContext:{currentMessageId:"current",sourceMessageId:"source",text:"正式保温板",createdAt:time.toISOString()}};
+ const result=await resolveProductConsultation(c);
+ expect(result.needsClarification).toBe(false);expect(result.products[0]?.specifications.map((s:any)=>s.thicknessMm)).toEqual([30]);
+ expect(result.products[0]?.thicknessOptionsMm).toEqual([30]);expect(c.app.db.insert).not.toHaveBeenCalled();
+ c.tables.ai_messages[1].content="另一个产品";
+ await expect(resolveProductConsultation(c)).rejects.toThrow("范围已变化");
+});
+it("已知产品没有匹配板厚时解释厚度缺档，不把整个目录当命中",async()=>{
+ const c=ctx("蓝板25毫米的参数");
+ c.domainDecision={intent:"PRODUCT_DETAIL",semantic:domainSemanticFixture(c.userMessage,"PRODUCT_DETAIL",{
+ productQuery:{scope:"IDENTITY",entityText:"蓝板",granularity:"PRODUCT",readStyle:"PARAMETERS",specThickness:{operator:"EXACT",valueMm:25,evidence:"25毫米"},evidence:c.userMessage}})};
+ const r=await resolveProductConsultation(c);expect(r.products).toEqual([]);expect(r.answer).toContain("板厚条件");expect(r.needsClarification).toBe(false);
 });

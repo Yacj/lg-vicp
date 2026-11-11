@@ -3,6 +3,7 @@ import { loadPublishedKnowledgeReferences, resolveConfirmedReferenceAnswer } fro
 import { assertSolutionAccess } from "./solution-state.service.js";
 import type { ReferenceReadContext } from "./reference-candidate-resolver.service.js";
 import type { ReferenceLookupCandidate } from "./conversation-task.js";
+import { renderReferenceSourceNotices } from "./reference-source-notice.js";
 
 /** v2确认页没有正式Candidate时仍可给构造优缺点；不补产品R或创建候选。 */
 export async function confirmedPageProsCons(ctx: ReferenceReadContext) {
@@ -26,6 +27,6 @@ export async function confirmedPageProsCons(ctx: ReferenceReadContext) {
     + "局限：仅代表此完整构造；基层、板厚或层次变化后不能直接套用。"
     + `来源：《${page.page.documentTitle}》${page.page.pageLabel ? `第${page.page.pageLabel}页` : "确认原页"}。`),
     "这是图集构造比较，不能据此替换实际墙体基层。缺少独立产品热阻、价格、寿命、防火或施工难度证据时不补值或推断优劣；未确认方案或生成报告。"].join("\n\n");
-  return { answer, candidates: [] as ReferenceLookupCandidate[], referencePages: resolved.pages,
+  return { answer: [answer, renderReferenceSourceNotices(resolved.pages)].filter(Boolean).join("\n\n"), candidates: [] as ReferenceLookupCandidate[], referencePages: resolved.pages,
     sources: resolved.pages.map(page => ({ documentId: page.page.documentId, pageId: page.page.pageId, title: page.page.documentTitle, pageLabel: page.page.pageLabel })), verified: true, needsClarification: false };
 }

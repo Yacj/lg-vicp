@@ -6,7 +6,7 @@ it.each([[42, 28], [70, 45], [13.5, 9]])("%s/%s冲突展示各自原值和来源
     evidenceSource: "客户热工表", evidenceRef: "Sheet B", setVersion: 3, specVersion: 2 };
   const before = structuredClone(row), conflict = specThicknessConflict(row), answer = renderReferenceDataConflict(conflict);
   expect(answer).toContain(`| 参考表中的保温厚度 | ${left} mm | 客户热工表，Sheet B，版本 3 |`);
-  expect(answer).toContain(`| 关联规格的板厚 | ${right} mm | BOARD-X，版本 2 |`);
+  expect(answer).toContain(`| 关联规格的板厚 | ${right} mm | 已发布产品规格，版本 2 |`);
   expect(answer.indexOf("资料中的原值")).toBeLessThan(answer.indexOf("厚度不一致"));
   expect(answer).toContain("不擅自判断哪一处正确"); expect(answer).toContain("不能用这条冲突记录做正式计算");
   expect(conflict.usage).toBe("READ_ONLY"); expect(row).toEqual(before);

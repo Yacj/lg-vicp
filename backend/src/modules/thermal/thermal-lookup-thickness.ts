@@ -1,4 +1,5 @@
 import { inferThermalLookupMode, THERMAL_LOOKUP_METRIC_PATTERN } from "./thermal-lookup-mode.js";
+import { normalizeLengthNotation } from "../../shared/length-notation.js";
 
 const THERMAL_PREFIX_CONDITION = new RegExp(`(?:${THERMAL_LOOKUP_METRIC_PATTERN.source}).*?[0-9]+(?:\\.[0-9]+)?(?:左右|以上|以下|以内|附近)?`, "gi");
 
@@ -13,7 +14,7 @@ export interface LookupThickness {
 
 /** 厚度独立解析，避免 mm 的比较词和数字进入 K/R 条件。无数字的薄厚偏好不生成范围。 */
 export function parseThermalThicknessMessage(message: string, previous: LookupThickness = {}, contractVersion: 1 | 2 = previous.queryContractVersion ?? 1) {
-  const text = message.normalize("NFKC").replace(/(?<=\d)\s+(?=\d)/g, ",").replace(/\s+/g, "");
+  const text = normalizeLengthNotation(message).replace(/(?<=\d)\s+(?=\d)/g, ",").replace(/\s+/g, "");
   const cancelWord = /取消|不限制|不用限制|不考虑|先不看|去掉|不限|无所谓/;
   const removeMin = /(?:取消|去掉|不限制)厚度下限|厚度下限(?:取消|不限)/.test(text);
   const removeMax = /(?:取消|去掉|不限制)厚度上限|厚度上限(?:取消|不限)/.test(text);

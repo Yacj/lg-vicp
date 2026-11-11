@@ -16,3 +16,15 @@ export async function reviewParameterIdentity(model: LanguageModel, message: str
     || [identity.subjectText, identity.systemText].some(name => name != null && !message.includes(name))) throw new Error("PARAMETER_IDENTITY_UNRESOLVED");
   return identity;
 }
+
+const subjectSchema = z.object({ subjectType: z.enum(["PRODUCT_EQUIVALENT", "SPEC_EQUIVALENT", "SPEC_NOMINAL", "ANY"]),
+  evidence: z.string().min(1).max(2000), confidence: z.number().min(0).max(1) }).strict();
+/** 只复核已提出产品查询的参数归属；不输出名称、数值、规格ID或操作。 */
+export async function reviewParameterSubject(model: LanguageModel, message: string, abortSignal: AbortSignal) {
+  const result = await generateObject({ model, output: "no-schema", maxRetries: 0, abortSignal,
+    ...languageModelSamplingOptions("SEMANTIC_QUERY"),
+    system: `只判断这次明确要查询的产品参数归属，输出JSON：${JSON.stringify(z.toJSONSchema(subjectSchema))}。找产品或保温板用PRODUCT_EQUIVALENT；明确查询规格的当量参数用SPEC_EQUIVALENT，明确要求规格标称值才SPEC_NOMINAL。未明确只看产品、混合材料层或对象有歧义时ANY，不能因为有板厚就推断产品。evidence逐字连续取包含结果对象要求的原话，confidence仅评价归属理解。不能输出或修改任何数值、厚度、比较符、名称、ID、来源或操作授权。`, prompt: message });
+  const parsed = subjectSchema.safeParse(result.object);
+  return parsed.success && parsed.data.subjectType !== "ANY" && parsed.data.confidence >= .9
+    && message.includes(parsed.data.evidence) ? parsed.data.subjectType : undefined;
+}

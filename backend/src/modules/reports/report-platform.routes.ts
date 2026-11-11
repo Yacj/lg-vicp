@@ -1,6 +1,8 @@
+import { listPlatformReports, platformReportListQuerySchema } from "./report-list.service.js";
+import { requireClient } from "../../shared/client-guard.js";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { paginationQuerySchema } from "../../shared/pagination.js";
 import { aiConversations, files, projects, reportArtifacts, reportSources, reports, shareLinks } from "../../db/schema.js";
@@ -8,10 +10,10 @@ import { assertPermission } from "../../shared/permission-guard.js";
 import { getCurrentUser } from "../../shared/current-user.js";
 import { NotFoundError } from "../../shared/errors.js";
 import { ReportError } from "../../shared/report-errors.js";
-import { canManageProject, canViewProject } from "../../shared/permissions.js";
+import { canManageProject, canViewProject, canViewProjectContent } from "../../shared/permissions.js";
 import { REPORT_PERMISSIONS } from "../../shared/report-permissions.js";
 import { ok } from "../../shared/response.js";
-import { canManageReport, canViewReport } from "./report-access.js";
+import { canManageReport, canViewReportSnapshot } from "./report-access.js";
 import {
   generateTemplateReport,
   getReportSnapshot,
@@ -129,6 +131,14 @@ async function getReportWithProject(app: FastifyInstance, id: string) {
 export async function reportPlatformRoutes(app: FastifyInstance) {
   const route = app.withTypeProvider<ZodTypeProvider>();
 
+  route.get("/list", {
+    preHandler: [app.authenticate, requireClient("B_ADMIN")],
+    schema: { tags: [REPORT_CENTER_TAG], summary: "查询有权查看的报告列表", querystring: platformReportListQuerySchema }
+  }, async request => {
+    const user = await requirePermission(request, P.GENERATE);
+    return ok(request, await listPlatformReports(app, user, request.query));
+  });
+
   route.get("/types", {
     preHandler: [app.authenticate],
     schema: {
@@ -176,12 +186,18 @@ export async function reportPlatformRoutes(app: FastifyInstance) {
     const [project] = await app.db.select().from(projects)
       .where(and(eq(projects.id, request.query.projectId), isNull(projects.deletedAt))).limit(1);
     if (!project || !canViewProject(user, project)) throw new NotFoundError("项目不存在或无权查看");
+    // 非创建者/非超管只能看到该项目已发布的报告，草稿与排队中内容不外泄。
+    const contentOwner = canViewProjectContent(user, project);
     const rows = await app.db.select({
       report: reports,
       conversation: { id: aiConversations.id, title: aiConversations.title, userId: aiConversations.userId }
     }).from(reports)
       .leftJoin(aiConversations, eq(aiConversations.id, reports.conversationId))
-      .where(and(eq(reports.projectId, project.id), isNull(reports.deletedAt)))
+      .where(and(
+        eq(reports.projectId, project.id),
+        isNull(reports.deletedAt),
+        contentOwner ? undefined : isNotNull(reports.publishedAt)
+      ))
       .orderBy(reports.createdAt);
     const reportIds = rows.map(({ report }) => report.id);
     const artifactRows = reportIds.length === 0 ? [] : await app.db.select({ artifact: reportArtifacts, file: files })
@@ -233,7 +249,9 @@ export async function reportPlatformRoutes(app: FastifyInstance) {
     if (!project) throw new NotFoundError("项目不存在");
     const user = getCurrentUser(request);
     if (!canViewProject(user, project)) throw new NotFoundError("项目不存在或无权查看");
-    return ok(request, await listTemplateReports(app, request.query));
+    // 非创建者/非超管只看已发布报告，草稿不进列表。
+    const publishedOnly = !canViewProjectContent(user, project);
+    return ok(request, await listTemplateReports(app, { ...request.query, publishedOnly }));
   });
 
   // ================================================================ 生成模板报告（已确认候选 + 快照，不向 AI 索要数值）
@@ -295,7 +313,10 @@ export async function reportPlatformRoutes(app: FastifyInstance) {
   }, async (request) => {
     await requirePermission(request, P.GENERATE);
     const row = await getReportWithProject(app, request.params.id);
-    if (!row || !canViewReport(getCurrentUser(request), row.report, row.project)) throw new NotFoundError("报告不存在或无权查看");
+    // 冻结快照含候选/计算/企业配置原始资料：只对创建者与超管开放，不随项目可见性或发布放开。
+    if (!row || !canViewReportSnapshot(getCurrentUser(request), row.report, row.project)) {
+      throw new NotFoundError("报告不存在或无权查看");
+    }
     return ok(request, await getReportSnapshot(app, request.params.id));
   });
 

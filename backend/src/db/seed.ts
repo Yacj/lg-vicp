@@ -9,12 +9,14 @@ import { MD_PERMISSION_SEEDS } from "../shared/md-permissions.js";
 import { CONSTRUCTION_PERMISSION_SEEDS } from "../shared/construction-permissions.js";
 import { THERMAL_PERMISSION_SEEDS } from "../shared/thermal-permissions.js";
 import { STANDARD_PERMISSION_SEEDS } from "../shared/standard-permissions.js";
+import { GEO_PERMISSION_SEEDS } from "../shared/geo-permissions.js";
 import { COMPARISON_PERMISSION_SEEDS } from "../shared/comparison-permissions.js";
 import { NODE_PERMISSION_SEEDS } from "../shared/node-permissions.js";
 import { REPORT_PERMISSIONS, REPORT_PERMISSION_SEEDS } from "../shared/report-permissions.js";
 import { REVIEW_PERMISSION_SEEDS } from "../shared/review-permissions.js";
 import { NOTIFICATION_PERMISSION_SEEDS } from "../shared/notification-permissions.js";
 import { FILE_CENTER_PERMISSION_SEEDS } from "../shared/file-permissions.js";
+import { PUBLIC_LIBRARY_PERMISSION_SEEDS } from "../shared/public-library-permissions.js";
 import { AI_QUICK_PROMPT_PERMISSION_SEEDS } from "../shared/ai-permissions.js";
 import { buildMenuSeedTree, DEPRECATED_MENU_ROUTE_PATHS, LEGACY_MENU_ROUTE_PATHS, type MenuSeedNode } from "./menu-seed-tree.js";
 import { normalizeLoginIdentifier } from "../shared/login-identifier.js";
@@ -136,12 +138,14 @@ const permissionSeeds = [
   ...CONSTRUCTION_PERMISSION_SEEDS,
   ...THERMAL_PERMISSION_SEEDS,
   ...STANDARD_PERMISSION_SEEDS,
+  ...GEO_PERMISSION_SEEDS,
   ...COMPARISON_PERMISSION_SEEDS,
   ...NODE_PERMISSION_SEEDS,
   ...REPORT_PERMISSION_SEEDS,
   ...REVIEW_PERMISSION_SEEDS,
   ...NOTIFICATION_PERMISSION_SEEDS,
   ...FILE_CENTER_PERMISSION_SEEDS,
+  ...PUBLIC_LIBRARY_PERMISSION_SEEDS,
   ...AI_QUICK_PROMPT_PERMISSION_SEEDS
 ] as const;
 

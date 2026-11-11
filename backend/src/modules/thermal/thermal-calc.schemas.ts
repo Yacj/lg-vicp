@@ -126,13 +126,30 @@ export const thermalCalcRuleListQuerySchema = paginationQuerySchema.extend({
 
 // ---------------------------------------------------------------- 地区标准限值（版本化实体）
 
-export const thermalStandardLimitCreateSchema = z.object({
-  regionCode: z.string().trim().min(1).max(40),
+/**
+ * 限值基础形状。创建与更新共用同一份字段定义：
+ * - 创建时用 .refine 强制「部位与类型同时给」，给出显式字段级错误；
+ * - 更新是部分字段，不能带 refine（zod 不允许对含 refine 的对象调 .partial），
+ *   改由服务层对「合并后的结果」做同一校验，校验点仍然只有一个。
+ */
+const thermalStandardLimitBase = z.object({
+  regionCode: z.string().trim().min(1).max(64),
   regionName: z.string().trim().min(1).max(120),
   basisCode: z.string().trim().min(1).max(80),
   basisName: z.string().trim().min(1).max(160),
   clauseRef: z.string().trim().min(1).max(120),
   limitKValue: positiveNumber(),
+  /**
+   * 限值适用部位与建筑类型。两者必须同时给出或同时为空：
+   * 空表示「尚未按部位/类型核验」，此时 C 端只能显示标准名称并允许用户自输入目标 K，
+   * 不得据此断言工程达标（Q03）。
+   */
+  applicationPart: z.enum(["EXTERNAL_WALL", "ROOF"]).nullable().optional(),
+  buildingType: z.enum(["RESIDENTIAL", "PUBLIC"]).nullable().optional(),
+  /** K 限值是否为严格小于（原文「低于」）；默认不大于 */
+  limitKExclusive: z.boolean().optional(),
+  /** 图集/标准原文页次（业务页码），与文件物理页索引无关 */
+  sourcePageLabel: z.string().trim().max(32).nullable().optional(),
   changeNote: z.string().trim().max(2000).nullable().optional(),
   evidenceSource: z.string().trim().max(500).nullable().optional(),
   evidenceRef: z.string().trim().max(120).nullable().optional(),
@@ -140,7 +157,13 @@ export const thermalStandardLimitCreateSchema = z.object({
   effectiveAt: z.coerce.date().nullable().optional(),
   expiresAt: z.coerce.date().nullable().optional()
 });
-export const thermalStandardLimitUpdateSchema = thermalStandardLimitCreateSchema.partial();
+
+export const thermalStandardLimitCreateSchema = thermalStandardLimitBase.refine(
+  value => (value.applicationPart == null) === (value.buildingType == null),
+  { message: "适用部位与建筑类型必须同时填写或同时留空", path: ["applicationPart"] }
+);
+
+export const thermalStandardLimitUpdateSchema = thermalStandardLimitBase.partial();
 
 export const thermalStandardLimitDto = z.object({
   id: z.uuid(),
@@ -151,6 +174,10 @@ export const thermalStandardLimitDto = z.object({
   basisName: z.string(),
   clauseRef: z.string(),
   limitKValue: z.number(),
+  applicationPart: z.enum(["EXTERNAL_WALL", "ROOF"]).nullable(),
+  buildingType: z.enum(["RESIDENTIAL", "PUBLIC"]).nullable(),
+  limitKExclusive: z.boolean(),
+  sourcePageLabel: z.string().nullable(),
   changeNote: z.string().nullable(),
   ...evidenceDto,
   ...reviewDtoFull,
@@ -159,7 +186,9 @@ export const thermalStandardLimitDto = z.object({
 
 export const thermalStandardLimitListQuerySchema = paginationQuerySchema.extend({
   status: thermalReviewStatusSchema.optional(),
-  regionCode: z.string().trim().max(40).optional(),
+  regionCode: z.string().trim().max(64).optional(),
+  applicationPart: z.enum(["EXTERNAL_WALL", "ROOF"]).optional(),
+  buildingType: z.enum(["RESIDENTIAL", "PUBLIC"]).optional(),
   keyword: z.string().trim().max(80).optional()
 });
 
@@ -176,7 +205,9 @@ export const thermalCalcRequestSchema = z.object({
   /** 指定规则编码（缺省取最新已发布规则） */
   ruleCode: z.string().trim().min(1).max(80).optional(),
   /** AI 端必填（项目归属校验）；B 端可选 */
-  projectId: z.uuid("项目 ID 格式不正确").optional()
+  projectId: z.uuid("项目 ID 格式不正确").optional(),
+  /** 仅 REFERENCE_TABLE：附带系统验算值（与参考值对账用），不影响参考值与判定 */
+  includeVerification: z.boolean().optional()
 });
 
 /** 计算记录 DTO（快照字段为 jsonb，只读透传） */

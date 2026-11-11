@@ -21,8 +21,10 @@ import {
   clientVisibleProjectWhere,
   createProjectInTransaction,
   deleteProjectInTransaction,
+  getClientProjectScopeCounts,
   getPlatformProject,
   getVisibleProjectStatistics,
+  listClientProjects,
   listCreatedProjects,
   listPlatformProjects,
   updateProjectInTransaction,
@@ -105,18 +107,46 @@ export async function projectRoutes(app: FastifyInstance) {
 
   route.get("/client/projects", {
     preHandler: [app.authenticate],
-    schema: { tags: ["共用 / 项目"], summary: "获取我创建的项目（C 端）", querystring: clientProjectListQuerySchema }
+    schema: {
+      tags: ["共用 / 项目"],
+      summary: "获取当前用户授权范围内的项目（全部 / 公开 / 私有视图）",
+      querystring: clientProjectListQuerySchema
+    }
   }, async (request) => {
     const user = getCurrentUser(request);
-    const data = await listCreatedProjects({
+    // 不传 scope 时保持历史语义：本人创建的项目，可用 visibility 再过滤。
+    if (!request.query.scope) {
+      const data = await listCreatedProjects({
+        db: app.db,
+        ownerUserId: user.id,
+        page: request.query.page,
+        pageSize: request.query.pageSize,
+        visibility: request.query.visibility,
+        keyword: request.query.keyword
+      });
+      return ok(request, { ...data, items: data.items.map((project) => projectResponse(user, project)) });
+    }
+    const data = await listClientProjects({
       db: app.db,
-      ownerUserId: user.id,
+      user,
+      scope: request.query.scope,
       page: request.query.page,
       pageSize: request.query.pageSize,
-      visibility: request.query.visibility,
       keyword: request.query.keyword
     });
-    return ok(request, { ...data, items: data.items.map((project) => projectResponse(user, project)) });
+    return ok(request, {
+      ...data,
+      counts: await getClientProjectScopeCounts({ db: app.db, user }),
+      items: data.items.map((project) => projectResponse(user, project))
+    });
+  });
+
+  route.get("/client/projects/counts", {
+    preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.C_APP, AUTH_CLIENTS.PC_AI)],
+    schema: { tags: ["共用 / 项目"], summary: "当前用户授权范围内项目计数（全部 / 公开 / 私有）" }
+  }, async (request) => {
+    const user = getCurrentUser(request);
+    return ok(request, await getClientProjectScopeCounts({ db: app.db, user }));
   });
 
   route.patch("/client/projects/:id", {
@@ -146,7 +176,7 @@ export async function projectRoutes(app: FastifyInstance) {
     const project = await findActiveProject(app, request.params.id);
     if (!project) throw new NotFoundError("项目不存在");
     if (!canEditProject(user, project)) throw new ForbiddenError("只有项目创建者可以修改项目可见性");
-    await assertVisibleDepartmentAssignable(app.db, user, request.body.visibleDepartmentId);
+    await assertVisibleDepartmentAssignable(app.db, request.body.visibleDepartmentId);
 
     const updated = await app.db.transaction((tx) => updateProjectVisibilityInTransaction({
       db: tx,
@@ -225,12 +255,14 @@ export async function platformProjectRoutes(app: FastifyInstance) {
     }
   }, async (request) => {
     await assertPermission(request, "system:project:list");
+    const user = getCurrentUser(request);
     return ok(request, await listPlatformProjects({
       db: app.db,
       page: request.query.page,
       pageSize: request.query.pageSize,
       visibility: request.query.visibility,
-      keyword: request.query.keyword
+      keyword: request.query.keyword,
+      actor: user
     }));
   });
 
@@ -261,14 +293,16 @@ export async function platformProjectRoutes(app: FastifyInstance) {
     schema: {
       tags: ["B端 / 平台 / 项目"],
       summary: "平台删除项目",
+      description: "需要 system:project:remove，且必须对该项目有删除权（创建者或 B 端超级管理员）。列表可见不等于可删。",
       params: projectParamsSchema
     }
   }, async (request) => {
     await assertPermission(request, "system:project:remove");
     const user = getCurrentUser(request);
     const project = await findActiveProject(app, request.params.id);
-    if (!project) throw new NotFoundError("项目不存在");
-    if (!canDeleteProject(user, project)) throw new ForbiddenError("当前账号不能删除项目");
+    // 统一 404：不向无删除权的管理员确认「项目存在」，避免猜 ID 探测。
+    if (!project) throw new NotFoundError("项目不存在或无权删除");
+    if (!canDeleteProject(user, project)) throw new NotFoundError("项目不存在或无权删除");
     await app.db.transaction((tx) => deleteProjectInTransaction({
       db: tx, request, actor: user, project
     }));

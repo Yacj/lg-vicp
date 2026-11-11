@@ -9,6 +9,7 @@ import type { ObjectStorage } from "../storage/index.js";
 import {
   embedReferencePageImages,
   embedReportBranding,
+  flattenValue,
   renderTemplateHtml,
   renderTemplateWord,
   type ReportSnapshotPayload
@@ -18,6 +19,9 @@ import { reportListTitle } from "../modules/reports/report-access.js";
 import { isTerminalReportAttempt } from "./report-job-state.js";
 import { renderReportPdf, type ReportPdfOptions } from "./report-pdf.js";
 import { AppError } from "../shared/errors.js";
+import { reportCustomerContent } from "../modules/reports/report-customer-content.js";
+import { renderReferenceSchemeHtml, renderSolutionSchemeHtml } from "../modules/reports/reference-scheme-render.js";
+import { renderVicpSelectionHtml } from "../modules/selection/selection-report-html.js";
 
 interface ReportJobData {
   taskId: string;
@@ -64,7 +68,7 @@ async function createWord(title: string, content: Record<string, unknown>): Prom
     new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
     ...Object.entries(content).flatMap(([key, value]) => [
       new Paragraph({ text: key, heading: HeadingLevel.HEADING_1 }),
-      new Paragraph({ children: [new TextRun(typeof value === "string" ? value : JSON.stringify(value, null, 2))] })
+      new Paragraph({ children: [new TextRun(flattenValue(value))] })
     ]),
     new Paragraph({ text: "由蓝格 VICP 建筑节能 AI 智配系统生成，工程结论应由专业人员复核。" })
   ];
@@ -116,7 +120,23 @@ export function createReportProcessor(db: Database, storage: ObjectStorage, opti
       const sourceWarnings: string[] = [];
       const [snapshot] = await db.select().from(reportSnapshots)
         .where(eq(reportSnapshots.reportId, reportId)).limit(1);
-      if (snapshot) {
+      if (report.reportType === "vicp_selection") {
+        html = renderVicpSelectionHtml((report.contentJson ?? {}) as Record<string, unknown>);
+        title = "智能选型综合报告";
+        pdfOptions = { image: false, checkChineseFonts: true, headerText: "蓝格智配 · 智能选型", footerText: "已确认选型结果 · 历史版本不可覆盖" };
+      } else if (report.reportType === "reference_scheme") {
+        if (!snapshot) throw new AppError("REFERENCE_REPORT_SNAPSHOT_REQUIRED", "参考报告缺少已核验的资料，不能生成文件。", 400);
+        html = renderReferenceSchemeHtml(snapshot.dataJson);
+        title = "参考方案报告";
+        pdfOptions = { image: false, checkChineseFonts: true, headerText: "筑小格 · 参考方案报告", footerText: "参考资料 · 工程应用前请复核" };
+      } else if (report.reportType === "solution_scheme") {
+        // 正式方案报告：客户已确认条件，章节含逐层热工推导
+        if (!snapshot) throw new AppError("SOLUTION_REPORT_SNAPSHOT_REQUIRED", "方案报告缺少条件快照，不能生成文件。", 400);
+        html = renderSolutionSchemeHtml(snapshot.dataJson);
+        // 名称以落库的为准（客户可能改过），不再固定成同一个名字
+        title = reportListTitle(report);
+        pdfOptions = { image: false, checkChineseFonts: true, headerText: `蓝格智配 · ${title}`, footerText: "按确认条件生成 · 施工前请专业复核" };
+      } else if (snapshot) {
         const payload = structuredClone(snapshot.dataJson) as ReportSnapshotPayload;
         formal = payload.outputPolicy === "SOLUTION_PDF_V1" && Boolean(payload.documentModel && payload.solutionSnapshotId)
           && (report.reportType === "technical_scheme" || report.reportType === "project_brief");
@@ -141,7 +161,7 @@ export function createReportProcessor(db: Database, storage: ObjectStorage, opti
         pdfOptions = { image: !formal, checkChineseFonts: formal,
           headerText: payload.settings?.headerText ?? undefined, footerText: payload.settings?.footerText ?? undefined };
       } else {
-        const content = report.contentJson ?? {};
+        const content = reportCustomerContent(report.contentJson ?? {}) as Record<string, unknown>;
         title = reportListTitle(report);
         html = createReportHtml(title, content);
         word = await createWord(title, content);

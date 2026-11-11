@@ -1,3 +1,4 @@
+import { customerCandidateName } from "../../shared/customer-display.js";
 import { resolveCandidateReference, type ReferenceReadContext } from "./reference-candidate-resolver.service.js";
 import { adviceContextIsCurrent } from "./solution-advice-context.js";
 import { validateCandidateAgainstQueryState } from "../thermal/thermal-query-state.js";
@@ -8,6 +9,7 @@ import { writeSse } from "./ai-sse.js";
 import { confirmedPageProsCons } from "./confirmed-page-advice.js";
 import { hasPublishedReferenceSource } from "./published-reference-source.js";
 import { solutionSelectionSummary } from "./solution-selection-summary.js";
+import { reportNextStep } from "./report-next-step.js";
 
 export function emitSolutionAdvice(reply: FastifyReply, result: Awaited<ReturnType<typeof resolveSolutionAdvice>>) {
   if (result.referencePages.length) writeSse(reply, "reference_pages", { referencePages: result.referencePages });
@@ -25,7 +27,7 @@ export async function resolveSolutionAdvice(ctx: ReferenceReadContext) {
     return { ...empty("要客观说明产品的优势和短板，需要对应的检测、构造和使用条件。这轮还没有取得能支持这些结论的完整依据，我先不把一般材料特点当作VICP的性能。\n可以从保温效果所需厚度、适用基层、防火与固定节点、施工要求和成本逐项核对；已有热工参考值可以查，价格、寿命或竞品优劣需要各自有出处的资料。"), needsClarification: false };
   // 上一轮是只读原页、且当前没有正式候选时，必须说明“不能直接据此生成”，不能退回通用开场。
   if (ctx.taskState?.confirmedPageLookup && !ctx.taskState?.lastReferenceLookup?.candidates.length)
-    return { ...empty("刚才显示的是已确认原页的只读参考，不是可确认的正式候选，因此不能直接基于它生成方案或报告。要用这一页，需要先把对应档位导入正式参考行并完成发布；也可以按基层/厚度重新查正式候选。"), needsClarification: false };
+    return { ...empty(reportNextStep(null, { formalCount: 0, hasReadOnlyReferences: true })), needsClarification: false };
   if (ctx.domainDecision?.semantic?.reference.scope === "NONE")
     return { ...empty("可以先从现场基层材料和厚度开始选参考构造。我可以帮你查已发布资料中的保温厚度、热工参数和来源，再一起核对防火、固定及节点要求。可以补充基层条件，或指定希望先看的资料；项目适用标准还要单独核验，参考选型本身不代表已经达标。"), needsClarification: false };
   const context = ctx.taskState?.adviceBusinessContext;
@@ -66,7 +68,7 @@ export async function resolveSolutionAdvice(ctx: ReferenceReadContext) {
     const lowestK = sameSystem && thicknesses.length === 1 ? Math.min(...candidates.map(candidate => candidate.kValue!)) : undefined;
     const answer = ["按已确认图集构造列出可核验的优点与局限：", ...candidates.map(candidate => {
       const page = resolved.pages.find(page => page.page.pageId === candidate.sourcePageId);
-      return `- **${candidate.schemeCode ?? candidate.constructionCode}**：${candidate.substrateMaterial} ${candidate.substrateThickness}mm基层，保温板 ${candidate.thicknessMm}mm，K=${candidate.kValue}。`
+      return `- **${customerCandidateName(candidate)}**：${candidate.substrateMaterial} ${candidate.substrateThickness}mm基层，保温板 ${candidate.thicknessMm}mm，K=${candidate.kValue}。`
         + `优点：已有该基层与厚度的${page ? "确认档位及原页" : "已发布参考行"}，可对照既有墙体${candidate.kValue === lowestK ? "；在本次同体系同板厚的条目中K最低" : ""}。`
         + `局限：只适用于此处列明的完整构造；现场基层或厚度不同须重新核对。来源：${sourceFor(candidate)}。`;
     }), "这是图集构造比较，不能为了较小K值替换实际墙体基层。当前来源未给出可核验的价格、寿命、防火及施工难度对照，不据此作这些优劣判断，也未确认方案或生成报告。"].join("\n\n");
@@ -76,7 +78,7 @@ export async function resolveSolutionAdvice(ctx: ReferenceReadContext) {
     "先核对实际基层材料和厚度，再择一采用对应构造："];
   const offsets = new Map<string, number>();
   for (const candidate of candidates) {
-    texts.push(`- ${candidate.substrateThickness}mm ${candidate.substrateMaterial}基层：${!sameSystem && candidate.systemName ? `在 ${candidate.systemName} 中` : ""}参考 ${candidate.schemeCode ?? candidate.constructionCode} 构造${thicknesses.length > 1 ? `，保温板 ${candidate.thicknessMm}mm` : ""}。依据：${sourceFor(candidate)}。`);
+    texts.push(`- ${candidate.substrateThickness}mm ${candidate.substrateMaterial}基层：${!sameSystem && candidate.systemName ? `在 ${candidate.systemName} 中` : ""}参考 ${customerCandidateName(candidate)} 构造${thicknesses.length > 1 ? `，保温板 ${candidate.thicknessMm}mm` : ""}。依据：${sourceFor(candidate)}。`);
     offsets.set(candidate.id, texts.join("\n\n").length);
   }
   texts.push("基层材料通常由结构条件决定，不能为了较小的 K 值随意替换。若现场基层与上述材料或厚度不一致，先重新核对对应构造，避免套用另一基层的参数。",

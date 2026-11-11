@@ -79,7 +79,7 @@ describe("跨页结构化热工参考数据", () => {
     ]);
     const resolved = resolveConfirmedReferenceAnswer(result.answer!, result.pages);
     expect(resolved.text).toContain("共 4 条、4 种基层，当前展示 4 条");
-    expect(resolved.text).toContain("整构造传热阻（源文符号待核） **4.040 (m²·K)/W**"); expect(resolved.text).not.toContain("R₀=");
+    expect(resolved.text).toContain("传热阻 **4.040 (m²·K)/W**"); expect(resolved.text).not.toContain("R₀=");
     expect(resolved.text).not.toContain("0.999"); expect(resolved.text).not.toContain("[[KP:");
     expect(resolved.pages.map(page => [page.page.pageLabel, page.matches.length])).toEqual([["5", 2], ["6", 2]]);
     for (const candidate of result.solutionCandidates!) {

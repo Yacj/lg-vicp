@@ -1,4 +1,4 @@
-import { messageChronology } from "./message-chronology.js";
+import { messageChronology, notHidden } from "./message-chronology.js";
 /**
  * 统一 AI 上下文组装：所有正式生成入口共用。
  * 组装顺序：平台硬规则 → 执行规范 → 全局回答规则 → Answer Contract → 业务 Prompt → 权限范围 →
@@ -29,6 +29,7 @@ import { formatProjectMemoryContext, listInjectableProjectMemories } from "./ai-
 import { formatConversationStateContext } from "./ai-conversation-state.service.js";
 import { formatConversationTaskContext, parseConversationTaskState } from "./conversation-task.js";
 import { wrapContextForReasoning } from "../../shared/ai-response-policy.js";
+import type { AuthUser } from "../../shared/auth-user.js";
 import type { AnswerContract } from "../../shared/ai-answer-contract.js";
 import type { SceneRuntime } from "./ai-runtime.service.js";
 import { getAiTaskRuntimePolicy } from "../ai-config/ai-task-runtime-policy.js";
@@ -48,6 +49,8 @@ export interface HistoricalAttachmentContext {
 export interface BuildAiContextInput {
   app: FastifyInstance;
   conversation: ConversationRow;
+  /** 当前会话用户：项目记忆等私有资料按内容所有权过滤，不因项目可见性放开。 */
+  user?: AuthUser | null;
   currentMessage: string;
   runtime: SceneRuntime;
   projectContext?: string | null;
@@ -160,7 +163,7 @@ export async function buildAiContext(input: BuildAiContextInput): Promise<BuiltA
     .where(eq(aiConversationStates.conversationId, input.conversation.id))
     .limit(1);
   const memories = input.conversation.projectId
-    ? await listInjectableProjectMemories(input.app, input.conversation.projectId)
+    ? await listInjectableProjectMemories(input.app, input.conversation.projectId, { user: input.user ?? null })
     : [];
   const attachments = await loadHistoricalAttachmentContext(input.app, input.conversation.id, excludeIds);
 
@@ -207,6 +210,7 @@ export async function buildAiContext(input: BuildAiContextInput): Promise<BuiltA
   }).from(aiMessages).where(and(
     eq(aiMessages.conversationId, input.conversation.id),
     inArray(aiMessages.status, ["COMPLETED", "STOPPED"]),
+    notHidden(),
     excludeIds.length > 0 ? notInArray(aiMessages.id, excludeIds) : undefined
   )).orderBy(...messageChronology("DESC")).limit(200);
 

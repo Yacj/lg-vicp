@@ -1,9 +1,13 @@
+import { disableReportShareLinks, listOwnReportShareLinks } from "./report-share-links.js";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { and, asc, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { env } from "../../config/env.js";
-import { aiConversations, aiMessages, asyncTasks, files, projects, reportArtifacts, reports, reportSources, reportSnapshots } from "../../db/schema.js";
+import { aiConversations, aiMessages, asyncTasks, files, projects, reportArtifacts, reports, reportSources, reportSnapshots, users } from "../../db/schema.js";
+import { customerName } from "../../shared/customer-display.js";
+import { reportCustomerContent } from "./report-customer-content.js";
+import { reportContentSummary } from "./report-list.service.js";
 import { QUEUE_NAMES } from "../../queues/queues.js";
 import { AUDIT_ACTIONS } from "../../shared/constants.js";
 import { getCurrentUser } from "../../shared/current-user.js";
@@ -30,6 +34,8 @@ import {
   resolveReportType
 } from "./report-types.js";
 import { publicReportTypeDto } from "./report-settings.schemas.js";
+import { buildSolutionReportTitle, normalizeSolutionReportTitle, SOLUTION_REPORT_TITLE_MAX } from "./solution-report-title.js";
+import { suggestSolutionReportTitle } from "./solution-report-title.service.js";
 
 const createReportBodySchema = z.object({
   projectId: z.uuid("项目 ID 格式不正确").nullable().optional(),
@@ -37,7 +43,9 @@ const createReportBodySchema = z.object({
   solutionSnapshotId: z.uuid("方案快照 ID 格式不正确").optional(),
   reportType: generatableReportTypeSchema,
   contentJson: z.record(z.string(), z.unknown()).default({}),
-  sourceMessageIds: z.array(z.uuid("AI 回答 ID 格式不正确")).max(20, "一次最多选择 20 条 AI 回答").optional()
+  sourceMessageIds: z.array(z.uuid("AI 回答 ID 格式不正确")).max(20, "一次最多选择 20 条 AI 回答").optional(),
+  /** 客户可改的报告名称；不传则按「项目/城市 + 部位 + 体系」规则生成。 */
+  title: z.string().trim().min(1, "报告名称不能为空").max(SOLUTION_REPORT_TITLE_MAX, `报告名称最多 ${SOLUTION_REPORT_TITLE_MAX} 个字`).optional()
 });
 const reportParamsSchema = z.object({ id: z.uuid("报告 ID 格式不正确") });
 const myReportsQuerySchema = paginationQuerySchema.extend({
@@ -64,6 +72,22 @@ function uniqueIds(ids: string[] | undefined) {
 
 export async function reportRoutes(app: FastifyInstance) {
   const route = app.withTypeProvider<ZodTypeProvider>();
+
+  /**
+   * 报告名称建议：生成前给客户看一眼默认叫什么，客户可以改。
+   * 规则只写在后端一份（solution-report-title.ts），前端不重复实现。
+   */
+  route.get("/reports/solution-title", {
+    preHandler: [app.authenticate],
+    schema: {
+      tags: ["共用 / 报告"],
+      summary: "按规则生成方案报告名称（供客户修改）",
+      querystring: z.object({ conversationId: z.uuid("AI 会话 ID 格式不正确") })
+    }
+  }, async (request) => {
+    const user = getCurrentUser(request);
+    return ok(request, await suggestSolutionReportTitle(app, user, request.query.conversationId));
+  });
 
   route.get("/reports/types", {
     preHandler: [app.authenticate],
@@ -149,6 +173,7 @@ export async function reportRoutes(app: FastifyInstance) {
         reportType: typeDef.code,
         projectId,
         conversationId: request.body.conversationId ?? null,
+        title: normalizeSolutionReportTitle(request.body.title) || null,
         solutionSnapshotId: request.body.solutionSnapshotId,
         solutionAuthorization: conversation ? { reportAuthorization: { userId: user.id, conversationId: conversation.id } } : undefined
       });
@@ -203,7 +228,9 @@ export async function reportRoutes(app: FastifyInstance) {
         projectId,
         conversationId: request.body.conversationId ?? orderedSources[0]?.conversation.id,
         reportType: request.body.reportType,
-        contentJson,
+        contentJson: normalizeSolutionReportTitle(request.body.title)
+          ? { ...contentJson, title: normalizeSolutionReportTitle(request.body.title) }
+          : contentJson,
         status: "QUEUED",
         createdById: user.id
       }).returning();
@@ -272,21 +299,32 @@ export async function reportRoutes(app: FastifyInstance) {
     const row = await getReportWithProject(app, request.params.id);
     if (!row || !canViewReport(user, row.report, row.project)) throw new NotFoundError("报告不存在或无权查看");
     const isManager = canManageReport(user, row.report, row.project);
+    // 非管理者只能看已显式发布的报告；未发布草稿不因项目可见性而暴露。
     if (!isManager && !row.report.publishedAt) throw new NotFoundError("报告尚未发布");
-    const artifacts = await app.db.select({ type: reportArtifacts.type }).from(reportArtifacts)
+    const artifacts = await app.db.select({ id: reportArtifacts.id, reportId: reportArtifacts.reportId,
+      type: reportArtifacts.type, createdAt: reportArtifacts.createdAt,
+      file: { id: files.id, originalName: files.originalName, mimeType: files.mimeType, sizeBytes: files.sizeBytes, status: files.status } }).from(reportArtifacts)
       .innerJoin(files, eq(files.id, reportArtifacts.fileId))
       .where(and(eq(reportArtifacts.reportId, row.report.id), eq(files.status, "READY"), isNull(files.deletedAt)));
     const sources = await app.db.select().from(reportSources)
       .where(eq(reportSources.reportId, row.report.id))
       .orderBy(asc(reportSources.sortOrder));
     const [snapshot] = await app.db.select().from(reportSnapshots).where(eq(reportSnapshots.reportId, row.report.id)).limit(1);
+    const [creator] = await app.db.select({ name: users.displayName }).from(users).where(eq(users.id, row.report.createdById)).limit(1);
     const [task] = await app.db.select().from(asyncTasks).where(and(eq(asyncTasks.businessType, "report"),
       eq(asyncTasks.businessId, row.report.id))).orderBy(desc(asyncTasks.createdAt)).limit(1);
     return ok(request, {
       report: row.report,
+      creator: { name: customerName(snapshot?.dataJson.generatedByName, customerName(creator?.name, "未记录姓名")) },
+      displayContent: snapshot?.dataJson.documentModel
+        ? { "内容摘要": reportContentSummary(row.report.contentJson, snapshot.dataJson) }
+        : reportCustomerContent(row.report.contentJson),
       project: row.project ? { id: row.project.id, name: row.project.name } : null,
       sources,
-      solutionSnapshotId: snapshot?.dataJson.solutionSnapshotId ?? null,
+      artifacts,
+      shareLinks: await listOwnReportShareLinks(app, user.id, row.report.id, artifacts.map(item => item.id)),
+      // 冻结快照含候选/计算/企业配置原始资料，只对管理者暴露。
+      solutionSnapshotId: isManager ? (snapshot?.dataJson.solutionSnapshotId ?? null) : null,
       task: task ? { id: task.id, status: task.status, progress: task.progress, errorMessage: task.errorMessage } : null,
       availableFormats: artifacts.map((item) => item.type)
     });
@@ -309,8 +347,12 @@ export async function reportRoutes(app: FastifyInstance) {
     const [project] = await app.db.select().from(projects).where(and(
       eq(projects.id, request.body.projectId), isNull(projects.deletedAt)
     )).limit(1);
-    if (!project || !canManageProject(user, project)) {
-      throw new NotFoundError("项目不存在或无权关联");
+    if (!project) {
+      throw new NotFoundError("项目不存在或已删除");
+    }
+    if (!canManageProject(user, project)) {
+      // 以前笼统说「项目不存在或无权关联」，客户不知道是自己没权限还是项目没了
+      throw new ForbiddenError("只有该项目的创建人可以关联报告；如需关联，请让项目创建人操作");
     }
     const updated = await app.db.transaction(async (tx) => {
       const [report] = await tx.update(reports)
@@ -431,6 +473,15 @@ export async function reportRoutes(app: FastifyInstance) {
     await app.db.transaction(async (tx) => {
       await tx.update(reports).set({ deletedAt: new Date(), publishedAt: null, updatedAt: new Date() })
         .where(eq(reports.id, row.report.id));
+      const artifacts = await tx.select({ id: reportArtifacts.id }).from(reportArtifacts)
+        .where(eq(reportArtifacts.reportId, row.report.id));
+      const disabledShares = await disableReportShareLinks(tx, row.report.id, artifacts.map((item) => item.id));
+      for (const share of disabledShares) {
+        await writeAuditLog({
+          db: tx, request, actor: user, projectId: share.projectId ?? undefined,
+          action: AUDIT_ACTIONS.SHARE_LINK_DISABLED, targetType: "share_link", targetId: share.id
+        });
+      }
       await writeAuditLog({
         db: tx, request, actor: user, projectId: row.report.projectId ?? undefined,
         action: AUDIT_ACTIONS.REPORT_DELETED, targetType: "report", targetId: row.report.id,

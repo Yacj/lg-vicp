@@ -45,7 +45,8 @@ const summaryOutputSchema = z.object({
 
 export const CONVERSATION_SUMMARY_SYSTEM_PROMPT = `你是会话状态整理器。根据旧摘要和新增消息，产出新的滚动摘要。
 必须保留：用户目标、用户明确给出的项目条件、用户明确选择或否决、已完成的查询与计算、关键来源、待确认条件。
-禁止只写“讨论了某问题”这类空泛描述。不要复制完整聊天记录。使用中文。`;
+禁止只写“讨论了某问题”这类空泛描述。不要复制完整聊天记录。使用中文。
+只输出JSON，结构为：${JSON.stringify(z.toJSONSchema(summaryOutputSchema))}。`;
 
 export function shouldUpdateConversationSummary(input: {
   unsummarizedCount: number;
@@ -157,7 +158,7 @@ export async function updateConversationSummary(
   const runtime = await resolveSceneRuntime(app.db, conversation.scene, "OFF");
   const result = await generateObject({
     model: runtime.primary.languageModel,
-    schema: summaryOutputSchema,
+    output: "no-schema",
     system: CONVERSATION_SUMMARY_SYSTEM_PROMPT,
     prompt: [
       existing?.summary ? `旧摘要：\n${existing.summary}` : "尚无旧摘要。",
@@ -171,14 +172,16 @@ export async function updateConversationSummary(
     abortSignal: AbortSignal.timeout(languageModelCallOptions("SUMMARY").timeout)
   });
 
+  const summary = summaryOutputSchema.parse(result.object);
+
   const lastMessage = unsummarized[unsummarized.length - 1]!;
   const nextVersion = (existing?.version ?? 0) + 1;
   const values = {
-    summary: result.object.summary,
-    activeGoal: result.object.activeGoal,
-    confirmedFactsJson: result.object.confirmedFacts,
-    openQuestionsJson: result.object.openQuestions,
-    importantReferencesJson: result.object.importantReferences,
+    summary: summary.summary,
+    activeGoal: summary.activeGoal,
+    confirmedFactsJson: summary.confirmedFacts,
+    openQuestionsJson: summary.openQuestions,
+    importantReferencesJson: summary.importantReferences,
     lastSummarizedMessageId: lastMessage.id,
     version: nextVersion,
     updatedAt: new Date()
@@ -195,11 +198,11 @@ export async function updateConversationSummary(
   }
 
   return {
-    summary: result.object.summary,
-    activeGoal: result.object.activeGoal,
-    confirmedFacts: result.object.confirmedFacts,
-    openQuestions: result.object.openQuestions,
-    importantReferences: result.object.importantReferences,
+    summary: summary.summary,
+    activeGoal: summary.activeGoal,
+    confirmedFacts: summary.confirmedFacts,
+    openQuestions: summary.openQuestions,
+    importantReferences: summary.importantReferences,
     lastSummarizedMessageId: lastMessage.id,
     version: nextVersion
   };

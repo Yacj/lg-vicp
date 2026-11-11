@@ -211,6 +211,8 @@ export const productSpecDto = z.object({
   id: z.uuid(),
   seriesId: z.string().uuid(),
   specCode: z.string(),
+  /** 产品系列中文名（仅已发布列表接口返回；管理端列表不带此字段） */
+  seriesName: z.string().nullable().optional(),
   version: z.number(),
   specClass: mdSpecClassSchema.nullable(),
   thicknessMm: z.number(),

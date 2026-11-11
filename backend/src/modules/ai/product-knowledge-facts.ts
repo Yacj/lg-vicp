@@ -5,7 +5,7 @@ import type { KnowledgePageRenderModel } from "../../shared/knowledge-page-rende
 import { readableRenderModel } from "../../shared/readable-page-render.js";
 import { confirmedPageSourceAudit } from "../../shared/confirmed-page-source-audit.js";
 import { visiblePageLabel } from "../../shared/page-label.js";
-import { normalizeEntityText } from "../thermal/thermal-query-state.js";
+import { normalizeEntityText, normalizeSystemFamily } from "../thermal/thermal-query-state.js";
 import { resolveQueryEntities, type QueryEntity } from "../thermal/thermal-entity-resolver.js";
 import { isReferencePageConsumable } from "./reference-page-access.js";
 import type { ReferenceReadContext } from "./reference-candidate-resolver.service.js";
@@ -15,6 +15,8 @@ export interface ProductKnowledgeSource {
   documentId: string; versionId: string; pageId: string; pageLabel: string | null; title: string;
   revision: string; constructionId: string; layerId: string; constructionName: string;
   specClass?: "I" | "II" | "III";
+  applicationPart?: "EXTERNAL_WALL" | "ROOF";
+  systemName?: string;
   issues?: string[];
 }
 export interface ProductKnowledgeAttribute {
@@ -42,7 +44,7 @@ export function projectKnowledgeProducts(model: KnowledgePageRenderModel, source
   return model.constructions.flatMap(construction => construction.layers.filter(layer => layer.variable === true).map(layer => {
     const origin = { ...source, constructionId: construction.constructionId, layerId: layer.layerId,
       constructionName: construction.constructionCode ?? construction.systemName ?? model.pageTitle ?? "原表构造",
-      specClass: construction.specClass ?? undefined };
+      specClass: construction.specClass ?? undefined, applicationPart: construction.applicationPart ?? undefined, systemName: construction.systemName ?? undefined };
     const attributes: ProductKnowledgeAttribute[] = [];
     if (layer.lambda != null && Number.isFinite(layer.lambda) && layer.lambda > 0)
       attributes.push({ key: "LAMBDA", value: layer.lambda, unit: "W/(m·K)", scope: "MATERIAL_LAYER", source: origin });
@@ -55,7 +57,7 @@ export function projectKnowledgeProducts(model: KnowledgePageRenderModel, source
   }));
 }
 
-export async function readProductKnowledgeItems(ctx: ReferenceReadContext, entityText?: string | null) {
+export async function readProductKnowledgeItems(ctx: ReferenceReadContext, entityText?: string | null, includeNamedVariants = false) {
   const rows = await ctx.app.db.select({ page: knowledgePages, document: knowledgeDocuments, version: knowledgeDocumentVersions })
     .from(knowledgePages).innerJoin(knowledgeDocuments, eq(knowledgeDocuments.id, knowledgePages.documentId))
     .innerJoin(knowledgeDocumentVersions, and(eq(knowledgeDocumentVersions.id, knowledgePages.versionId),
@@ -80,7 +82,7 @@ export async function readProductKnowledgeItems(ctx: ReferenceReadContext, entit
   const q = entityText ? normalizeEntityText(entityText) : "";
   const specEntities: QueryEntity[] = ["I", "II", "III"].map(value => ({ field: "specClass", value, names: [`${value}型`] }));
   const spec = resolveQueryEntities(entityText ?? "", {}, specEntities).specClass;
-  const exactName = q && items.some(item => normalizeEntityText(item.name) === q);
+  const exactName = q && !includeNamedVariants && items.some(item => normalizeEntityText(item.name) === q);
   // 仅检索原文名称线索；不把子串命中升级为正式产品身份或别名映射。
   return items.filter(item => (!q || (exactName ? normalizeEntityText(item.name) === q : normalizeEntityText(item.name).includes(q)))
     && (!spec || (item.sources[0]?.specClass ?? resolveQueryEntities(item.name, {}, specEntities).specClass) === spec));
@@ -96,4 +98,9 @@ export function groupProductKnowledgeItems(items: readonly ProductKnowledgeItem[
     else groups.set(key, structuredClone(item));
   }
   return [...groups.values()];
+}
+/** 名称建议的词汇来自当前有权确认页；派生族名只作文字检索，不能签发正式ID。 */
+export function knowledgeNameVocabulary(items: readonly ProductKnowledgeItem[]) {
+  return [...new Set(items.flatMap(item => [item.name, ...item.sources.flatMap(source => source.systemName
+    ? [source.systemName, normalizeSystemFamily(source.systemName)] : [])]).filter(name => name.length >= 2))];
 }

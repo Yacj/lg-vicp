@@ -1,0 +1,15 @@
+{
+  "pages": 6,
+  "visualReview": "全部6页检查通过；总热阻下标已修正，无缺字、重叠或截断。",
+  "originalQuestionsPreserved": 14,
+  "scenarioCount": 5,
+  "companyIntroductionExtra": true,
+  "pdfBusinessFlow": "真实H5按钮查询/选择/Final/Confirm/Snapshot/PDF/预览通过；正文参数与冻结方案一致。",
+  "businessReportId": "84ba4231-9ff9-4092-8ee6-73f2b3635cc0",
+  "accessChecks": "3项跨用户业务404拒绝",
+  "scope": "仅主PDF流程本次补测；其他脚本选自既有通过记录。线上本次仅部署及健康核验，非重新执行五套生产会话。",
+  "excludedFailure": "DEMO_A泛化澄清保留，不纳入演示脚本。",
+  "wordStatus": "缺少Word渲染器，临时组件提取被自动审批以策略阻止拒绝，无更具体理由；未交付未验证Word。",
+  "pdfSha256": "e2130ce12eb8868ba6794322d56e817d4df3d8717f1d0bb587a9d6091a0ef7e0",
+  "markdownSha256": "ad8c0f3dd60203e7598f49fee1f489a3f352142378d21deae4b461058dfc0923"
+}

@@ -1,5 +1,7 @@
 # 后端架构
 
+2026-10-27 全量发布：以用户指定主工作区为源，对已上线代码、全部新增模块/接口、迁移与端权限做清单核对；完整 dist 哈希不等于其他工作树功能已纳入。必要迁移先隔离验证再备份执行，权限菜单定向同步，通用 seed 不用于改写线上模型/Prompt/工程参数。文件引用 UUID 集合使用参数化 ARRAY，趋势按选择列别名分组，避免同值时区参数在 SELECT/GROUP BY 中产生不同表达式。过程失败与最终验证见 docs/deploy/backend-release-2026-10-27-full.md。
+
 2026-10-16 用户确认：实际开发、隔离验收及生产均只使用阿里云OSS，没有MinIO服务。测试入口必须检查STORAGE_PROVIDER=oss并隔离对象前缀，不能把旧示例配置造成的MinIO连接失败当作OSS故障；密钥仅本机.env保存，不入交付证据。
 
 PM2报告部署（2026-10-14）：数据库步骤/重载前真实中文PDF自检；默认检查复用，显式安装只支持白名单Linux（含线上Alibaba Cloud Linux3/x64，RPM只查缺失项后DNF安装）。使用锁文件对应CLI/国内镜像/固定缓存；路径核验记录传给Worker，显式.env优先，不改.env/软件源。失败恢复dist且不执行后续数据库/PM2；pnpm11需pnpm run deploy调用仓库脚本。本次用户授权线上发布成功且未跑测试，见docs/reports/pm2-report-runtime-2026-10-14.md。

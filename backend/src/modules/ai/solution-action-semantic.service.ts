@@ -17,6 +17,7 @@ const REFERENCE_BINDING_PROMPT = [
   "本轮可以同时要求采用方案和解释参数。independentReadFields是Backend已识别的独立阅读任务；其指标口径、解释方式或文案内容不属于候选身份条件，不得记入本次unresolved。references只回答操作指向谁，解释任务由另一流程处理。若用户用未提供的价格、性能或新筛选条件来限定所选对象，仍须完整保留在unresolved，不能因当前只有一套就忽略。",
   `仅输出JSON，合同：${JSON.stringify(z.toJSONSchema(referenceBindingSchema))}`,
   "CURRENT_REFERENCE表示用户指当前这套，Backend依据currentReferencePositions及授权池唯一绑定。不要把需要Backend绑定身份记入unresolved；有多个对象时保留原指代，由Backend澄清。CANDIDATE_LABEL的value只能复制pool已有名称；CONSTRUCTION_CODE仅用户逐字写出编码时可用。严禁补任何ID。",
+  "publication说明Backend已发布给当前会话的记录用途：FORMAL_SOLUTION_CANDIDATE是通过候选准入的方案，CHAT_ONLY是仅供核对的资料。用户按这一资格区分对象时可据此引用；不能把后台已知的候选资格当成未知性能条件。它不代表施工资料全部齐备、适用于任何部位或规范达标，也不替代执行前的来源和版本重验。资料未提供的价格、防火、施工性能等限定仍须保留歧义。",
   "POSITION、THICKNESS的数值必须来自当前原话；CURRENT_POOL仅明确要这些全部候选。references只放操作对象；comparisonReferences只放明确纳入正式备选/比较候选的记录，对话核对资料放readOnlyReferences。",
   "每个操作对象只提交一个引用，不把同一对象的指代和厚度重复列为多个对象。用户明确板厚且可据此引用时用THICKNESS；未重说身份时用CURRENT_REFERENCE。POSITION仅适用于原话明确说出的序号，不得根据pool位置推导序号。",
   "unresolved仅保留无法解释的指代或资料不支持的属性条件，例如价格/未提供的性能；不能靠唯一候选忽略这些条件。否定、引用、旧列表及范围必须保留，不猜。每项evidence逐字取当前原话。"
@@ -66,7 +67,7 @@ export async function parseSolutionAction(ctx: Context, message: string, state: 
         readOnlyCatalog: initialReadOnly?.references.map(item => ({ label: item.label, thicknessMm: item.thicknessMm, usage: "CHAT_ONLY" })),
         currentReferencePositions: state.poolCandidateIds.flatMap((id, index) => ctx.domainDecision?.referenceFocusIds?.includes(id) ? [index + 1] : []),
         pool: state.poolCandidateIds.map((id, index) => { const item = state.candidates.find(item => item.candidate.candidateId === id)!;
-          return { position: index + 1, label: item.candidate.schemeName,
+          return { position: index + 1, label: item.candidate.schemeName, publication: "FORMAL_SOLUTION_CANDIDATE",
             constructionCode: item.candidate.constructionCode && message.includes(item.candidate.constructionCode) ? item.candidate.constructionCode : undefined, thicknessMm: item.candidate.thicknessMm,
             selected: state.selectedCandidateIds.includes(id), conflict: item.status === "CONFLICT" }; }),
         selected: state.candidates.filter(item => state.selectedCandidateIds.includes(item.candidate.candidateId)).map(item => ({

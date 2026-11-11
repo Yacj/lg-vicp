@@ -1,3 +1,6 @@
+import { canReadSubject, verifyProductSubject, subjectProductQuery } from "./product-subject-context.js";
+import { filterKnowledgeThickness } from "./product-thickness-filter.js";
+import { matchesSpecThickness } from "./product-parameter-query.js";
 import { and, asc, eq, ilike, inArray, isNull, or } from "drizzle-orm";
 import { catalogProducts, knowledgeAliases, knowledgeDocuments, knowledgeDocumentVersions, knowledgePages, productKnowledgeLinks, productSpecs } from "../../db/schema.js";
 import { publishedReferenceConditions } from "../construction/construction-structure.service.js";
@@ -17,14 +20,33 @@ import { readReferenceFactHistory } from "./reference-fact-history.js";
 import { applyDomainPolicy } from "./ai-domain-policy.js";
 import { approvedCatalogAliases, suggestCatalogNames } from "../products/product-identity-approvals.js";
 import { readConsumableReferencePages, toReferencePageBlock } from "./ai-reference-pages.service.js";
+import { suggestConsultationNames } from "./consultation-name.js";
+import { guidancePreferenceText, guidanceQuestion } from "./consultation-guidance.js";
+import { requestedSpecClasses } from "./ai-knowledge-load.js";
 export interface ProductSearchInput { keyword?: string; productType?: string; specClass?: "I"|"II"|"III"; productIds?: string[]; limit?: number }
 
 /** 正式产品SEARCH/READ共用来源，只返回ACTIVE目录及已发布规格/当前有权资料。 */
 export async function searchProductCatalog(ctx: ReferenceReadContext, input: ProductSearchInput = {}) {
   const conversation = await assertSolutionAccess(ctx.app.db,ctx.user,ctx.conversation.id);
   if (conversation.projectId !== ctx.conversation.projectId) throw new Error("会话项目已变化");
+  let scopeEvidence = ctx.userMessage ?? "";
+  if (ctx.domainDecision?.productContextMessageId) {
+    const previous = previousProductQueryContext(await readReferenceFactHistory(ctx.app, ctx.conversation.id), ctx.conversation);
+    if (!previous || previous.messageId !== ctx.domainDecision.productContextMessageId || !ctx.domainDecision.semantic
+      || applyDomainPolicy(scopeEvidence, ctx.domainDecision.semantic, ctx.taskState, { productQuery: previous.query }).intent === "CLARIFY")
+      throw new Error("上次产品读取目标已失效，请重新说明产品名称");
+    scopeEvidence += `\n${previous.query.entityText ?? ""}`;
+  }
+  if (ctx.domainDecision?.productSubjectContext) {
+    const subject = await verifyProductSubject(ctx, ctx.domainDecision.productSubjectContext);
+    const sem = ctx.domainDecision.semantic;
+    if (!sem || !canReadSubject(sem) || sem.productQuery?.entityText !== subject.text
+      || applyDomainPolicy(ctx.userMessage ?? "", sem, ctx.taskState, { productQuery: subjectProductQuery(subject, sem.productQuery.granularity) }).intent === "CLARIFY")
+      throw new Error("上次提到的产品范围已变化，请重新核对产品名称");
+    scopeEvidence += `\n${subject.text}`;
+  }
   for (const word of [input.keyword,input.productType].filter((item):item is string=>!!item))
-    if (!normalizeEntityText(ctx.userMessage??"").includes(normalizeEntityText(word))) throw new Error("产品搜索条件须来自本轮用户原话");
+    if (!normalizeEntityText(scopeEvidence).includes(normalizeEntityText(word))) throw new Error("产品搜索条件须来自本轮用户原话或本人的有效产品目标");
   if (input.specClass && resolveQueryEntities(ctx.userMessage??"",{},[{field:"specClass",value:input.specClass,names:[input.specClass,`${input.specClass}型`]}]).specClass !== input.specClass)
     throw new Error("产品型号须来自本轮用户原话");
   const limit=Math.min(Math.max(input.limit??12,1),24);
@@ -115,12 +137,19 @@ export async function resolveProductConsultation(ctx: ReferenceReadContext) {
       || applyDomainPolicy(ctx.userMessage ?? "", ctx.domainDecision.semantic, ctx.taskState, { productQuery: productContext.query }).intent === "CLARIFY")
       throw new Error("上次产品读取目标已失效，请重新说明产品名称");
   }
+  const subject = ctx.domainDecision?.productSubjectContext ? await verifyProductSubject(ctx, ctx.domainDecision.productSubjectContext) : undefined;
+  if (subject) {
+    const sem = ctx.domainDecision?.semantic;
+    if (!sem || !canReadSubject(sem) || sem.productQuery?.entityText !== subject.text
+      || applyDomainPolicy(ctx.userMessage ?? "", sem, ctx.taskState, { productQuery: subjectProductQuery(subject, sem.productQuery.granularity) }).intent === "CLARIFY")
+      throw new Error("上次提到的产品范围已变化，请重新核对产品名称");
+  }
   const index=await ctx.app.db.select().from(catalogProducts).where(eq(catalogProducts.status,"ACTIVE")).orderBy(asc(catalogProducts.sortOrder),asc(catalogProducts.id)).limit(501);
   const configuredAliases=await ctx.app.db.select({term:knowledgeAliases.term,alias:knowledgeAliases.alias}).from(knowledgeAliases).where(and(eq(knowledgeAliases.enabled,true),eq(knowledgeAliases.scope,"GLOBAL")));
   const aliases=[...configuredAliases,...approvedCatalogAliases(index)];
   const productQuery=ctx.domainDecision?.semantic?.productQuery;
   const continuation = ctx.domainDecision?.semantic?.productContinuation;
-  const lookupText = ctx.domainDecision?.productContextMessageId ? productQuery?.entityText ?? ctx.userMessage ?? "" : ctx.userMessage ?? "";
+  const lookupText = (ctx.domainDecision?.productContextMessageId || subject) ? productQuery?.entityText ?? ctx.userMessage ?? "" : ctx.userMessage ?? "";
   const text=normalizeEntityText(lookupText);
   const named=index.filter(item=>[item.name,...aliases.filter(alias=>normalizeEntityText(alias.term)===normalizeEntityText(item.name)).map(alias=>alias.alias)]
     .some(name=>productQuery?.scope === "IDENTITY" ? normalizeEntityText(name)===normalizeEntityText(productQuery.entityText??"")
@@ -138,23 +167,60 @@ export async function resolveProductConsultation(ctx: ReferenceReadContext) {
   const suggestion = previousProductNameSuggestion(history, ctx.conversation);
   const suggested = suggestion ? index.filter(item => item.name === suggestion.name) : [];
   const accepted = !named.length && isAffirmativeReply(normalizeEntityText(ctx.userMessage ?? "")) && suggested.length === 1 ? suggested[0] : undefined;
+  const acceptedKnowledgeName = !named.length && !accepted && suggestion && isAffirmativeReply(ctx.userMessage ?? "") ? suggestion.name : undefined;
   const effectiveNamed = accepted ? [accepted] : named;
   const unresolvedIdentity = ambiguous || unknownIdentity || unknownCategory;
   let data=unresolvedIdentity && !accepted ? {products:[],sources:[],hasMore:false} : await searchProductCatalog(ctx,{productIds:effectiveNamed.length?effectiveNamed.map(item=>item.id):undefined,
     productType:types[0],specClass,limit:12});
   let needsClarification=unresolvedIdentity && !accepted;
-  const suggestions = unknownIdentity && !accepted && productQuery?.entityText ? suggestCatalogNames(productQuery.entityText,index,aliases) : [];
+  let suggestions = unknownIdentity && !accepted && productQuery?.entityText ? suggestCatalogNames(productQuery.entityText,index,aliases) : [];
   // 目录只作 SKU 补充；产品/系列介绍必须同时读已确认知识库的构造系统与产品层名称。
   const knowledge = await readProductKnowledgeFamilies(ctx, productQuery?.entityText ?? text)
     .catch(() => ({ families: [], sources: [], pageCount: 0 }));
-  const knowledgeEntity = accepted?.name ?? productQuery?.entityText ?? (effectiveNamed.length === 1 ? effectiveNamed[0]!.name : undefined);
-  const actualProductQuery = accepted ? { scope: "IDENTITY" as const, entityText: accepted.name, granularity: "PRODUCT" as const, evidence: ctx.userMessage ?? "" } : productQuery;
-  let knowledgeItems = needIdentity && !knowledgeEntity && !effectiveNamed.length ? []
-    : groupProductKnowledgeItems(await readProductKnowledgeItems(ctx,
-      actualProductQuery?.scope === "CATALOG" || continuation?.action === "FIND_OTHERS" ? null : knowledgeEntity));
+  const knowledgeEntity = accepted?.name ?? acceptedKnowledgeName ?? productQuery?.entityText ?? (effectiveNamed.length === 1 ? effectiveNamed[0]!.name : undefined);
+  const actualProductQuery = accepted || acceptedKnowledgeName ? { scope: "IDENTITY" as const, entityText: accepted?.name ?? acceptedKnowledgeName!, granularity: "PRODUCT" as const, evidence: ctx.userMessage ?? "" } : productQuery;
+  const thickness = actualProductQuery?.specThickness;
+  const rawKnowledge = needIdentity && !knowledgeEntity && !effectiveNamed.length ? [] : await readProductKnowledgeItems(ctx,
+    actualProductQuery?.scope === "CATALOG" || continuation?.action === "FIND_OTHERS" ? null : knowledgeEntity, !!actualProductQuery?.classFilters?.length);
+  let knowledgeItems = groupProductKnowledgeItems(thickness ? filterKnowledgeThickness(rawKnowledge, thickness) : rawKnowledge);
+  if (thickness) data = { ...data, products: data.products.map(product => {
+    const specifications = product.specifications.filter(spec => matchesSpecThickness(spec.thicknessMm, thickness));
+    return { ...product, specifications, thicknessOptionsMm: [...new Set(specifications.map(spec => spec.thicknessMm))] };
+  }).filter(product => product.specifications.length > 0) };
+  const classFilters = actualProductQuery?.classFilters;
+  if (classFilters?.length) {
+    const includes = classFilters.filter(item => item.operation === "INCLUDE").map(item => item.value);
+    const excludes = classFilters.filter(item => item.operation === "EXCLUDE").map(item => item.value);
+    const matches = (value?: string | null) => !!value && (!includes.length || includes.some(item => item === value)) && !excludes.some(item => item === value);
+    // 每个参数与自己的原表分类一起过滤，避免先按名称合组后把其他型号数值带进来。
+    knowledgeItems = knowledgeItems.map(item => {
+      const namedClasses = requestedSpecClasses(item.name);
+      const namedClass = namedClasses.length === 1 ? namedClasses[0]!.specClass : undefined;
+      return { ...item, sources: item.sources.filter(source => matches(source.specClass ?? namedClass)),
+        attributes: item.attributes.filter(attribute => matches(attribute.source.specClass ?? namedClass)) };
+    }).filter(item => item.sources.length > 0);
+    data = { ...data, products: data.products.filter(product => matches(product.specClass)
+      || product.specifications.some(spec => matches(spec.specClass))).map(product => ({ ...product,
+      specifications: product.specifications.filter(spec => matches(spec.specClass)) })) };
+  }
+  if (needsClarification && !thickness && !knowledgeItems.length && !suggestions.length && productQuery?.entityText) {
+    const available = await readProductKnowledgeItems(ctx);
+    const families = await readProductKnowledgeFamilies(ctx);
+    suggestions = suggestConsultationNames(productQuery.entityText, [...available.map(item => item.name), ...families.families.map(item => item.name)])
+      .map(name => ({ name, matchedName: name }));
+  }
+  const guidance = ctx.domainDecision?.guidanceContext;
+  const guidanceTurn = !!guidance && !!ctx.domainDecision?.semantic?.guidance && actualProductQuery?.scope === "CATALOG";
+  if (guidanceTurn && guidance.application) {
+    knowledgeItems = knowledgeItems.map(item => ({ ...item,
+      sources: item.sources.filter(source => source.applicationPart === guidance.application),
+      attributes: item.attributes.filter(attribute => attribute.source.applicationPart === guidance.application)
+    })).filter(item => item.sources.length > 0);
+    data = { ...data, products: [], sources: [] };
+  }
   let continuationQuestion: string | undefined;
   let parameterFilter: ProductAnswerFacts["parameterFilter"];
-  if (knowledgeItems.length) needsClarification = false;
+  if (knowledgeItems.length || effectiveNamed.length === 1) needsClarification = false;
   if (continuation?.action === "FIND_OTHERS") {
     const allFacts = buildProductAnswerFacts({ products: data.products, sources: data.sources, hasMore: false, decision: ctx.domainDecision });
     const resolved = resolveProductParameterFocus(productContext?.parameterFocus,
@@ -193,7 +259,15 @@ export async function resolveProductConsultation(ctx: ReferenceReadContext) {
   // 解释组织交给回答层（模型），并按已核验事实校验数值，不再用固定参数清单直出。
   const knowledgeSources = knowledgeItems.flatMap(item => item.sources);
   const facts=buildProductAnswerFacts({products:data.products,sources:[...data.sources,...knowledgeSources],hasMore:data.hasMore || knowledgeItems.length > 12,
-    knowledgeFamilies:continuationQuestion ? [] : knowledge.families,knowledgeItems,decision:ctx.domainDecision});
+    knowledgeFamilies:continuationQuestion || classFilters?.length || thickness ? [] : knowledge.families,knowledgeItems,decision:ctx.domainDecision});
+  if (classFilters?.length) {
+    facts.requestedClasses = classFilters.filter(item => item.operation === "INCLUDE").map(item => item.value);
+    const present = new Set([...knowledgeItems.flatMap(item => [...item.sources.flatMap(source => source.specClass ? [source.specClass] : []),
+      ...requestedSpecClasses(item.name).map(value => value.specClass)]), ...data.products.flatMap(product => [product.specClass,
+      ...product.specifications.map(spec => spec.specClass)])]);
+    facts.missingClasses = facts.requestedClasses.filter(value => !present.has(value));
+    facts.compareParameters = actualProductQuery?.readStyle === "COMPARISON";
+  }
   if (continuation && continuation.action !== "REPHRASE") facts.mode = "TECHNICAL";
   facts.parameterFilter = parameterFilter;
   if (continuation?.field) {
@@ -215,12 +289,17 @@ export async function resolveProductConsultation(ctx: ReferenceReadContext) {
   }
   const noMatchingOther = parameterFilter && !data.products.length && !knowledgeItems.length && !continuationQuestion;
   const filterLabel = parameterFilter ? `${{LAMBDA:"导热系数 λ",CORRECTION:"修正系数 α",THICKNESS:"厚度"}[parameterFilter.field]} ${{READ:"",EXACT:"=",LT:"<",LTE:"≤",GT:">",GTE:"≥"}[parameterFilter.operator]} ${parameterFilter.targetValue}${parameterFilter.unit}` : "";
-  const answer=continuationQuestion ?? (noMatchingOther ? `当前可核验资料里，没有找到${parameterFilter!.operator === "READ" ? "可提供该参数的" : `满足“${filterLabel}”的`}其他产品/材料层记录。可以调整范围，或继续查看原来的产品资料。` : needsClarification
+  const noMatchingThickness = !!thickness && !needsClarification && !data.products.length && !knowledgeItems.length;
+  let answer=continuationQuestion ?? (noMatchingThickness ? "现有资料里没有找到符合这次板厚条件的已发布规格或原表档位。可以换个厚度，或先看看这款板材已经有的参数。" : noMatchingOther ? `当前可核验资料里，没有找到${parameterFilter!.operator === "READ" ? "可提供该参数的" : `满足“${filterLabel}”的`}其他产品/材料层记录。可以调整范围，或继续查看原来的产品资料。` : needsClarification
     ? knowledge.families.length ? formatProductFactsAnswer(facts)
       : suggestions.length
-        ? `你是不是想了解${suggestions.map(item=>` ${item.matchedName}（${item.name}）`).join("或")}？确认一下名称，我就接着介绍。`
-        : `${productQuery?.entityText ? `“${productQuery.entityText}”这个名称我还没对上。` : ""}你可以告诉我产品的正式名称或简称，我再帮你介绍。`
+        ? `你是不是想了解${suggestions.map(item=>item.matchedName === item.name ? `“${item.name}”` : `“${item.matchedName}”（${item.name}）`).join("或")}？确认一下名称，我就接着介绍。`
+        : `${productQuery?.entityText ? `“${productQuery.entityText}”这个名称我还没对上。` : ""}可以补充几个字，或说一下用途，我再帮你找。`
     : formatProductFactsAnswer(facts));
+  if (guidanceTurn) {
+    const names = [...new Set(knowledgeItems.map(item => item.name))].slice(0, 2);
+    answer = `${names.length ? `现有知识库里可以先了解${names.join("、")}。` : "可以先帮你了解现有资料中的产品，再按使用条件缩小范围。"}${guidancePreferenceText(guidance)}\n\n${guidanceQuestion(guidance)}`;
+  }
   const displayedSources = facts.knowledgeItems?.length
     ? facts.knowledgeItems.flatMap(item => item.sources) : knowledge.sources;
   const sources=continuationQuestion ? [] : [...new Map([...data.sources,...displayedSources].map(source =>
@@ -234,7 +313,7 @@ export async function resolveProductConsultation(ctx: ReferenceReadContext) {
       .map(row => toReferencePageBlock(ctx.app, row))) : [];
   ctx.onEvent?.("product_cards",{products:data.products});
   if(sources.length)ctx.onEvent?.("sources",{sources});
-  return {...data,sources,referencePages,needsClarification,facts,answer,parameterFocus: continuationQuestion || continuation?.action === "FIND_OTHERS" || continuation?.action === "REPHRASE" ? productContext?.parameterFocus ?? []
+  return {...data,sources,referencePages,needsClarification,facts,answer,guidanceTurn,parameterFocus: continuationQuestion || continuation?.action === "FIND_OTHERS" || continuation?.action === "REPHRASE" ? productContext?.parameterFocus ?? []
     : !needsClarification && facts.mode === "TECHNICAL" ? buildProductParameterFocus(facts, continuation?.field) : [],
     knowledgeFamilies:knowledge.families,diagnostics:{scope:(continuationQuestion ? productContext?.query : actualProductQuery)??null,indexCount:index.length,matchedIdentityCount:effectiveNamed.length,
     returnedCount:data.products.length,hasMore:data.hasMore,reason:needsClarification?"NAME_UNRESOLVED":"CATALOG_MATCH",suggestions,

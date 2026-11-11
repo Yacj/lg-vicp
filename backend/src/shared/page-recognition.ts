@@ -103,7 +103,11 @@ export const pageRecognitionSystemSchema = z.object({
   baseMaterial: z.string().nullable().optional(),
   baseThicknessMm: z.number().nullable().optional(),
   layers: z.array(pageRecognitionLayerSchema).optional(),
-  options: z.array(pageRecognitionOptionSchema).optional()
+  options: z.array(pageRecognitionOptionSchema).optional(),
+  /** 这一条构造产品用当量还是分层。两种算法各占一行，不在同一条上互相覆盖。 */
+  calculationMode: z.enum(["EQUIVALENT", "LAYERED"]).nullable().optional(),
+  /** 优先推荐。从 0 起，数字越大越优先。 */
+  recommendPriority: z.number().int().min(0).max(2147483647).nullable().optional()
 });
 
 export const pageRecognitionResultSchema = z.object({
@@ -237,7 +241,7 @@ export function resolveOptionThermalResistances(opt: PageRecognitionOption): Res
 
   if (hasProduct || hasTotal) {
     if (hasLegacyR) {
-      warnings.push("已使用拆分后的 productThermalResistance/totalThermalResistance，忽略旧字段 rValue");
+      warnings.push("已按「产品层热阻 + 总热阻」分开记录，原来的单一热阻值已忽略");
     }
     const productThermalResistance = opt.productThermalResistance ?? null;
     const totalThermalResistance = opt.totalThermalResistance ?? null;
@@ -246,7 +250,7 @@ export function resolveOptionThermalResistances(opt: PageRecognitionOption): Res
       && totalThermalResistance != null
       && kValue != null;
     if (!complete) {
-      warnings.push("选项缺少 thickness / 产品层热阻 / 总传热阻 / K 中的完整字段，跳过正式热工行写入");
+      warnings.push("这一档数值不全（厚度 / 产品层热阻 / 总热阻 / K），先存草稿；补齐后才会写入图集档位");
     }
     return {
       productThermalResistance,
@@ -260,7 +264,7 @@ export function resolveOptionThermalResistances(opt: PageRecognitionOption): Res
 
   if (hasLegacyR) {
     warnings.push(
-      "历史候选仅含 rValue，无法区分产品层热阻与外墙主断面总传热阻；请管理员重新填写后再确认，不会自动写入正式热工行"
+      "这条记录只有一个热阻值，分不清是「产品层热阻」还是「总热阻」；请补填清楚后再确认，暂不写入正式图集档位"
     );
     return {
       productThermalResistance: null,
@@ -272,7 +276,7 @@ export function resolveOptionThermalResistances(opt: PageRecognitionOption): Res
     };
   }
 
-  warnings.push("选项缺少热阻字段，跳过正式热工行写入");
+  warnings.push("这一档缺少热阻值，先存为草稿；补齐后才会写入正式图集档位");
   return {
     productThermalResistance: null,
     totalThermalResistance: null,

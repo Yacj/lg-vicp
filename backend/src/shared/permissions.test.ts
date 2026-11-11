@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { AuthUser } from "./auth-user.js";
 import { AUTH_CLIENTS, PROJECT_VISIBILITY, USER_ROLES } from "./constants.js";
-import { canCreateProjectFromClient, canDeleteProject, canEditProject, canManageProject, canViewProject } from "./permissions.js";
+import {
+  canCreateProjectFromClient,
+  canDeleteProject,
+  canEditProject,
+  canManageProject,
+  canViewProject,
+  canViewProjectContent
+} from "./permissions.js";
 
 const superAdmin: AuthUser = {
   id: "admin-1",
@@ -62,7 +69,7 @@ describe("project permissions", () => {
     expect(canManageProject(formerMember, privateProject)).toBe(false);
   });
 
-  it("历史公开项目对所有已认证账号可读", () => {
+  it("公开项目对所有已认证账号可读", () => {
     const publicProject = { id: "project-2", createdById: normalUser.id, visibility: PROJECT_VISIBILITY.PUBLIC };
     expect(canViewProject({ ...normalUser, id: "other" }, publicProject)).toBe(true);
   });
@@ -94,5 +101,57 @@ describe("project permissions", () => {
     expect(canViewProject(adminOnClient, project)).toBe(false);
     expect(canDeleteProject(adminOnClient, project)).toBe(false);
     expect(canManageProject(adminOnClient, project)).toBe(false);
+  });
+});
+
+describe("项目可见性不自动授予私有资料", () => {
+  const owner = normalUser;
+  const stranger: AuthUser = {
+    ...normalUser,
+    id: "stranger-1",
+    departmentIds: ["east-a"],
+    departmentScopeIds: ["east-a", "east", "root"]
+  };
+  const otherDepartment: AuthUser = {
+    ...normalUser,
+    id: "west-1",
+    departmentIds: ["west"],
+    departmentScopeIds: ["west", "root"]
+  };
+
+  it.each([
+    ["PUBLIC", PROJECT_VISIBILITY.PUBLIC],
+    ["DEPARTMENT", PROJECT_VISIBILITY.DEPARTMENT]
+  ])("%s 项目：他人可看元数据但不可看私有资料", (_label, visibility) => {
+    const project = {
+      createdById: owner.id,
+      visibility,
+      visibleDepartmentId: "east",
+      includeChildDepartments: true
+    };
+    expect(canViewProject(stranger, project)).toBe(true);
+    // 关键：项目可见 ≠ 内容可见
+    expect(canViewProjectContent(stranger, project)).toBe(false);
+    expect(canManageProject(stranger, project)).toBe(false);
+    expect(canEditProject(stranger, project)).toBe(false);
+    expect(canDeleteProject(stranger, project)).toBe(false);
+  });
+
+  it("异部门用户既看不到部门项目，也拿不到内容", () => {
+    const project = {
+      createdById: owner.id,
+      visibility: PROJECT_VISIBILITY.DEPARTMENT,
+      visibleDepartmentId: "east",
+      includeChildDepartments: true
+    };
+    expect(canViewProject(otherDepartment, project)).toBe(false);
+    expect(canViewProjectContent(otherDepartment, project)).toBe(false);
+  });
+
+  it("创建者与 B 端超管始终拥有内容访问", () => {
+    const project = { createdById: owner.id, visibility: PROJECT_VISIBILITY.PRIVATE };
+    expect(canViewProjectContent(owner, project)).toBe(true);
+    expect(canViewProjectContent(superAdmin, project)).toBe(true);
+    expect(canViewProjectContent({ ...superAdmin, clientType: AUTH_CLIENTS.C_APP }, project)).toBe(false);
   });
 });

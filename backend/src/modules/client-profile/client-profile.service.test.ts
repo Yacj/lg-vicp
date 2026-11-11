@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getClientProfileSummary, listClientSelectableDepartments } from "./client-profile.service.js";
+import {
+  getClientProfileSummary,
+  listClientAssignableDepartments,
+  listClientSelectableDepartments
+} from "./client-profile.service.js";
 
 function makeCountDb(rows: number[]) {
   let index = 0;
@@ -71,5 +75,49 @@ describe("C 端可选部门", () => {
       pathName: "集团 / 华东 / 上海",
       hasChildren: false
     }]);
+  });
+});
+
+describe("项目按部门公开的候选部门", () => {
+  const rows = [
+    { id: "root", parentId: null, name: "集团" },
+    { id: "east", parentId: "root", name: "华东" },
+    { id: "east-a", parentId: "east", name: "上海" },
+    { id: "west", parentId: "root", name: "华西" }
+  ];
+  const db = {
+    select: () => ({
+      from: () => ({
+        where: async () => rows
+      })
+    })
+  };
+
+  it("返回全部部门，不按当前用户所属部门过滤", async () => {
+    const items = await listClientAssignableDepartments({ db: db as never });
+    expect(items.map((item) => item.id).sort()).toEqual(["east", "east-a", "root", "west"]);
+  });
+
+  it("带完整路径与是否有下级，便于跨部门选择", async () => {
+    const items = await listClientAssignableDepartments({ db: db as never });
+    expect(items.find((item) => item.id === "east")).toEqual({
+      id: "east",
+      name: "华东",
+      pathName: "集团 / 华东",
+      hasChildren: true
+    });
+    expect(items.find((item) => item.id === "west")).toEqual({
+      id: "west",
+      name: "华西",
+      pathName: "集团 / 华西",
+      hasChildren: false
+    });
+  });
+
+  it("按路径排序，父部门排在其子部门之前", async () => {
+    const items = await listClientAssignableDepartments({ db: db as never });
+    const eastIndex = items.findIndex((item) => item.id === "east");
+    const eastAIndex = items.findIndex((item) => item.id === "east-a");
+    expect(eastIndex).toBeLessThan(eastAIndex);
   });
 });

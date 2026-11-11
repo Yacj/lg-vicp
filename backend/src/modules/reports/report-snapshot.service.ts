@@ -1,5 +1,6 @@
+import { customerName } from "../../shared/customer-display.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import {
   asyncTasks,
   aiConversations,
@@ -9,6 +10,7 @@ import {
   reportSnapshots,
   reportTemplates,
   reports,
+  users,
   schemeDocuments,
   thermalCalcRecords,
   thermalCandidateSelections,
@@ -37,6 +39,7 @@ import {
 import { toTemplateDto } from "./report-template.service.js";
 import { resolveReportType, templateBackedReportTypeCodes, type ReportTypeDefinition } from "./report-types.js";
 import { currentAuthorizedReportType, hasReportAuthorization, solutionReportError, type ReportAuthorizationInput } from "../ai/report-authorization.js";
+import { buildSolutionReportTitle } from "./solution-report-title.js";
 
 export const isFormalSolutionReportType = (code?: string) => code === "technical_scheme" || code === "project_brief";
 
@@ -51,6 +54,8 @@ export const isFormalSolutionReportType = (code?: string) => code === "technical
  */
 
 export interface TemplateReportInput {
+  /** 仅由服务端从当前授权用户读取；不接受外部提交。 */
+  generatedByName?: string | null;
   reportType?: string;
   projectId?: string | null;
   conversationId?: string | null;
@@ -67,6 +72,8 @@ export interface TemplateReportInput {
   /** 仅本轮服务端上下文；外部请求不得传入授权对象或DocumentModel。 */
   solutionAuthorization?: ReportAuthorizationInput;
   solutionSnapshotId?: string;
+  /** 报告名称：客户可改；不传则按规则生成或回落到封面标题。 */
+  title?: string | null;
 }
 
 async function resolvePublishedTemplate(
@@ -112,8 +119,8 @@ export async function assembleReportSnapshot(app: FastifyInstance, input: Templa
     if (!template) throw new ReportError("REPORT_TEMPLATE_NOT_PUBLISHED");
     const sections = applyReportSettingsToSections((template.sectionsJson ?? []) as ReportTemplateSection[], settings);
     const branding = await loadReportBranding(app);
-    const dataJson = { title: settings.coverTitle ?? template.name, generatedAt: new Date().toISOString(), asOfDate: asOfDate.toISOString(),
-      reportType: typeDef?.code, settings: structuredClone(settings), branding, template: { id: template.id, code: template.code, version: template.version, name: template.name, sections },
+    const dataJson = { title: input.title || settings.coverTitle || template.name, generatedAt: new Date().toISOString(), asOfDate: asOfDate.toISOString(),
+      reportType: typeDef?.code, generatedByName: input.generatedByName ?? null, settings: structuredClone(settings), branding, template: { id: template.id, code: template.code, version: template.version, name: template.name, sections },
       solutionSnapshotId: model.solutionSnapshotId, outputPolicy: "SOLUTION_PDF_V1", documentModel: model, project: model.project,
       selection: { query: model.queryState, candidate: model.solutions, selectedById: model.confirmedBy, createdAt: model.confirmedAt },
       construction: model.solutions, candidates: { final: model.solutions, alternatives: model.alternatives },
@@ -292,11 +299,13 @@ export async function assembleReportSnapshot(app: FastifyInstance, input: Templa
   const sections = applyReportSettingsToSections(rawSections, settings);
   const disclaimerSection = sections.find((section) => section.key === "disclaimer" && section.sourceType === "TEXT");
   const disclaimerText = disclaimerSection?.content?.trim() || null;
-  const title = settings.coverTitle
-    ?? (project ? `${template.name}（${project.name}）` : template.name);
+  const title = input.title
+    || settings.coverTitle
+    || (project ? `${template.name}（${project.name}）` : template.name);
 
   const dataJson = {
     title,
+    generatedByName: input.generatedByName ?? null,
     generatedAt: new Date().toISOString(),
     asOfDate: asOfDate.toISOString(),
     reportType: typeDef?.code ?? input.reportType ?? "TEMPLATE",
@@ -362,6 +371,8 @@ export async function generateTemplateReport(
   const normalizedAuthorizedType = authorizedType && ["energy_design", "design_note", "TEMPLATE"].includes(authorizedType) ? "technical_scheme" : authorizedType;
   if (formal && normalizedAuthorizedType && normalizedAuthorizedType !== storedType)
     solutionReportError("REPORT_TYPE_NOT_AUTHORIZED", "本轮授权的报告类型与请求不一致，请重新选择报告类型。");
+  const [generator] = await app.db.select({ displayName: users.displayName }).from(users).where(eq(users.id, actor.id)).limit(1);
+  input = { ...input, generatedByName: customerName(generator?.displayName) };
   const settings = input.settings ?? await loadReportSettingsValues(app);
   const legacy = formal ? null : await assembleReportSnapshot(app, { ...input, settings });
 
@@ -378,6 +389,20 @@ export async function generateTemplateReport(
       const model = await loadConfirmedSolutionDocument({ app: txApp, request, user: actor,
         conversation: { id: input.conversationId!, projectId: input.projectId ?? null } }, input.solutionSnapshotId);
       solutionSnapshotId = model.solutionSnapshotId;
+      /**
+       * 客户没改名字时才按规则生成；规则只用快照里的已确认事实（项目名、城市、部位、体系），
+       * 不用当前会话的最新状态，避免报告名和报告正文对不上。
+       */
+      if (!input.title) {
+        const requirements = (model.requirements ?? {}) as { regionCode?: string, buildingType?: string, applicationPart?: string };
+        input = { ...input, title: buildSolutionReportTitle({
+          projectName: (model.project as { name?: string } | null)?.name ?? null,
+          regionCode: requirements.regionCode ?? null,
+          buildingType: requirements.buildingType ?? null,
+          applicationPart: requirements.applicationPart ?? null,
+          systemNames: model.solutions.map(solution => solution.systemName)
+        }) };
+      }
       const [existing] = await tx.select({ report: reports }).from(reports)
         .innerJoin(reportSnapshots, eq(reportSnapshots.reportId, reports.id))
         .where(and(eq(reports.conversationId, input.conversationId!), eq(reports.createdById, actor.id),
@@ -398,7 +423,12 @@ export async function generateTemplateReport(
       projectId: input.projectId ?? null,
       conversationId: input.conversationId ?? null,
       reportType: storedType,
-      contentJson: null,
+      /**
+       * 正式报告正文在快照里，但报告列表是按 contentJson.title 显示名称的；
+       * 以前这里写 null，客户看到的就永远是类型名「保温系统方案报告」，
+       * 分不清哪份是哪份。名称单独落到 contentJson，列表与正文才有可能不一致。
+       */
+      contentJson: { title: String(dataJson.title ?? "") },
       status: "QUEUED",
       templateVersion: String(template.version),
       createdById: actor.id
@@ -470,13 +500,15 @@ export async function getReportSnapshot(app: FastifyInstance, reportId: string) 
 /** 模板报告列表（平台端）：按项目过滤，含历史 TEMPLATE 与预置模板类报告类型 */
 export async function listTemplateReports(
   app: FastifyInstance,
-  query: { page: number; pageSize: number; projectId: string; status?: string }
+  query: { page: number; pageSize: number; projectId: string; status?: string; publishedOnly?: boolean }
 ) {
   const { skip, take } = getPagination(query.page, query.pageSize);
   const conditions = and(
     eq(reports.projectId, query.projectId),
     inArray(reports.reportType, templateBackedReportTypeCodes()),
     isNull(reports.deletedAt),
+    // 项目可见但非项目管理者：只列已显式发布的报告，草稿与未发布内容不外泄。
+    query.publishedOnly ? isNotNull(reports.publishedAt) : undefined,
     query.status ? eq(reports.status, query.status as never) : undefined
   );
   const [items, [totalRow]] = await Promise.all([

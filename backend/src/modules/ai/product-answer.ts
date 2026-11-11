@@ -63,6 +63,9 @@ export interface ProductAnswerFacts {
   /** 已发布知识库中可核对的构造系统/产品族；不是可销售 SKU。 */
   knowledgeFamilies?: ProductKnowledgeFamily[];
   knowledgeItems?: ProductKnowledgeItem[];
+  requestedClasses?: Array<"I" | "II" | "III">;
+  missingClasses?: Array<"I" | "II" | "III">;
+  compareParameters?: boolean;
   parameterExplanation?: string;
   parameterFilter?: { field: "LAMBDA" | "CORRECTION" | "THICKNESS"; operator: "READ" | "EXACT" | "LT" | "LTE" | "GT" | "GTE";
     targetValue: number; unit: string; scope: string; referenceName: string };
@@ -75,6 +78,8 @@ export function resolveProductAnswerMode(decision?: Pick<DomainTurnDecision, "in
     return { mode: audience === "ENGINEER" ? "TECHNICAL" : "INTRODUCTION", audience };
   // 受众只调整表达深度，不能把已明确的参数读取目标退回产品概览。
   if (decision?.semantic?.productContinuation) return { mode: "TECHNICAL", audience };
+  if (decision?.semantic?.readGoal === "PARAMETERS" || decision?.semantic?.productQuery?.readStyle === "PARAMETERS"
+    || decision?.semantic?.productQuery?.readStyle === "COMPARISON") return { mode: "TECHNICAL", audience };
   if (audience === "ENGINEER") return { mode: "TECHNICAL", audience };
   if (audience === "SALES") return { mode: "SALES", audience };
   if (audience === "GENERAL") return { mode: "INTRODUCTION", audience };
@@ -150,6 +155,8 @@ export function formatProductFactsAnswer(facts: ProductAnswerFacts): string {
   }
   if (facts.mode === "TECHNICAL" && (facts.products.length || facts.knowledgeItems?.length))
     return renderProductParameterFacts(facts);
+  if (facts.mode === "SALES" && (facts.products.length || facts.knowledgeItems?.length))
+    return formatCustomerProductIntroduction(facts);
   if (facts.knowledgeItems?.length) {
     if (facts.mode !== "TECHNICAL") {
       const names = [...new Set(facts.knowledgeItems.map(item => item.name))];
@@ -160,6 +167,7 @@ export function formatProductFactsAnswer(facts: ProductAnswerFacts): string {
       const opening = (product ? `${product.approvedAliases![0]}是“${product.name}”的简称。` : "")
         + `现有知识库里有${names.slice(0, limit).join("、")}${names.length > limit || facts.hasMore ? "等原表记录" : "的原表记录"}。`;
       return opening + (fields.length ? `可以查到对应做法的${fields.join("和")}。` : "")
+        + (!facts.products.some(item => item.summary?.trim()) ? "目前主要是热工表，产品用途和特点的正式说明还不完整。" : "")
         + (facts.brief ? "可以继续问具体参数。" : "你可以继续问具体参数，或告诉我墙体材料和厚度，我帮你找参考做法。");
     }
     const lines = facts.knowledgeItems.map(item => {
@@ -170,12 +178,12 @@ export function formatProductFactsAnswer(facts: ProductAnswerFacts): string {
       const attributes = [...new Map(item.attributes.map(attribute => [JSON.stringify([attribute.key, attribute.value, attribute.scope]),
         (attribute.key === "LAMBDA" ? `材料层 λ=${attribute.value} ${attribute.unit}`
           : attribute.key === "CORRECTION" ? `修正系数 α=${attribute.value}` : `原表档位厚度 ${attribute.value}mm`)
-          + `〔${attribute.source.pageLabel ? `第${attribute.source.pageLabel}页` : "页码待核"}，${attribute.source.constructionName}〕`])).values()];
+          + `〔${attribute.source.pageLabel ? `第${attribute.source.pageLabel}页` : "未提供印刷页码"}，${attribute.source.constructionName}〕`])).values()];
       return `- ${item.name}：${attributes.join("；")}。`;
     });
     const supplement = facts.products.length ? `\n\n目录另登记：${facts.products.map(product => product.name).join("、")}。` : "";
     const warnings = facts.mode === "TECHNICAL" ? [...new Set(facts.knowledgeItems.flatMap(item => item.warnings))].slice(0, 6) : [];
-    return `${facts.parameterExplanation ? facts.parameterExplanation + "\n\n" : ""}目前知识资料中可以查到这些产品/材料层：\n${lines.join("\n")}${supplement}\n原表参数适用于对应构造中的材料层，档位厚度不代表完整供货规格；可继续查看某一项的参数和来源。${warnings.length ? `\n原表待核：${warnings.join("；")}` : ""}`;
+    return `${facts.parameterExplanation ? facts.parameterExplanation + "\n\n" : ""}目前知识资料中可以查到这些产品/材料层：\n${lines.join("\n")}${supplement}\n原表参数适用于对应构造中的材料层，档位厚度不代表完整供货规格；可继续查看某一项的参数和来源。${warnings.length ? `\n资料说明：${warnings.join("；")}` : ""}`;
   }
   if (!facts.products.length) {
     const prefix = facts.knowledgeFamilies?.length
@@ -207,10 +215,38 @@ export function formatProductFactsAnswer(facts: ProductAnswerFacts): string {
   return appendKnowledgeFamilies(base, facts);
 }
 
+/** 缺介绍正文时也先给可向客户转述的已知事实；不能把名称或热工表补成产品优势。 */
+function formatCustomerProductIntroduction(facts: ProductAnswerFacts): string {
+  const limit = facts.brief ? 1 : 2;
+  const catalog = facts.products.slice(0, limit);
+  const items = (facts.knowledgeItems ?? []).slice(0, limit);
+  const names = [...new Set((catalog.length ? catalog : items).map(item => item.name))];
+  const fields = new Set<string>();
+  for (const product of catalog) {
+    if (product.thicknessOptionsMm.length || product.specifications.some(spec => spec.thicknessMm != null)) fields.add("板厚");
+    if (product.thermalConductivity != null) fields.add("导热系数");
+    if (product.correctionFactor != null) fields.add("修正系数");
+  }
+  if (!catalog.length) for (const item of items) for (const attribute of item.attributes)
+    fields.add(({ THICKNESS: "原表厚度", LAMBDA: "材料层导热系数", CORRECTION: "修正系数" })[attribute.key]);
+  const summary = catalog.map(product => product.summary?.trim()).filter(Boolean).join(" ");
+  const subject = catalog.length ? `这${catalog.length === 1 ? "款是" : "些是"}${names.join("、")}。`
+    : `资料里有${names.join("、")}的原表记录。`;
+  return `可以这样向客户介绍：\n“${subject}${summary ? summary + " " : ""}`
+    + (fields.size ? `${[...fields].join("、")}都有资料可以核对。` : "可以先一起看看现有资料。")
+    + "您准备在房子的什么位置做保温？我们再结合墙体情况，帮您查对应的参考做法。”";
+}
+
 /** 知识库构造系统/产品族只作可核对范围说明，不能包装成可销售系列。 */
 export function appendKnowledgeFamilies(answer: string, facts: ProductAnswerFacts): string {
   const families = facts.knowledgeFamilies ?? [];
   if (!families.length) return answer;
+  if (facts.mode !== "TECHNICAL") {
+    const visible = families.slice(0, facts.brief ? 1 : 2);
+    const overview = `已发布知识库中可核对${visible.map(family => family.name).join("、")}${families.length > visible.length ? "等" : "这些"}参考做法。`
+      + "这些是原表中的构造做法，不等于已确认的可销售型号。可以接着看其中一种的厚度和热工参数。";
+    return facts.products.length ? `${answer}\n\n${overview}` : overview;
+  }
   const lines = families.map(family => `- ${family.name}（${family.pageCount} 页${family.layerNames.length ? `；产品层/材料层：${family.layerNames.slice(0, 4).join("、")}` : ""}）`);
   const catalogNote = facts.products.length
     ? `独立产品目录只登记 ${facts.products.length} 款，不能据此判断甲方产品总数。`

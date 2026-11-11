@@ -198,7 +198,7 @@ export async function userRoutes(app: FastifyInstance) {
       return sql`(${users.displayName} ilike ${pattern} or ${users.phone} ilike ${pattern} or ${users.email} ilike ${pattern})`;
     })() : undefined;
     const filters = [userScopeWhere(request), request.query.includeDeleted ? undefined : isNull(users.deletedAt), request.query.status ? eq(users.status, request.query.status) : undefined, request.query.role ? eq(users.role, request.query.role) : undefined, keywordFilter, departmentUserIds ? inArray(users.id, departmentUserIds) : undefined, roleUserIds ? inArray(users.id, roleUserIds) : undefined];
-    const base = app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(...filters));
+    const base = app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, businessIdentity: users.businessIdentity, companyName: users.companyName, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(...filters));
     const rows = await base.orderBy(desc(users.createdAt)).offset(skip).limit(take);
     const [totalRow] = await app.db.select({ value: count() }).from(users).where(and(...filters));
     const accessMap = await listAppAccessByUserIds(app.db, rows.map((row) => row.id));
@@ -208,7 +208,7 @@ export async function userRoutes(app: FastifyInstance) {
 
   route.get("/users/export", { preHandler: [app.authenticate], schema: { tags: ["B端 / 平台 / 用户管理"], summary: "导出用户 CSV", querystring: listQuerySchema } }, async (request, reply) => {
     await requireUserPermission(request, "system:user:export");
-    const rows = await app.db.select({ displayName: users.displayName, phone: users.phone, email: users.email, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, createdAt: users.createdAt }).from(users).where(and(isNull(users.deletedAt), userScopeWhere(request))).orderBy(desc(users.createdAt));
+    const rows = await app.db.select({ displayName: users.displayName, businessIdentity: users.businessIdentity, companyName: users.companyName, phone: users.phone, email: users.email, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, createdAt: users.createdAt }).from(users).where(and(isNull(users.deletedAt), userScopeWhere(request))).orderBy(desc(users.createdAt));
     const csv = ["用户昵称,手机号,邮箱,角色,渠道类型,状态,可登录后台,创建时间", ...rows.map((r) => [r.displayName, r.phone, r.email, r.role, r.channelType, r.status, r.role === USER_ROLES.NORMAL_USER ? (r.adminLoginEnabled ? "是" : "否") : "—", r.createdAt.toISOString()].map(csvEscape).join(","))].join("\n");
     return reply.type("text/csv; charset=utf-8").send(`\uFEFF${csv}`);
   });
@@ -316,7 +316,7 @@ export async function userRoutes(app: FastifyInstance) {
 
   route.get("/users/:id", { preHandler: [app.authenticate], schema: { tags: ["B端 / 平台 / 用户管理"], summary: "获取用户详情", params: userParamsSchema } }, async (request) => {
     await requireUserPermission(request, "system:user:list");
-    const [user] = await app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(eq(users.id, request.params.id), isNull(users.deletedAt), userScopeWhere(request))).limit(1);
+    const [user] = await app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, businessIdentity: users.businessIdentity, companyName: users.companyName, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(eq(users.id, request.params.id), isNull(users.deletedAt), userScopeWhere(request))).limit(1);
     if (!user) throw new NotFoundError("用户不存在");
     const [departmentRows, postRows, roleRows] = await Promise.all([
       app.db.select({ id: userDepartments.departmentId, isPrimary: userDepartments.isPrimary }).from(userDepartments).where(eq(userDepartments.userId, user.id)),

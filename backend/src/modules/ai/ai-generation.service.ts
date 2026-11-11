@@ -1,12 +1,19 @@
 import { solutionSelectionSummary } from "./solution-selection-summary.js";
+import { reportNextStep } from "./report-next-step.js";
 import { renderReferenceDataConflict } from "../../shared/reference-data-conflict.js";
 import { resolveDomainTurn } from "./ai-domain-turn-decision.service.js";
+import { absorbCustomerSelection, applySelectionDeltaTurn, type AbsorbSelectionResult } from "../selection/selection-turn.service.js";
+import { loadActiveTask } from "../selection/selection-task.service.js";
+import { querySolutionCandidates } from "./solution-candidate-query.service.js";
 import { solutionUnchangedAnswer } from "./solution-unchanged-answer.js";
+import { explainReadOnlyReferenceAvailability } from "./read-only-reference-availability.service.js";
 import { readProductParameters } from "./product-parameter-read.service.js";
 import { isReferenceRead } from "./ai-domain-turn-decision.js";
 import { targetedDomainFallback } from "./ai-domain-policy.js";
 import { resolveStructuredReferenceQuery } from "./structured-reference-query.js";
 import { resolveSolutionAdvice, emitSolutionAdvice } from "./solution-advice.service.js";
+import { generateCustomerAdvice, canOfferCustomerHelp } from "./customer-advice-narrative.js";
+import { guideUnclearReply, resistanceDialogueTurn } from "./domain-clarification.js";
 import { loadAdviceBusinessContext } from "./solution-advice-context.service.js";
 import { advanceAdviceBusinessContext, invalidateAdviceOnTopicChange } from "./solution-advice-context.js";
 /**
@@ -28,9 +35,9 @@ import { currentConfirmedPageLookup } from "./confirmed-page-lookup-state.js";
 import { storeReferencePageBlocks, type ReferencePageBlock } from "./reference-page.js";
 import { generateObject, streamText, type LanguageModelUsage, type ModelMessage } from "ai";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, count, eq, inArray, isNull } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
 import { env } from "../../config/env.js";
-import { aiAgentRuns, aiConversations, aiMessageAttachments, aiMessages, projects } from "../../db/schema.js";
+import { aiAgentRuns, aiConversations, aiMessageAttachments, aiMessages, constructionSchemes, projects, thermalReferenceRows, thermalStandardLimits } from "../../db/schema.js";
 import { AI_SCENES, AUDIT_ACTIONS } from "../../shared/constants.js";
 import { AiError, toAiError } from "../../shared/ai-errors.js";
 import type { AuthUser } from "../../shared/auth-user.js";
@@ -38,6 +45,8 @@ import { ConflictError, NotFoundError, TooManyRequestsError } from "../../shared
 import { canViewProject } from "../../shared/permissions.js";
 import { formatInsulationSystemContext, formatThermalCapabilityContext } from "../../shared/prompt-assembly.js";
 import { isReferenceLookupIntent, isThermalComplianceIntent, resolveAnswerContract } from "../../shared/ai-answer-contract.js";
+import { VICP_BASELINE } from "../../shared/traditional-materials.js";
+import { buildMaterialComparisonPayload, loadTraditionalMaterials, resolveFixedResistance } from "../comparison/material-comparison.service.js";
 import { isAbortError, startSseStream, writeProgress, writeSse } from "./ai-sse.js";
 import { createProcessingProgress } from "./ai-processing-progress.js";
 import { checkContentFiltered } from "./ai-content-filter.service.js";
@@ -75,8 +84,11 @@ import {
 } from "./conversation-task.js";
 import { confirmComparisonAndGenerateReport, createReportContextSnapshot } from "./report-context-snapshot.service.js";
 import { createReport } from "../reports/report-generation.service.js";
-import { hasReportAuthorization, isSolutionReportRequest, isCurrentReportUiAction } from "./report-authorization.js";
+import { hasReportAuthorization, hasReferenceReportAuthorization, isSolutionReportRequest, isCurrentReportUiAction } from "./report-authorization.js";
 import { generateConfirmedSolutionReport } from "./solution-report.service.js";
+import { generateReferenceSchemeReport, preferCurrentReadingReport } from "./reference-scheme-report.service.js";
+import { generateSolutionSchemeReport } from "./solution-scheme-report.service.js";
+import { prepareReferenceSchemeAnswer } from "./reference-scheme-source.service.js";
 import { resolveProductConsultation } from "./product-read.service.js";
 import { pendingNeedForAnswer } from "./query-need.js";
 import { formatProductAnswerInstructions, planProductAnswer } from "./product-answer.js";
@@ -85,6 +97,7 @@ import { readComplianceExplanation } from "./compliance-explanation.service.js";
 import { explainCandidateAvailability } from "./candidate-availability.service.js";
 import { generateProductNarrative } from "./product-narrative.js";
 import { generateReferenceQueryNarrative } from "./reference-query-narrative.js";
+import { describeReferenceAdjustment } from "./reference-adjustment.js";
 import { isComparisonSelectionWait } from "./agent-choice.js";
 import type { ComparisonContext, ProductComparisonResult } from "./compare-product.js";
 import {
@@ -94,6 +107,37 @@ import {
   visionResultPayload,
   type VisionContext
 } from "./ai-vision.service.js";
+
+/**
+ * 选型表格（参考页 / 候选档位）能不能推给前端，必须和「能不能落库」用同一条判断。
+ * 以前两处各写各的：落库跳过了，推送没跳过，于是同一个回答「刚生成」有表、
+ * 「从历史记录进来」没表，客户以为历史记录丢了东西。
+ */
+export function shouldPushSelectionTables(input: { hasPayload: boolean, storedComparison: unknown, reportQueued: boolean }) {
+  return input.hasPayload && !input.storedComparison && !input.reportQueued;
+}
+
+/**
+ * 客户是不是在要报告。分三类说法，缺一类就会出现「说了要报告，系统又推荐一遍」：
+ *   1. 动手型：出报告 / 生成一份报告 / 做份方案报告；
+ *   2. 观看型：给我看看报告 / 报告看一下 / 想看看报告；
+ *   3. 承接型：上一轮我问过「要现在出方案报告吗」，客户先应一声再说要报告（「行 给我看看报告」）。
+ * 第三类里客户往往把「行」和「给我看看报告」写在一句里，只判整句是不是「行」会漏掉。
+ */
+export function isExplicitReportRequest(message: string) {
+  const text = String(message ?? "").trim();
+  if (!text) return false;
+  // 明确不要报告时一律不算：客户刚说「先不用报告」，不能反过来给他生成一份
+  if (/不(用|要|需要|急).{0,4}报告|别.{0,4}报告|报告.{0,4}(先|别|不用)/.test(text)) return false;
+  const direct = /(生成|出|做|整理成|弄|来|给)(一?份|个)?(正式|方案)?报告|报告吧|报告发我|出个报告/.test(text);
+  if (direct) return true;
+  // 观看型：看看报告 / 看下报告 / 报告看一下 / 报告给我；「报告里/中的…」是在问内容，不是要生成
+  const viewing = /看(看|一下|下)?\s*报告|报告.{0,3}(看|读|发|给)/.test(text);
+  if (viewing && !/报告(里|中|上|的)/.test(text)) return true;
+  // 承接型：先应一声（行/好/可以），再说要看报告
+  const leadIn = /^\s*(可以|行|好|好的|嗯|要|需要|那就|那)\s*[，,。！!、\s]*/.test(text);
+  return leadIn && /报告/.test(text) && !/报告(里|中|上|的)/.test(text);
+}
 
 function isProductComparisonResult(value: unknown): value is ProductComparisonResult {
   return Boolean(value && typeof value === "object"
@@ -411,32 +455,140 @@ export async function streamConversationReply(options: {
   const currentTaskState = await getConversationTaskState(app, conversation.id);
   if (providedChunks === undefined) currentTaskState.adviceBusinessContext = await loadAdviceBusinessContext(app, conversation, currentTaskState, userMessage.id);
   const queryBefore = structuredClone(currentTaskState.lastReferenceLookup?.query ?? {});
-  const readOnlyQueryBefore = structuredClone(currentConfirmedPageLookup(currentTaskState.confirmedPageLookup, conversation)?.query ?? queryBefore);
+  const readOnlyLookupBefore = currentConfirmedPageLookup(currentTaskState.confirmedPageLookup, conversation);
+  const readOnlyQueryBefore = structuredClone(readOnlyLookupBefore?.query ?? queryBefore);
   const toolRoutes = new Set<string>();
   const onToolRoute = (name: string) => { toolRoutes.add(name); };
   let agentFactValidationCode: string | undefined;
   let actionAvailability: Awaited<ReturnType<typeof explainCandidateAvailability>>;
+  let readOnlyAvailability: Awaited<ReturnType<typeof explainReadOnlyReferenceAvailability>>;
+  let referencePlanSourceMessageId: string | undefined;
   let chatReferenceRetention: import("./solution-action-semantic.js").SolutionSelectionIntent["chatReferenceRetention"];
   let reportQueued = false;
   const onReportQueued = () => { reportQueued = true; };
   const onFactValidation = (code: string) => { agentFactValidationCode = code; };
   const parsedDomain = providedChunks === undefined ? await resolveDomainTurn({ app, request, user, conversation, userMessage: content, taskState: currentTaskState, currentUserMessageId: userMessage.id }) : undefined;
   checkPreparation();
-  progress.complete("understanding");
-  const domainDecision = parsedDomain?.intent === "SOLUTION_ADVICE" && options.candidateQueryRevision != null
+  // 思考链：放在条件解析之后写，才能反映本轮刚确认的条件（只影响展示，不改对话流程）
+  /**
+   * 第一步就把「已知什么、还差什么」说清楚。
+   * 原来只写「已梳理问题」，客户看不出系统到底掌握了哪些条件。
+   */
+  {
+    // 条件在 selection_tasks 里，conversationTaskState 只有会话级上下文
+    const selectionState = await loadActiveTask(app.db, user.id, conversation.id).catch(() => null);
+    const state = (selectionState
+      ? { ...(selectionState.task as Record<string, unknown>), parts: selectionState.parts }
+      : null) as {
+      regionName?: string | null; regionCode?: string | null; buildingType?: string | null
+      parts?: Array<{ applicationPart?: string; systemScope?: string[]; systemScopeNames?: string[]; targetK?: number | null; calculationMode?: string | null }>
+    } | null;
+    const partLabel = (value?: string) => (value === "ROOF" ? "屋面" : value === "EXTERNAL_WALL" ? "外墙" : "");
+    const known: string[] = [];
+    const missing: string[] = [];
+    if (state?.regionName || state?.regionCode) known.push(`所在地区 ${state.regionName ?? state.regionCode}`);
+    else missing.push("所在地区");
+    if (state?.buildingType === "RESIDENTIAL") known.push("居住建筑");
+    else if (state?.buildingType === "PUBLIC") known.push("公共建筑");
+    else missing.push("建筑类型");
+    const firstPart = state?.parts?.[0];
+    const partText = partLabel(firstPart?.applicationPart);
+    if (partText) known.push(`部位 ${partText}`);
+    else missing.push("保温部位");
+    const systemText = firstPart?.systemScopeNames?.length ? firstPart.systemScopeNames.join("、") : "";
+    if (systemText) known.push(`系统 ${systemText}`);
+    else missing.push("保温系统");
+    if (firstPart?.targetK != null) known.push(`目标 K ≤ ${firstPart.targetK}`);
+    else missing.push("传热系数要求");
+    if (firstPart?.calculationMode) known.push(firstPart.calculationMode === "LAYERED" ? "分层计算" : "当量计算");
+    else missing.push("计算口径");
+    const text = `${known.length ? `已掌握：${known.join(" · ")}。` : ""}`
+      + `${missing.length ? `还差：${missing.join("、")}。` : "条件已齐，可以按这些条件筛选档位。"}`;
+    progress.complete("understanding", text);
+  }
+  let domainDecision = parsedDomain?.intent === "SOLUTION_ADVICE" && options.candidateQueryRevision != null
     && options.candidateQueryRevision !== currentTaskState.lastReferenceLookup?.candidateQueryRevision
     ? { ...targetedDomainFallback(currentTaskState, "LLM", "REVISION_CHANGED"), unresolved: ["候选列表已变化，请基于最近显示的候选继续参考建议。"] } : parsedDomain;
+  /**
+   * 客户只回一个明确数值（0.15 / 0.4 / 0.3 左右）时，模型常判成「需要澄清」，
+   * 于是又反问「是不是传热系数」。规则层已经不管这情形了，模型层也要压住，
+   * 否则同一个反问会从另一条路径冒出来。
+   */
+  if (domainDecision && domainDecision.intent === "CLARIFY"
+    && /^\s*[01](?:\.\d{1,3})?\s*(?:左右|上下|以下|以内)?\s*$/.test(content)) {
+    domainDecision = { ...domainDecision, intent: "SOLUTION_ADVICE", unresolved: [] };
+  }
+
+  /**
+   * 客户只回一个明确数值（0.15 / 0.4 / 0.3 左右）时，模型常判成「需要澄清」，
+   * 于是又反问「是不是传热系数」。规则层已经不管这情形了，模型层也要压住，
+   * 否则同一个反问会从另一条路径冒出来。
+   */
+  if (domainDecision && domainDecision.intent === "CLARIFY"
+    && /^\s*[01](?:\.\d{1,3})?\s*(?:左右|上下|以下|以内)?\s*$/.test(content)) {
+    domainDecision = { ...domainDecision, intent: "SOLUTION_ADVICE", unresolved: [] };
+  }
+
+  /**
+   * 「就这些生成报告」这类说法，模型常判成普通选型，结果又重复一遍推荐语。
+   * 报告意图很明确，这里做确定性覆盖，不让它取决于模型发挥。
+   */
+  if (domainDecision && domainDecision.intent !== "REPORT_REQUEST"
+    && /(生成|出|做|整理成|弄)(一?份|个)?(正式|方案)?报告|报告(发给|给我|出|生成)|报告吧/.test(content)) {
+    domainDecision = { ...domainDecision, intent: "REPORT_REQUEST", requestedEffect: "REPORT_GENERATION" } as typeof domainDecision;
+  }
   const invalidatedAdvice = invalidateAdviceOnTopicChange(currentTaskState, domainDecision?.intent, content, domainDecision);
   if (invalidatedAdvice !== currentTaskState) {
     Object.assign(currentTaskState, invalidatedAdvice);
     await saveConversationTaskState(app, conversation.id, currentTaskState);
   }
   const solutionContext = { app, request, user, conversation, domainDecision };
+  if (domainDecision?.mutation === "QUERY" || domainDecision?.semantic?.relation === "SWITCH_TOPIC"
+    || domainDecision?.semantic?.relation === "CANCEL") delete currentTaskState.referenceReportReadContext;
   if (domainDecision && !domainDecision.semantic?.pageQuery && (domainDecision.mutation === "SOLUTION" || domainDecision.mutation === "REPORT"
     || domainDecision.mutation === "CALCULATE" || domainDecision.semantic?.relation === "SWITCH_TOPIC")) delete currentTaskState.confirmedPageLookup;
   const solutionEnabled = providedChunks === undefined && (user.clientType === "C_APP" || user.clientType === "PC_AI");
+  /**
+   * 合规类提问（执行哪个标准、限值多少）不走选型增量：
+   * 否则「外墙」一词就会把任务推进到第二步，回复变成"您要做哪套系统"，
+   * 把客户问的标准要求完全盖掉。
+   */
+  const complianceQuestion = isThermalComplianceIntent(content);
+  // 选型增量是辅助能力：抽不到、读不到任务都不应打断本轮回答
+  const selectionTurn = solutionEnabled && !complianceQuestion
+    ? await applySelectionDeltaTurn(solutionContext, content, domainDecision?.semantic?.selectionDelta ?? null)
+      .catch((error: unknown) => {
+        // 吞掉但必须留痕：选型链路的异常不能静默，否则排查时只剩"没有进入选型"
+        solutionContext.app.log?.warn?.({ err: error }, "选型增量处理失败，本轮按普通对话继续");
+        return null;
+      })
+    : null;
+  const absorbed: AbsorbSelectionResult | null = solutionEnabled
+    ? await absorbCustomerSelection(solutionContext, content).catch((): AbsorbSelectionResult | null => (
+      selectionTurn?.blockedFormal
+        ? { hold: selectionTurn.followUp || null, recommendNow: false, dto: selectionTurn.dto }
+        : null
+    ))
+    : null;
+  /**
+   * 推送用最新状态：absorbCustomerSelection 在本轮可能改写了任务（例如改城市），
+   * 而 selectionTurn 的 dto 是它之前算的。用旧 dto 会让界面停在旧城市。
+   */
+  const selectionTaskForSse = absorbed?.dto ?? selectionTurn?.dto ?? null;
+  /** 本轮城市被改写时，必须告诉用户「之前的结果已失效」，不能静默换掉条件 */
+  const regionChanged = Boolean(selectionTurn && selectionTaskForSse
+    && selectionTurn.dto.regionName !== selectionTaskForSse.regionName);
+  const withRegionNote = (text: string) => (regionChanged
+    // 改城市会让原推荐失效：既要说明已改，也要说明旧结果不能再用
+    ? `已按${selectionTaskForSse?.regionName ?? "新城市"}更新项目城市，之前的推荐已作废并重新核对。${text}`
+    : text);
+  // 先把本轮收到的条件确认一句，再问下一项；否则客户说了 K 却只听到「你要做什么系统」
+  const selectionHold = absorbed?.hold
+    ? `${absorbed.acknowledged ?? ""}${absorbed.hold}`
+    : null;
+  const recommendNow = absorbed?.recommendNow === true;
   const directAdvice = domainDecision?.intent === "SOLUTION_ADVICE";
-  const adviceQuery = directAdvice && Boolean(domainDecision?.requiresCandidateQuery);
+  const adviceQuery = !selectionHold && !recommendNow && directAdvice && Boolean(domainDecision?.requiresCandidateQuery);
   const activeSolution = solutionEnabled && !directAdvice ? await loadActiveSolution(solutionContext) : null;
   const editableSolution = isEditableSolution(activeSolution) && activeSolution.projectId === conversation.projectId ? activeSolution : null;
   const lookupRevision = currentTaskState.lastReferenceLookup?.candidateQueryRevision;
@@ -465,6 +617,7 @@ export async function streamConversationReply(options: {
         : taskDecision.state.selectedReportType } : undefined;
   const reportContext = { app, request, user, conversation, userMessage: content, taskState: taskDecision.state, domainDecision, reportAuthorization };
   const reportAuthorized = hasReportAuthorization(reportContext);
+  const directReferenceReport = !reportAuthorized && hasReferenceReportAuthorization(reportContext);
   const directSolutionReport = reportAuthorized && isSolutionReportRequest(reportContext,
     validatedReportResume?.selectedUserSelection?.selectionKind === "PRODUCT" ? "material_compare" : taskDecision.state.selectedReportType);
   if (domainDecision?.mutation === "NONE" && !action && !selectedIds?.length && !optionIds?.length && !optionId && !reportAuthorization) taskDecision.state = currentTaskState;
@@ -472,8 +625,10 @@ export async function streamConversationReply(options: {
   const taskContext = formatConversationTaskContext(domainDecision?.intent === "KNOWLEDGE_EXPLAIN" || domainDecision?.intent === "GENERAL"
     ? { taskType: "GENERAL", userGoal: content } : taskDecision.state);
   const productEvents: Array<{event:string;data:unknown}> = [];
-  if (providedChunks === undefined && domainDecision && ["PRODUCT_DISCOVERY", "PRODUCT_DETAIL", "MATERIAL_COMPARE"].includes(domainDecision.intent)) progress.start("products");
-  const productRead = providedChunks === undefined && domainDecision && ["PRODUCT_DISCOVERY","PRODUCT_DETAIL","MATERIAL_COMPARE"].includes(domainDecision.intent)
+  const priceAsk = /多少钱|什么价|价格|报价|贵不贵/.test(content) && !selectionHold && !recommendNow;
+  const selectionCollecting = Boolean(selectionHold || recommendNow || priceAsk);
+  if (!selectionCollecting && providedChunks === undefined && domainDecision && ["PRODUCT_DISCOVERY", "PRODUCT_DETAIL", "MATERIAL_COMPARE"].includes(domainDecision.intent)) progress.start("products");
+  const productRead = !selectionCollecting && providedChunks === undefined && domainDecision && ["PRODUCT_DISCOVERY","PRODUCT_DETAIL","MATERIAL_COMPARE"].includes(domainDecision.intent)
     ? await resolveProductConsultation({app,request,user,conversation,domainDecision,userMessage:content,taskState:currentTaskState,
       onEvent:(event,data)=>productEvents.push({event,data})}) : undefined;
   checkPreparation();
@@ -527,7 +682,7 @@ export async function streamConversationReply(options: {
   }
   const directDomainRead = Boolean(domainDecision && (isReferenceRead(domainDecision) || domainDecision.intent === "COMPARE_CANDIDATES" || domainDecision.intent === "CLARIFY" || domainDecision.intent === "COMPLIANCE_CHECK" || directAdvice));
   const pureExplanation = domainDecision?.intent === "KNOWLEDGE_EXPLAIN" && !reportAuthorization && !optionId && !selectedIds?.length && !optionIds?.length;
-  const structuredRequest = domainDecision && !domainDecision.semantic?.pageQuery && (domainDecision.mutation === "QUERY" || domainDecision.requiresCandidateQuery)
+  const structuredRequest = !selectionHold && !recommendNow && domainDecision && !domainDecision.semantic?.pageQuery && (domainDecision.mutation === "QUERY" || domainDecision.requiresCandidateQuery)
     ? resolveStructuredReferenceQuery(content, currentTaskState.lastReferenceLookup, { intent: "REFERENCE_LOOKUP" }) : null;
   const structuredReference = structuredRequest?.needsClarification ? null : structuredRequest;
   const allowedTools = selectAllowedToolNames({
@@ -538,10 +693,11 @@ export async function streamConversationReply(options: {
   const agentModel = providedChunks !== undefined ? null : await resolveAgentModel(runtime, app.db);
   // 查表由共享查询服务执行一次，不能由Tool Loop决定是否补查已发布图集或重复刷新候选。
   const directCalculation = domainDecision?.intent === "THERMAL_CALCULATE" && Boolean(domainDecision.semantic?.calculationRequest);
-  const agentEnabled = Boolean(agentModel && allowedTools.length > 0 && !directCalculation && !domainDecision?.semantic?.calculationRead && !parameterRead && !domainDecision?.semantic?.factRead && domainDecision?.mutation !== "QUERY" && !directDomainRead && !directSolutionReport && !directProductRead && !pureExplanation);
+  const agentEnabled = Boolean(!selectionCollecting && agentModel && allowedTools.length > 0 && !directCalculation && !domainDecision?.semantic?.calculationRead && !parameterRead && !domainDecision?.semantic?.factRead && domainDecision?.mutation !== "QUERY" && !directDomainRead && !directSolutionReport && !directReferenceReport && !directProductRead && !pureExplanation);
 
   // Agent 路径由工具按需检索；无工具模型或知识问答注入仍走预检索，避免假装已有 Agent 能力。
-  const needKnowledgeLookup = adviceQuery || !complianceExplanation && !parameterRead && !agentEnabled && !directDomainRead && !directProductRead && capabilities.needKnowledgeSearch;
+  const needKnowledgeLookup = !selectionCollecting && (adviceQuery || !complianceExplanation && !parameterRead && !domainDecision?.semantic?.calculationRead
+    && !agentEnabled && !directDomainRead && !directProductRead && capabilities.needKnowledgeSearch);
   if (needKnowledgeLookup && providedChunks === undefined) progress.start("knowledge");
   const { chunks, retrievalFailed } = await loadKnowledgeForGeneration({
     app,
@@ -556,7 +712,15 @@ export async function streamConversationReply(options: {
   });
   checkPreparation();
   if (retrievalFailed) progress.interrupt("error");
-  else progress.complete("knowledge");
+  else {
+    // 说清楚检索到底命中了什么，而不是只写「已完成知识库查询」
+    const chunkCount = Array.isArray(chunks) ? chunks.length : 0;
+    progress.complete("knowledge", needKnowledgeLookup
+      ? (chunkCount > 0
+        ? `在知识库里检索到 ${chunkCount} 条相关内容，正在核对是否适用。`
+        : "这次在知识库里没有检索到直接相关的内容。")
+      : "");
+  }
   progress.sources(toAiSources(chunks));
   if(needKnowledgeLookup && providedChunks===undefined) onToolRoute("backend:knowledge");
 
@@ -572,11 +736,113 @@ export async function streamConversationReply(options: {
     || (capabilities.needKnowledgeSearch && capabilities.explicitKnowledgeRequest));
   const candidateEvents: Array<{ event: string; data: unknown }> = [];
   const onCandidateEvent = (event: string, data: unknown) => { if (event === "report_queued") onReportQueued(); candidateEvents.push({ event, data }); };
+  /** 对比结论：客户要对比时用它替换推荐语（与推荐同层，便于后续覆盖） */
+  let compareNarrative = "";
+  /** 对比表数据：落库用，历史回看时能重新渲染 */
+  let storedComparison: unknown = null;
+  let selectionRecommend: Awaited<ReturnType<typeof querySolutionCandidates>> | null = null;
+  if (recommendNow) {
+    const active = await loadActiveTask(app.db, user.id, conversation.id).catch(() => null);
+    const part = active?.parts.find(item => item.targetK != null) ?? active?.parts[0];
+    selectionRecommend = part?.targetK != null ? await querySolutionCandidates({ ...solutionContext, onEvent: onCandidateEvent }, {
+      intent: "REFERENCE_LOOKUP",
+      metric: "K",
+      targetK: Number(part.targetK),
+      targetValue: Number(part.targetK),
+      mode: "MAX_LIMIT",
+      systemIds: part.systemScope?.length ? part.systemScope : undefined,
+    }) : null;
+    if (selectionRecommend) {
+      await publishCandidateResult({ ...solutionContext, taskState: taskDecision.state, onEvent: onCandidateEvent }, {
+        query: selectionRecommend.queryState,
+        candidates: selectionRecommend.candidates,
+        createdAt: new Date().toISOString()
+      });
+      /**
+       * 推荐之后补一张「同样做到这个 K，传统材料要厚多少」的对比。
+       * 固定热阻取自真实推荐档位（总热阻 − 保温层热阻），不假设墙体；
+       * 对照材料只取产品管理里标记为「传统」的已发布产品，没有就整张表不出。
+       */
+      /**
+       * 对比基准要跟着客户选的档位走：客户定了 45mm，就拿 45mm 去比，
+       * 而不是固定用最薄档。前面已经加载过 activeSolution，这里直接复用。
+       */
+      const selectedCandidateId = (activeSolution as { selectedCandidateIds?: string[] } | null)?.selectedCandidateIds?.[0];
+      const candidateList = selectionRecommend.candidates;
+      const selectedIndex = selectedCandidateId
+        ? candidateList.findIndex(item => (item as { candidateId?: string }).candidateId === selectedCandidateId)
+        : -1;
+      const top = selectedIndex >= 0 ? candidateList[selectedIndex] : candidateList[0];
+      // 线上存在「产品层热阻 = 总热阻」的档位，相减为 0，此时回落到表面换热阻 + 基层墙体
+      const fixedResistance = top ? await resolveFixedResistance(app.db, {
+        totalResistance: top.totalThermalResistance ?? null,
+        productResistance: top.productThermalResistance ?? null,
+        substrateMaterial: top.substrateMaterial ?? null,
+        substrateThicknessMm: top.substrateThickness ?? null
+      }).catch(() => null) : null;
+      // 客户开口要对比才出表；推荐那一轮只做邀请，不硬塞对比结果
+      const wantsCompare = /对比|比较|比一比|比一下|比比|哪个好|优势|差别|区别|差在哪|和.{1,8}比|跟.{1,8}比|比.{1,4}怎么样/.test(content);
+      if (top && fixedResistance != null && part?.targetK != null && wantsCompare) {
+        const materials = await loadTraditionalMaterials(app.db).catch(() => []);
+        const comparison = buildMaterialComparisonPayload({
+          materials,
+          targetK: Number(part.targetK),
+          fixedResistance: fixedResistance.value,
+          fixedResistanceBasis: fixedResistance.basis,
+          vicp: {
+            name: top.systemName ?? "VICP",
+            thicknessMm: top.thicknessMm ?? 0,
+            kValue: top.kValue ?? 0,
+            // 对比表口径：VICP 导热系数 ≤0.005、A2 级不燃。
+            // 之前都传 null，导致表里这两行永远是「—」，客户看不出对比基础。
+            lambda: VICP_BASELINE.thermalConductivity,
+            correctionFactor: 1,
+            combustionGrade: VICP_BASELINE.combustionGrade
+          }
+        });
+        if (comparison) {
+          storedComparison = comparison;
+          writeSse(reply, "material_comparison", comparison);
+          // 用真实算出的厚度说话：客户最关心「同样达标，我要多厚、防火够不够」
+          const atTarget = (keyword: string) => comparison.materials
+            .find(item => item.name.includes(keyword))?.thicknessAtTargets
+            .find(item => Math.abs(item.targetK - Number(part.targetK)) < 1e-9)?.thicknessMm ?? null;
+          const pairs = [
+            ["岩棉板", atTarget("岩棉")],
+            ["热固复合聚苯板", atTarget("热固")],
+            ["石墨板 GEPS", atTarget("石墨")],
+            ["XPS", atTarget("挤塑")],
+            ["聚氨酯", atTarget("聚氨酯")]
+          ].filter(([, mm]) => typeof mm === "number" && mm! > 0) as Array<[string, number]>;
+          const vicpMm = Number(top.thicknessMm ?? 0);
+          const thinnestOther = pairs.length ? Math.min(...pairs.map(([, mm]) => mm)) : null;
+          const ratio = thinnestOther && vicpMm > 0 ? (thinnestOther / vicpMm).toFixed(1) : "";
+          // 取对比表里倍数最小的那种（聚氨酯 4~3 倍），说法统一到客户手里的表
+          const thinnestRatioMaterial = (comparison.materials ?? [])
+            .filter(item => item.thicknessRatioVsVicp)
+            .sort((left, right) => Number.parseInt(left.thicknessRatioVsVicp!.split("~").pop()!, 10) - Number.parseInt(right.thicknessRatioVsVicp!.split("~").pop()!, 10))[0];
+          const ratioText = thinnestRatioMaterial?.thicknessRatioVsVicp ?? "";
+          const thinnestName = thinnestRatioMaterial?.name ?? "传统材料";
+          const fireLine = "防火等级上，VICP 是 A2 级不燃，GEPS、XPS、聚氨酯都是 B1 级；岩棉和 G 型同样是 A2，但厚度要大得多。";
+          // 四项口径齐备：导热系数、多档厚度、级别、防火等级
+          const lambdaLine = `VICP 导热系数按 ≤0.005 算，传统材料从 0.024 到 0.055 不等，导热系数差一倍，厚度就差一倍。`;
+          compareNarrative = `按你要的 K≤${Number(part.targetK).toFixed(2)} 算，VICP 用 ${vicpMm}mm 就够；`
+            + (pairs.length ? `换成${pairs.map(([name, mm]) => `${name}要 ${mm}mm`).join("、")}。` : "")
+            // 倍数用对比表口径（同标准下材料厚度比），不用精算值——
+            // 精算含基层墙体热阻，会把倍数压到 2 倍左右，和表里的 4~3 倍自相矛盾
+            + (ratioText ? `就算最薄的${thinnestName}，同标准下也要做到 VICP 的 ${ratioText} 厚度。` : "")
+            + `${lambdaLine}${fireLine}`
+            + `对${selectionTaskForSse?.regionName ?? "你这边"}的${selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "住宅" : "公建"}外墙来说，直接用 VICP 能省下外墙厚度和锚固、找平这些配套工序。`
+            + `要现在出方案报告吗？说一声我就按这套条件生成。`;
+        }
+      }
+    }
+  }
   if (domainDecision?.semantic?.factRead || capabilities.needReferenceLookup || adviceQuery) progress.start("references");
   const factReadResult = providedChunks === undefined && domainDecision?.semantic?.factRead
     && (domainDecision.intent === "KNOWLEDGE_EXPLAIN" || domainDecision.intent === "REFERENCE_DETAIL") ? await resolveReferenceFactRead({
     ...solutionContext, userMessage: content, taskState: taskDecision.state, candidateQueryRevision: options.candidateQueryRevision }, chunks) : undefined;
-  const referenceQuery = factReadResult ?? (adviceQuery && !structuredReference
+  const referenceQuery = selectionHold || recommendNow ? undefined : factReadResult ?? (adviceQuery && !structuredReference
     ? await resolveReferenceQueryWithoutAgent({ ...solutionContext, userMessage: content, taskState: taskDecision.state, onEvent: onCandidateEvent,
       domainDecision: { ...domainDecision!, intent: "REFERENCE_REFINE", mutation: "QUERY" }, candidatePublication: "READ_ONLY_ADVICE" })
     : !directAdvice && !structuredReference && !solutionIntent && providedChunks === undefined && !agentEnabled && (capabilities.needReferenceLookup || directDomainRead) && (!waitingRunPreview || directDomainRead)
@@ -591,7 +857,7 @@ export async function streamConversationReply(options: {
   const referencePageQuery = structuredReference?.query ?? referenceQuery?.facts.query;
   const scopedReferencePageQuery = taskDecision.state.confirmedKnowledgeSourceIds?.length && !referencePageQuery?.documentIds
     ? { ...referencePageQuery, documentIds: taskDecision.state.confirmedKnowledgeSourceIds } : referencePageQuery;
-  const pageReferences = solutionIntent ? undefined : providedChunks !== undefined && options.loadPageReferences ? await options.loadPageReferences()
+  const pageReferences = selectionCollecting || solutionIntent ? undefined : providedChunks !== undefined && options.loadPageReferences ? await options.loadPageReferences()
     : (!directDomainRead || adviceQuery) && !agentEnabled && (capabilities.needReferenceLookup || adviceQuery)
       ? referenceFacts ? undefined : await loadUnifiedReferencePages(solutionContext,
         taskDecision.state.confirmedKnowledgeSourceIds?.length ? chunks.filter(hit => taskDecision.state.confirmedKnowledgeSourceIds!.includes(hit.documentId)) : chunks,
@@ -603,6 +869,10 @@ export async function streamConversationReply(options: {
   if (pageReferences) progress.sources(pageReferences.pages.map(item => ({ title: item.page.documentTitle, pageLabel: item.page.pageLabel })));
   const knowledgeSolutionCandidates = pageReferences && "solutionCandidates" in pageReferences && Array.isArray(pageReferences.solutionCandidates)
     ? pageReferences.solutionCandidates as import("./solution-workflow.js").SolutionCandidateSnapshot[] : [];
+  const adjustmentAnswer = domainDecision?.adjustmentBaseline && domainDecision.mutation === "QUERY"
+    ? describeReferenceAdjustment(domainDecision.adjustmentBaseline, (referenceQuery && "candidates" in referenceQuery ? referenceQuery.candidates : undefined) ?? knowledgeSolutionCandidates,
+      pageReferences?.requestQuery?.thicknessMm ?? referenceQuery?.facts.query.thicknessMm) : undefined;
+  if (adjustmentAnswer && pageReferences?.authoritative) pageReferences.answer = `${adjustmentAnswer}\n\n${pageReferences.answer}`;
   if (domainDecision?.queryResultMode === "FACTS_ONLY" && pageReferences) {
     pageReferences.readOnlyPageFacts = true;
     pageReferences.pages.forEach(page => { page.answerStyle = undefined; });
@@ -610,8 +880,9 @@ export async function streamConversationReply(options: {
   if (pageReferences?.authoritative && (pageReferences.readOnlyPageFacts || domainDecision?.mutation === "QUERY")
     && pageReferences.query && !pageReferences.query.unresolved?.length)
     taskDecision.state.confirmedPageLookup = { query: pageReferences.query, requestQuery: pageReferences.requestQuery ?? referencePageQuery, createdAt: new Date().toISOString(), conversationId: conversation.id,
-      userId: user.id, projectId: conversation.projectId, clientApp: conversation.clientApp };
-  if (solutionEnabled && !pageReferences?.readOnlyPageFacts && (knowledgeSolutionCandidates.length || pageReferences?.authoritative && pageReferences.query?.documentIds?.length))
+      userId: user.id, projectId: conversation.projectId, clientApp: conversation.clientApp,
+      matchedCount: pageReferences.queryDiagnostics?.matchedCount ?? pageReferences.totalMatched, sourceMessageId: assistantMessage.id };
+  if (solutionEnabled && !selectionHold && !recommendNow && !pageReferences?.readOnlyPageFacts && (knowledgeSolutionCandidates.length || pageReferences?.authoritative && pageReferences.query?.documentIds?.length))
     await publishCandidateResult({ ...solutionContext, taskState: taskDecision.state, onEvent: onCandidateEvent, candidatePublication: "READ_ONLY_ADVICE" }, {
       query: pageReferences?.query ?? referenceQuery?.facts.query ?? taskDecision.state.lastReferenceLookup?.query ?? {}, candidates: knowledgeSolutionCandidates, createdAt: new Date().toISOString() });
   if (adviceQuery && !referenceQuery?.needsClarification && taskDecision.state.lastReferenceLookup?.candidateQueryRevision === lookupRevision)
@@ -640,6 +911,7 @@ export async function streamConversationReply(options: {
   const built = await buildAiContext({
     app,
     conversation,
+    user,
     currentMessage: content,
     runtime,
     projectContext,
@@ -660,7 +932,14 @@ export async function streamConversationReply(options: {
   const messages: ModelMessage[] = built.messages;
 
   checkPreparation();
-  for (const { event, data } of candidateEvents) writeSse(reply, event, data);
+  let selectionAttached = false;
+  for (const { event, data } of candidateEvents) {
+    if (event === "solution_state" && selectionTurn && data && typeof data === "object") {
+      writeSse(reply, event, { ...data, selectionTask: selectionTaskForSse ?? selectionTurn.dto, selectionFollowUp: selectionTurn.followUp });
+      selectionAttached = true;
+    } else writeSse(reply, event, data);
+  }
+  if (selectionTurn && !selectionAttached) writeSse(reply, "solution_state", { selectionTask: selectionTaskForSse ?? selectionTurn.dto, selectionFollowUp: selectionTurn.followUp });
   await app.db.update(aiMessages).set({ status: "STREAMING", startedAt: new Date() }).where(eq(aiMessages.id, assistantMessage.id));
   progress.start("composing");
 
@@ -676,11 +955,198 @@ export async function streamConversationReply(options: {
   let agentSources: unknown[] | null = null;
   let referencePages: unknown[] = [];
   let finishReason: "COMPLETED" | "WAITING_USER_INPUT" = "COMPLETED";
+  let customerHelpComposed = false;
 
   const streamBody = async (modelConfig: typeof runtime.primary) => {
+    const earlier = messages.flatMap(item => {
+      if (typeof item.content === "string") return [item.content];
+      if (!Array.isArray(item.content)) return [];
+      return item.content.flatMap(part => typeof part === "object" && part && "text" in part && part.text ? [String(part.text)] : []);
+    });
+    // earlier 里最后一条就是当前这句用户消息，直接传给澄清器会导致「永远看不到上一句助手话术」，
+    // 于是系统刚问完传热系数、客户答 0.45，又被反问一遍。这里取最后一条助手侧的话。
+    const dialogueHistory = [...(earlier ?? [])].filter(item => item.trim() !== content.trim());
+    const lastAssistantTurn = [...dialogueHistory].reverse().find(item => /传热系数|当量|分层|体系|系统|城市|建筑/.test(item)) ?? "";
+    const scripted = resistanceDialogueTurn(content, lastAssistantTurn ? [lastAssistantTurn] : []);
+    if (process.env.SEL_DEBUG) console.warn("SCRIPTED", JSON.stringify({ ok: Boolean(scripted), last: String(lastAssistantTurn).slice(0, 50) }));
+    if (scripted) {
+      fullText = scripted;
+      writeSse(reply, "delta", { text: fullText });
+      return;
+    }
+    if (selectionHold) {
+      fullText = withRegionNote(selectionHold);
+      writeSse(reply, "delta", { text: fullText });
+      return;
+    }
+    /**
+     * 「出报告」这类要求不交给模型判断要不要调工具：
+     * 客户已经选定系统、K 和口径，条件就是确认过的，这里直接生成正式方案报告。
+     */
+    /**
+     * 报告要求有显式和承接两种：
+     * 显式——「出报告」「生成一份报告」；承接——上一轮我问过「要现在出方案报告吗」，客户回「可以/好/继续」。
+     * 后者不做的话，客户顺着话头说「可以」就落到普通选型里，体验断掉。
+     */
+    const explicitReport = isExplicitReportRequest(content);
+    const confirmOnly = /^\s*(可以|好|好的|行|嗯|好呀|继续|继续吧|那就出吧|出吧|要|需要)[\s。！!]*$/.test(content.trim());
+    let askedReportLastTurn = false;
+    if (confirmOnly) {
+      try {
+        const recentAssistant = await app.db.select({ content: aiMessages.content }).from(aiMessages)
+          .where(and(eq(aiMessages.conversationId, conversation.id), eq(aiMessages.role, "ASSISTANT")))
+          .orderBy(desc(aiMessages.createdAt)).limit(3);
+        askedReportLastTurn = recentAssistant.some(item => /要现在出方案报告吗|要不要.*报告|出.*报告吗/.test(item.content ?? ""));
+      }
+      catch { askedReportLastTurn = false; }
+    }
+    if (explicitReport || (confirmOnly && askedReportLastTurn)) {
+      try {
+        const generated = await generateSolutionSchemeReport({
+          app,
+          conversationId: conversation.id,
+          projectId: conversation.projectId ?? null,
+          userId: user.id,
+          userName: ""
+        });
+        if (generated) {
+          // 报告轮不再挂推荐参数表，后续所有「是否带表格」的判断都靠这个标记
+          reportQueued = true;
+          writeSse(reply, "report_queued", { reportId: generated.reportId, taskId: generated.taskId, status: "QUEUED", reportType: "solution_scheme" });
+          fullText = "已按你确认的条件生成方案报告，正在出 PDF。报告里有逐层传热系数推导、产品参数表，做过对比的话也会带上对比结论。";
+          writeSse(reply, "delta", { text: fullText });
+          return;
+        }
+        fullText = "出报告还需要先把条件定齐：保温系统、目标传热系数、按当量还是分层算。补齐后我马上生成。";
+        writeSse(reply, "delta", { text: fullText });
+        return;
+      }
+      catch (error) {
+        /**
+         * 报告没生成就直说。以前这里只记一条日志，然后继续往下走，
+         * 客户点「出报告」会原封不动再收到一遍推荐话术，看起来像系统没听懂。
+         */
+        request.log?.warn?.({ err: error, code: (error as { code?: string })?.code }, "方案报告生成失败");
+        fullText = "这份报告这次没生成成功，你的条件我没动。可以直接点下方「生成报告」再来一次；如果还不行，告诉我你想用哪套构造编号，我按编号出。";
+        writeSse(reply, "delta", { text: fullText });
+        return;
+      }
+    }
+    if (selectionRecommend) {
+      // 用本次真实条件说话，别再念同一句模板：客户刚说「换成分层」「换成三型的」都要有回应
+      const recPart = selectionTaskForSse?.parts?.[0];
+      const recCandidates = (selectionRecommend as { candidates?: Array<{ systemName?: string, thicknessMm?: number, kValue?: number, constructionCode?: string }> }).candidates ?? [];
+      // 候选为空时（零命中）系统名就没了，改从任务条件里取——客户刚选的系统必须出现在回话里
+      const sysName = recCandidates[0]?.systemName
+        ?? (recPart as { systemScopeNames?: string[] } | undefined)?.systemScopeNames?.join("、")
+        ?? "";
+      const recK = recPart?.targetK == null ? "" : `K≤${Number(recPart.targetK).toFixed(2)}`;
+      const recMode = recPart?.calculationMode === "LAYERED" ? "分层计算" : recPart?.calculationMode === "EQUIVALENT" ? "当量计算" : "";
+      const thinnest = [...recCandidates].sort((left, right) => Number(left.thicknessMm) - Number(right.thicknessMm))[0];
+      const asked = String(userMessage?.content ?? "");
+      const changedNow = /改成|改为|换成|换成分层|换成当量|调整成|重新算/.test(asked);
+      /**
+       * 多体系时不能只报第一套的名字：客户明明选了 7 套，回话却说「I型VICP薄抹灰」，
+       * 会以为只算了这一套。这里按体系数量改说法，并注明最薄那档属于哪一套。
+       */
+      const scopeCount = (recPart as { systemScope?: string[] } | undefined)?.systemScope?.length ?? 0;
+      const systemLabel = scopeCount > 1 ? `${scopeCount} 套体系` : sysName;
+      const conditions = [selectionTaskForSse?.regionName, selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "居住建筑" : "公共建筑", systemLabel, recK, recMode]
+        .filter(Boolean).join(" · ");
+      fullText = selectionRecommend.matchedCount
+        ? withRegionNote(`${changedNow ? "好的，已按你刚改的条件重新核对：" : "已按这些条件核对："}${conditions}。`
+          + `合格的档位有 ${selectionRecommend.matchedCount} 个`
+          + `${thinnest?.thicknessMm != null ? `，其中最薄的是 ${thinnest.thicknessMm}mm（K=${Number(thinnest.kValue).toFixed(3)}${scopeCount > 1 && thinnest.systemName ? `，属于${thinnest.systemName}` : ""}）` : ""}。`
+          + `具体数值见下方表格；想用哪套直接说${recCandidates[0]?.constructionCode ? `「${recCandidates[0].constructionCode}」` : "构造编号"}或「全都」。`
+          + `要现在出方案报告吗？想先看和岩棉板、XPS 这些传统材料的对比，也可以说一声。`)
+        : withRegionNote(await (async () => {
+          /**
+           * 部位与系统不匹配是最常见的「查不到」原因：
+           * 客户要做屋面，选的却是「预制混凝土夹心外墙板」，这时候让人去放宽 K 值是误导。
+           */
+          const partIsRoof = (recPart as { applicationPart?: string } | undefined)?.applicationPart === "ROOF";
+          const names = String(systemLabel ?? "") + sysName;
+          const mentionsWall = /外墙/.test(names);
+          const mentionsRoof = /屋面|屋顶/.test(names);
+          if ((partIsRoof && mentionsWall) || (!partIsRoof && mentionsRoof)) {
+            return `按 ${conditions} 查过了，没有可用档位——您要做的是${partIsRoof ? "屋面" : "外墙"}，但选中的系统是${mentionsWall ? "外墙" : "屋面"}系统，部位对不上。`
+              + `${partIsRoof ? "如果实际要做外墙，我按外墙重查；如果要屋面，建议换一套屋面用的系统。" : "如果实际要做屋面，我按屋面重查；如果要外墙，建议换一套外墙用的系统。"}`;
+          }
+          /**
+           * 零命中时先查另一口径有没有数据，再给建议：
+           * 「换一种算法」太笼统，客户不知道换什么，也不知道换了有没有。
+           */
+          const systemIds = ((recPart as { systemScope?: string[] } | undefined)?.systemScope ?? []).filter(Boolean);
+          const currentMode = (recPart as { calculationMode?: "EQUIVALENT" | "LAYERED" | null } | undefined)?.calculationMode ?? null;
+          const otherMode: "EQUIVALENT" | "LAYERED" = currentMode === "LAYERED" ? "EQUIVALENT" : "LAYERED";
+          const countInMode = async (mode: "EQUIVALENT" | "LAYERED") => {
+            if (!systemIds.length) return 0;
+            try {
+              const [row] = await app.db.select({ total: count() }).from(thermalReferenceRows)
+                .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
+                .where(and(inArray(constructionSchemes.systemId, systemIds), eq(thermalReferenceRows.calculationMode, mode)));
+              return Number(row?.total ?? 0);
+            } catch { return 0; }
+          };
+          const currentCount = currentMode ? await countInMode(currentMode) : 0;
+          const otherCount = await countInMode(otherMode);
+          const modeName = recMode ? recMode.replace("计算", "") : "";
+          const otherName = otherMode === "LAYERED" ? "分层" : "当量";
+          /**
+           * 「查不到」有两种完全不同的原因，提示必须分开：
+           * 一种是这一口径压根没有档位，另一种是有档位但都达不到目标 K。
+           * 以前一律说「没有X口径的数据」，客户明明看到图集有，会以为系统坏了。
+           */
+          if (currentCount > 0) {
+            return `按 ${conditions} 查过了，${modeName ? `${modeName}口径` : "这个口径"}下共 ${currentCount} 个档位，但没有满足目标的；`
+              + `可以放宽传热系数，或者换一套系统我再查。`;
+          }
+          if (otherCount > 0) {
+            return `这套系统${modeName ? `没有${modeName}口径的数据` : "这个口径没有数据"}，档位是按${otherName}口径标定的。`
+              + `要我按${otherName}算一遍吗？直接说「按${otherName}算」就行。`;
+          }
+          return `${conditions ? `按 ${conditions} 查过了，` : "按你说的条件查过了，"}暂时没有能直接用的档位。`
+            + `这套系统在两个口径下都没有可用档位，建议换一套系统；也可以放宽传热系数我再查一遍。`;
+        })());
+      // 客户要的是对比，就把推荐语换成对比结论
+      if (compareNarrative)
+        fullText = compareNarrative;
+      writeSse(reply, "delta", { text: fullText });
+      return;
+    }
+    /**
+     * 本轮条件确有推进（例如刚记下目标 K）时，直接用进度器给出的下一问回答。
+     * 否则模型会自由发挥——实测出现过「状态已记下 K，回复还在问 0.30 是不是传热系数」，
+     * 用户按提示回答反而把流程带偏。这里保证「状态推进」与「话术」同步。
+     */
+    if (selectionTurn?.applied && selectionTurn.followUp) {
+      fullText = withRegionNote(selectionTurn.followUp);
+      writeSse(reply, "delta", { text: fullText });
+      return;
+    }
+    if (canOfferCustomerHelp(content, domainDecision)) {
+      try {
+        const result = await generateCustomerAdvice(modelConfig.languageModel, content, messages, generation.controller.signal);
+        if (result.answer) {
+          fullText = result.answer; customerHelpComposed = true; streamUsage = result.usage;
+          productAnswerAudit = { customerAdvice: result.audit, accepted: true, rejectedGuidanceNotExecuted: true };
+          writeSse(reply, "delta", { text: fullText }); return;
+        }
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        request.log?.warn?.({ errorType: error instanceof Error ? error.name : "UNKNOWN" }, "日常帮助暂不可用，保留原缺项提示");
+      }
+    }
     if (referenceQuery && "readOnly" in referenceQuery && referenceQuery.readOnly) {
-      let referenceText = referenceQuery.facts.canonicalAnswers[0]!;
-      if (!("changeContextVerified" in referenceQuery && referenceQuery.changeContextVerified)
+      let referenceText = guideUnclearReply(referenceQuery.facts.canonicalAnswers[0]!, selectionTurn?.followUp);
+      if (domainDecision?.reportPreparation) {
+        const hint = reportNextStep(activeSolution, { formalCount: currentTaskState.lastReferenceLookup?.candidates.length ?? 0,
+          hasReadOnlyReferences: !!currentTaskState.confirmedPageLookup });
+        referenceText = `${hint}\n\n${referenceText}`;
+      }
+      if (adjustmentAnswer) referenceText = "changeContextVerified" in referenceQuery && referenceQuery.changeContextVerified
+        ? adjustmentAnswer : `${adjustmentAnswer}\n\n${referenceText}`;
+      if (!adjustmentAnswer && !("changeContextVerified" in referenceQuery && referenceQuery.changeContextVerified)
         && referenceQuery.facts.queryDiagnostics?.matchedCount === 0 && !referenceQuery.facts.query.unresolved?.length) {
         try {
           const response = await generateReferenceQueryNarrative(modelConfig.languageModel, referenceQuery.facts, generation.controller.signal);
@@ -708,7 +1174,7 @@ export async function streamConversationReply(options: {
       return;
     }
     if (referenceFacts?.query.unresolved?.length) {
-      fullText = referenceFacts.canonicalAnswers[0]!;
+      fullText = guideUnclearReply(referenceFacts.canonicalAnswers[0]!, selectionTurn?.followUp);
       writeSse(reply, "delta", { text: fullText });
       return;
     }
@@ -721,7 +1187,8 @@ export async function streamConversationReply(options: {
       }
       if (citations) {
         referencePages = citations.resolve(pageReferences.pages, pageReferences.citationOptionIds);
-        if (referencePages.length) writeSse(reply, "reference_pages", { referencePages });
+        // 这一轮已经出了对比表，再挂一遍推荐参数表只会让客户看到两份重复的表格
+        if (referencePages.length && !storedComparison) writeSse(reply, "reference_pages", { referencePages });
       }
       return;
     }
@@ -756,11 +1223,11 @@ export async function streamConversationReply(options: {
       fullText += tail;
       if (tail) writeSse(reply, "delta", { text: tail });
       referencePages = citations.resolve(pageReferences!.pages, pageReferences!.citationOptionIds);
-      if (referencePages.length) writeSse(reply, "reference_pages", { referencePages });
+      if (referencePages.length && !storedComparison) writeSse(reply, "reference_pages", { referencePages });
     }
     streamUsage = await result.usage;
     if (referenceFacts) {
-      fullText = validateAnswerFacts(text, referenceFacts).passed ? text : referenceFacts.canonicalAnswers[0]!;
+      fullText = validateAnswerFacts(text, referenceFacts).passed ? text : guideUnclearReply(referenceFacts.canonicalAnswers[0]!, selectionTurn?.followUp);
       writeSse(reply, "delta", { text: fullText });
       referencePages = referenceQuery?.referencePages ?? [];
       if (referencePages.length) writeSse(reply, "reference_pages", { referencePages });
@@ -772,11 +1239,46 @@ export async function streamConversationReply(options: {
   try {
     const waitingRun = waitingRunPreview ?? await getActiveAgentRun(app, conversation.id);
     const resumeModel = agentModel ?? runtime.primary;
-    if (solutionIntent) {
+    const explainUnavailableReference = async () => {
+      if (activeSolution?.payload.selectedCandidateIds.length || activeSolution?.confirmedSnapshotId) return undefined;
+      readOnlyAvailability ??= await explainReadOnlyReferenceAvailability({ ...solutionContext, userMessage: content,
+        taskState: { ...currentTaskState, ...(readOnlyLookupBefore ? { confirmedPageLookup: readOnlyLookupBefore } : {}) },
+        candidateQueryRevision: options.candidateQueryRevision });
+      if (readOnlyAvailability) {
+        // 仅恢复仍有效的原查询读取上下文，不刷新时效、不创建候选；旧会话缺查询时不猜补条件。
+        if (readOnlyAvailability.lookup) taskDecision.state.confirmedPageLookup = readOnlyAvailability.lookup;
+        onToolRoute("backend:reference_read");
+      }
+      return readOnlyAvailability?.answer;
+    };
+    const prepareReadOnlyPlan = async () => {
+      if (activeSolution?.payload.selectedCandidateIds.length || activeSolution?.confirmedSnapshotId) return undefined;
+      const plan = await prepareReferenceSchemeAnswer({ ...solutionContext, userMessage: content,
+        taskState: { ...currentTaskState, ...(readOnlyLookupBefore ? { confirmedPageLookup: readOnlyLookupBefore } : {}) },
+        candidateQueryRevision: options.candidateQueryRevision });
+      if (!plan) return undefined;
+      referencePlanSourceMessageId = plan.sourceMessageId;
+      if (readOnlyLookupBefore) taskDecision.state.confirmedPageLookup = readOnlyLookupBefore;
+      onToolRoute("backend:reference_plan");
+      return plan.answer;
+    };
+    const rejectedReadOnlyAction = domainDecision?.intent === "CLARIFY" ? await explainUnavailableReference() : undefined;
+    if (directReferenceReport) {
+      onToolRoute("backend:reference_report");
+      const reference = await generateReferenceSchemeReport({ ...reportContext,
+        taskState: { ...taskDecision.state, ...(readOnlyLookupBefore ? { confirmedPageLookup: readOnlyLookupBefore } : {}) },
+        candidateQueryRevision: options.candidateQueryRevision,
+        onEvent: (event, data) => { if (event === "report_queued") onReportQueued(); writeSse(reply, event, data); } });
+      fullText = reference.ok ? reference.summary! : reference.message;
+      writeSse(reply, "delta", { text: fullText });
+    } else if (rejectedReadOnlyAction) {
+      fullText = rejectedReadOnlyAction;
+      writeSse(reply, "delta", { text: fullText });
+    } else if (solutionIntent) {
       if (solutionIntent.clarification) {
         actionAvailability = await explainCandidateAvailability({ ...solutionContext, userMessage: content, taskState: currentTaskState,
           candidateQueryRevision: options.candidateQueryRevision }, "ACTION");
-        fullText = actionAvailability?.answer ?? solutionIntent.clarification;
+        fullText = await prepareReadOnlyPlan() ?? actionAvailability?.answer ?? await explainUnavailableReference() ?? solutionIntent.clarification;
         if (actionAvailability) onToolRoute("backend:candidate_availability");
       }
       else {
@@ -792,7 +1294,7 @@ export async function streamConversationReply(options: {
               : activeSolution && (editableSolution || ["REVISE", "CONFIRM"].includes(solutionIntent.action)) ? await actOnSolution(solutionContext, activeSolution.id, { action: solutionIntent.action,
                 expectedVersion: activeSolution.version, candidateSetRevision: activeSolution.candidateSetRevision, candidateIds: solutionIntent.candidateIds, comparisonCandidateIds: solutionIntent.comparisonCandidateIds })
                 : (() => { throw new AppError("SOLUTION_LOOKUP_REQUIRED", "请先查询或选择一个候选方案", 400); })();
-          writeSse(reply, "solution_state", result);
+          writeSse(reply, "solution_state", selectionTurn ? { ...result, selectionTask: selectionTaskForSse ?? selectionTurn.dto, selectionFollowUp: selectionTurn.followUp } : result);
           fullText = "comparison" in result && result.comparison ? solutionComparisonText(result.comparison as Parameters<typeof solutionComparisonText>[0])
             : solutionIntent.action === "CONFIRM" ? "最终方案已确认，方案快照已保存。"
             : solutionIntent.action === "SET_FINAL" ? `已将这套设为最终候选，参数如下，供你核对：\n${solutionSelectionSummary(result.solutionState.candidates.filter(item => result.solutionState.finalCandidateIds.includes(item.candidate.candidateId)).map(item => item.candidate))}\n确认无误后点击“确认生成方案”保存。`
@@ -805,20 +1307,22 @@ export async function streamConversationReply(options: {
           }
         } catch (error) {
           if (!(error instanceof AppError)) throw error;
-          fullText = error.message;
+          fullText = await prepareReadOnlyPlan() ?? await explainUnavailableReference() ?? error.message;
         }
       }
       writeSse(reply, "delta", { text: fullText });
     } else if (domainDecision?.intent === "SOLUTION_ACTION") {
       // Parser的NONE/无动作不能回落自由回答，亦不能把当前候选推断为Final。
       const current = activeSolution?.projectId === conversation.projectId ? activeSolution : null;
-      fullText = solutionUnchangedAnswer(current ? { stage: current.stage, selectedCount: current.payload.selectedCandidateIds.length,
+      fullText = await prepareReadOnlyPlan() ?? await explainUnavailableReference() ?? solutionUnchangedAnswer(current ? { stage: current.stage, selectedCount: current.payload.selectedCandidateIds.length,
         finalCount: current.payload.finalCandidateIds.length, confirmedSnapshotId: current.confirmedSnapshotId } : null);
       writeSse(reply, "delta", { text: fullText });
     } else if (domainDecision?.semantic?.calculationRead) {
       onToolRoute("backend:calculation_read");
+      progress.start("calculation_read");
       const { readConversationCalculation } = await import("./conversation-calculation.service.js");
       fullText = (await readConversationCalculation({ ...solutionContext, userMessage: content, taskState: taskDecision.state })).answer;
+      progress.complete("calculation_read");
       writeSse(reply, "delta", { text: fullText });
     } else if (directCalculation) {
       onToolRoute("backend:thermal_calculate");
@@ -829,15 +1333,41 @@ export async function streamConversationReply(options: {
       progress.complete("calculation");
       fullText = calculated.answer;
       writeSse(reply, "delta", { text: fullText });
+    } else if (priceAsk) {
+      fullText = "您好，这边暂时没有可以核对的报价，没法给您单价。您可以说一下用在外墙还是屋面，以及材料、辅料和人工要不要算在一起。";
+      writeSse(reply, "delta", { text: fullText });
+    } else if (selectionHold || selectionRecommend) {
+      await streamBody(runtime.primary);
     } else if (adviceResult) {
+      if (!adviceResult.verified && domainDecision?.semantic?.reference.scope === "NONE"
+        && domainDecision.semantic.adviceMode !== "OUTLINE" && !adviceQuery && !adviceResult.referencePages.length) {
+        try {
+          const composed = await generateCustomerAdvice(runtime.primary.languageModel, content, messages, generation.controller.signal);
+          if (composed.answer) adviceResult.answer = composed.answer;
+          productAnswerAudit = { customerAdvice: composed.audit, accepted: !!composed.answer };
+          streamUsage = composed.usage;
+        } catch (error) {
+          if (error instanceof Error && error.name === "AbortError") throw error;
+          request.log?.warn?.({ errorType: error instanceof Error ? error.name : "UNKNOWN" }, "日常建议表达暂不可用，保留已核验回复");
+        }
+      }
       fullText = adviceResult.answer; referencePages = adviceResult.referencePages; agentSources = adviceResult.sources;
       emitSolutionAdvice(reply, adviceResult);
     } else if (directSolutionReport) {
       onToolRoute("backend:solution_report");
-      const generated = await generateConfirmedSolutionReport({ ...reportContext, onEvent: (event, data) => {
+      const referenceContext = { ...reportContext,
+        taskState: { ...taskDecision.state, ...(readOnlyLookupBefore ? { confirmedPageLookup: readOnlyLookupBefore } : {}) },
+        candidateQueryRevision: options.candidateQueryRevision,
+        onEvent: (event: string, data: unknown) => { if (event === "report_queued") onReportQueued(); writeSse(reply, event, data); } };
+      const referenceInstead = await preferCurrentReadingReport(referenceContext, activeSolution);
+      const generated = referenceInstead ? await generateReferenceSchemeReport(referenceContext)
+        : await generateConfirmedSolutionReport({ ...reportContext, taskState: taskDecision.state, onEvent: (event, data) => {
         if (event === "report_queued") onReportQueued(); writeSse(reply, event, data);
-      } }, taskDecision.state.selectedReportType);
-      fullText = generated.ok ? generated.summary! : generated.message;
+      } }, taskDecision.state.selectedReportType, { hasReadOnlyReferences: !!readOnlyLookupBefore });
+      if (!referenceInstead && !generated.ok && generated.code === "SOLUTION_SNAPSHOT_REQUIRED") {
+        const reference = await generateReferenceSchemeReport(referenceContext);
+        fullText = reference.ok ? reference.summary! : reference.message;
+      } else fullText = generated.ok ? generated.summary! : generated.message;
       writeSse(reply, "delta", { text: fullText });
     } else if (complianceExplanation) {
       fullText = complianceExplanation.answer;
@@ -875,6 +1405,23 @@ export async function streamConversationReply(options: {
           if(error instanceof Error && error.name === "AbortError") throw error;
           request.log?.warn?.({ errorType: error instanceof Error ? error.name : "UNKNOWN" }, "产品介绍回答模型不可用，回落仅事实回答");
           fullText = productRead.answer; productFactCode = "CATALOG_MODEL_UNAVAILABLE";
+        }
+      }
+      // 模型将日常选材建议归入产品发现时，仍按本轮沟通目标回答，不用产品清单代替帮助。
+      if (productRead.guidanceTurn && !productRead.needsClarification && productRead.facts.mode !== "TECHNICAL") {
+        try {
+          const result = await generateCustomerAdvice(runtime.primary.languageModel, content, messages, generation.controller.signal);
+          if (result.answer && result.goal && (result.goal !== "GENERAL" || result.draftAccepted)) {
+            fullText = result.answer; streamUsage = result.usage;
+            productFactCode = "CUSTOMER_GUIDANCE_NO_ENGINEERING_CLAIMS";
+            productAnswerAudit = { customerAdvice: result.audit, accepted: true, presentationGoal: result.goal, draftAccepted: result.draftAccepted };
+          } else {
+            productAnswerAudit = { productOverview: productAnswerAudit, customerAdvice: result.audit, accepted: false,
+              presentationGoal: result.goal, draftAccepted: result.draftAccepted };
+          }
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          request.log?.warn?.({ errorType: error instanceof Error ? error.name : "UNKNOWN" }, "选材建议表达暂不可用，保留事实介绍");
         }
       }
       writeSse(reply,"delta",{text:fullText});
@@ -1104,6 +1651,17 @@ export async function streamConversationReply(options: {
         userMessage: content
       });
       fullText = agentResult.text;
+      /**
+       * 模型偶尔仍会回「这个 0.35 是不是传热系数？」——客户这句话本身就是明确数值。
+       * 规则层已经不再反问，但模型会自己发挥，一追问整轮就停在这里（客户答「是」才继续）。
+       * 这里兜底改写这一句：数值直接采纳，接着问算法。
+       */
+      if (/是不是传热(?:阻|系数)/.test(fullText)
+        && /(?:^|[^\d])([01](?:\.\d{1,3})?)(?:[^\d]|$)/.test(content)
+        && !/mm|毫米|平方|平米|层|米/.test(content)) {
+        fullText = fullText.replace(/[^。？\n]*是不是传热(?:阻|系数)[？?]/g, "好的，传热系数记下了。接下来按当量算，还是分层算？");
+        if (process.env.SEL_DEBUG) console.warn("K_CONFIRM_REWRITTEN", JSON.stringify({ content: content.slice(0, 20) }));
+      }
       streamUsage = agentResult.usage;
       agentSources = agentResult.sources;
       if (agentResult.referencePages?.length) referencePages = agentResult.referencePages;
@@ -1140,6 +1698,17 @@ export async function streamConversationReply(options: {
         userMessage: content
       });
       fullText = agentResult.text;
+      /**
+       * 模型偶尔仍会回「这个 0.35 是不是传热系数？」——客户这句话本身就是明确数值。
+       * 规则层已经不再反问，但模型会自己发挥，一追问整轮就停在这里（客户答「是」才继续）。
+       * 这里兜底改写这一句：数值直接采纳，接着问算法。
+       */
+      if (/是不是传热(?:阻|系数)/.test(fullText)
+        && /(?:^|[^\d])([01](?:\.\d{1,3})?)(?:[^\d]|$)/.test(content)
+        && !/mm|毫米|平方|平米|层|米/.test(content)) {
+        fullText = fullText.replace(/[^。？\n]*是不是传热(?:阻|系数)[？?]/g, "好的，传热系数记下了。接下来按当量算，还是分层算？");
+        if (process.env.SEL_DEBUG) console.warn("K_CONFIRM_REWRITTEN", JSON.stringify({ content: content.slice(0, 20) }));
+      }
       streamUsage = agentResult.usage;
       agentSources = agentResult.sources;
       if (agentResult.referencePages?.length) referencePages = agentResult.referencePages;
@@ -1229,7 +1798,7 @@ export async function streamConversationReply(options: {
     // 候选历史仍可回看；零命中也更新展示归属，不能继续把旧候选称为本次命中。
     const latestResultQuery = domainDecision?.mutation === "QUERY"
       ? taskDecision.state.confirmedPageLookup?.requestQuery ?? taskDecision.state.confirmedPageLookup?.query : undefined;
-    const referenceCandidates = lookupResult?.candidateQueryRevision && (lookupResult.candidateQueryRevision !== lookupRevision || domainDecision?.mutation === "QUERY")
+    const referenceCandidates = selectionHold ? undefined : lookupResult?.candidateQueryRevision && (lookupResult.candidateQueryRevision !== lookupRevision || domainDecision?.mutation === "QUERY" || recommendNow)
       ? candidateResultDto(lookupResult, latestResultQuery) : undefined;
     const candidateAvailability = actionAvailability ?? (referenceQuery && "availability" in referenceQuery ? referenceQuery.availability : undefined);
     const constructionLayersVerified = referenceQuery && "constructionLayersVerified" in referenceQuery && referenceQuery.constructionLayersVerified;
@@ -1239,15 +1808,29 @@ export async function streamConversationReply(options: {
       || parameterRead?.diagnostics?.issues?.includes("RESULT_OBJECT_UNRESOLVED")
       || !(referenceQuery && "changeContextVerified" in referenceQuery && referenceQuery.changeContextVerified)
         && (pageReferences?.queryDiagnostics ?? referenceFacts?.queryDiagnostics)?.issues.includes("IDENTITY_NOT_FOUND"));
-    const currentPendingQuery = !candidateAvailability && (domainDecision?.intent === "CLARIFY" || queryServiceClarification
+    const currentPendingQuery = !customerHelpComposed && !candidateAvailability && (domainDecision?.intent === "CLARIFY" || queryServiceClarification
       || domainDecision?.pendingQuery && domainDecision.mutation === "NONE" && domainDecision.semantic?.relation === "CONTINUE"
         && (domainDecision.intent === "KNOWLEDGE_EXPLAIN" || domainDecision.intent === "GENERAL" || domainDecision.intent === "SOLUTION_ADVICE"))
-      ? pendingNeedForAnswer(userMessage.id, content, domainDecision?.semantic, domainDecision?.pendingQuery, undefined, queryServiceClarification)
+      ? pendingNeedForAnswer(userMessage.id, content, domainDecision?.semantic, domainDecision?.pendingQuery, undefined, queryServiceClarification,
+        domainDecision?.nameSuggestion, domainDecision?.queryValidationFields)
       : undefined;
     const keepProductContext = domainDecision?.productReadContext && domainDecision.mutation === "NONE"
       && domainDecision.semantic?.relation === "CONTINUE" && domainDecision.semantic.requestedEffect === "READ_ONLY";
+    const conflictReadDiagnostics = pageReferences?.queryDiagnostics ?? referenceFacts?.queryDiagnostics;
+    if (domainDecision?.mutation === "QUERY" && conflictReadDiagnostics?.dataConflicts?.length) {
+      // 来源页展示会增加Knowledge范围；差异资料回读必须保存实际联合查询，不能以展示投影替代。
+      taskDecision.state.referenceReportReadContext = currentConfirmedPageLookup({ query: pageReferences?.requestQuery
+        ?? taskDecision.state.confirmedPageLookup?.requestQuery ?? diagnosticQuery,
+        createdAt: new Date().toISOString(), sourceMessageId: assistantMessage.id, conversationId: conversation.id,
+        userId: user.id, projectId: conversation.projectId, clientApp: conversation.clientApp }, conversation);
+    }
+    const carryReferenceReportRead = domainDecision?.mutation === "QUERY" || (domainDecision?.semantic?.relation === "CONTINUE"
+      || domainDecision?.semantic?.reportSource && domainDecision.semantic.relation !== "SWITCH_TOPIC" && domainDecision.semantic.relation !== "CANCEL")
+      && (domainDecision.semantic.intent === "REPORT_REQUEST" || domainDecision.semantic.intent === "SOLUTION_ACTION");
     const metadata = {
       queryScope: { id: conversation.id, userId: user.id, projectId: conversation.projectId, clientApp: conversation.clientApp },
+      ...(carryReferenceReportRead && taskDecision.state.referenceReportReadContext
+        ? { referenceReportReadContext: taskDecision.state.referenceReportReadContext } : {}),
       ...(referenceCandidates ? { candidateQueryRevision: referenceCandidates.queryRevision } : {}),
       ...(solutionState ? { solutionStateId: solutionState.id, candidateSetRevision: solutionState.candidateSetRevision,
         selectedCandidateIds: solutionState.selectedCandidateIds, solutionStage: solutionState.stage } : {}),
@@ -1274,6 +1857,10 @@ export async function streamConversationReply(options: {
         pendingQueryContractVersion: 1,
         queryNeedsClarification: !!currentPendingQuery && (queryServiceClarification || domainDecision?.intent === "CLARIFY"),
         pendingQueryNeed: currentPendingQuery,
+        guidanceContext: domainDecision?.guidanceContext,
+        constructionUse: domainDecision?.constructionUse,
+        nameBindings: domainDecision?.nameBindings,
+        referenceReadQuery: referenceQuery && "readQuery" in referenceQuery ? referenceQuery.readQuery : undefined,
         factRead: domainDecision?.semantic?.factRead,
         pageQuery: domainDecision?.semantic?.pageQuery,
         parameterQuery: parameterRead?.query,
@@ -1281,12 +1868,15 @@ export async function streamConversationReply(options: {
         parameterReadContext: domainDecision?.intent === "CLARIFY" || domainDecision?.intent === "KNOWLEDGE_EXPLAIN"
           ? domainDecision.parameterReadContext : undefined,
         parameterExplanationOfMessageId: parameterExplanation?.explanationOfMessageId,
-        productQueryDiagnostics: productRead?.diagnostics ?? (keepProductContext && domainDecision.productReadContext
-          ? { scope: domainDecision.productReadContext.query, reason: "CONTINUATION_PENDING" } : undefined),
+        productQueryDiagnostics: productRead?.diagnostics ?? (domainDecision?.productNameSuggestions
+          ? { scope: domainDecision.productNameSuggestions.query, reason: "NAME_UNRESOLVED",
+            suggestions: domainDecision.productNameSuggestions.options.map(name => ({ name, matchedName: name })) }
+          : keepProductContext && domainDecision?.productReadContext
+          ? { scope: domainDecision!.productReadContext!.query, reason: "CONTINUATION_PENDING" } : undefined),
         productAnswerFacts: productRead?.facts,
-        productParameterFocus: productRead?.parameterFocus ?? (keepProductContext ? domainDecision.productReadContext?.parameterFocus : undefined),
+        productParameterFocus: productRead?.parameterFocus ?? (keepProductContext ? domainDecision!.productReadContext?.parameterFocus : undefined),
         productAnswer: productAnswerAudit,
-        productContextCreatedAt: keepProductContext ? domainDecision.productReadContext?.createdAt : undefined,
+        productContextCreatedAt: keepProductContext ? domainDecision!.productReadContext?.createdAt : undefined,
         queryResultMode: domainDecision?.queryResultMode,
         referenceRevision: lookupRevision,
         queryChanged: Boolean(referenceCandidates) || domainDecision?.mutation === "QUERY" && queryChangedFields.length > 0,
@@ -1332,7 +1922,35 @@ export async function streamConversationReply(options: {
       allowedTools,
       agentEnabled,
       finishReason,
-      ...(storedReferences.length > 0 ? { referencePages: storedReferences } : {}),
+      // 对比轮已经出了对比表、报告轮已经出报告，再挂一份推荐参数表只会重复
+      ...(storedReferences.length > 0 && !storedComparison && !reportQueued ? { referencePages: storedReferences } : {}),
+      ...(storedComparison ? { materialComparison: storedComparison } : {}),
+      /**
+       * 把这一轮的条件一起存进消息。
+       * 前端「按你前面提供的 XX，有下面这些推荐」原来读的是全局选型状态，
+       * 切换会话时状态还没刷新，就会把上一个项目的城市贴到这条推荐上。
+       */
+      ...(selectionTaskForSse ? {
+        selectionSnapshot: {
+          regionName: selectionTaskForSse.regionName ?? null,
+          regionCode: selectionTaskForSse.regionCode ?? null,
+          buildingType: selectionTaskForSse.buildingType ?? null,
+          systemNames: [...new Set((selectionTaskForSse.parts ?? []).flatMap(part => part.systemScopeNames ?? []))],
+          // 重算某个中间轮次时要能精确还原当时的条件，所以把部位级条件一起存下来
+          parts: (selectionTaskForSse.parts ?? []).map(part => ({
+            applicationPart: part.applicationPart,
+            systemScope: [...(part.systemScope ?? [])],
+            systemScopeNames: [...(part.systemScopeNames ?? [])],
+            targetK: part.targetK ?? null,
+            calculationMode: part.calculationMode ?? null
+          })),
+
+        }
+      } : {}),
+      ...(progress.getSteps().length > 0 ? { processingSteps: progress.getSteps() } : {}),
+      ...(referencePlanSourceMessageId ? { referencePlanSourceMessageId } : {}),
+      ...(readOnlyAvailability ? { readOnlyReferenceSourceMessageId: readOnlyAvailability.sourceMessageId,
+        readOnlyReferencePageIds: readOnlyAvailability.pageIds, readOnlyReferenceValidation: readOnlyAvailability.validationCode } : {}),
       ...(usedFallback ? { fallbackUsed: true, originalFailedModel, actualModel: actualModelId } : {})
     };
     await app.db.transaction(async (tx) => {
@@ -1385,8 +2003,106 @@ export async function streamConversationReply(options: {
     }
     streamFinished = true;
     progress.complete("composing");
-    // 同revision的展示归属也可能因零命中变化；使用现有事件让H5即时更新，不能只放在done附件。
-    if (referenceCandidates) writeSse(reply, "reference_candidates", referenceCandidates);
+    /**
+     * 同revision的展示归属也可能因零命中变化；使用现有事件让H5即时更新，不能只放在done附件。
+     *
+     * 对比轮和报告轮不推候选表：这两轮已经有各自的表（材质对比 / 报告卡片），
+     * 落库时（storedReferences）本来就跳过了，只在实时推送里推会让「刚生成」和
+     * 「从历史记录进来」看到两种画面——客户会以为历史记录丢了东西。
+     */
+    if (referenceCandidates && shouldPushSelectionTables({ hasPayload: true, storedComparison, reportQueued })) {
+      writeSse(reply, "reference_candidates", referenceCandidates);
+      // 选型结果也要能看原版参考页表格（含“查看参考页 / 全屏看表格”）
+      // 把真实筛选过程写进思考链：客户能直接看到用了什么条件、筛掉多少、留下什么
+      if (referenceCandidates.candidates.length) {
+        const firstPart = selectionTaskForSse?.parts?.[0];
+        const constructionCount = new Set(referenceCandidates.candidates.map(item => item.constructionCode).filter(Boolean)).size;
+        const values = referenceCandidates.candidates.map(item => Number(item.kValue)).filter(value => Number.isFinite(value));
+        const limit = firstPart?.targetK;
+        const range = values.length ? `，K ${Math.min(...values).toFixed(3)}~${Math.max(...values).toFixed(3)}` : '';
+        const partName = firstPart?.applicationPart === "ROOF" ? "屋面" : "外墙";
+        const modeName = firstPart?.calculationMode === "LAYERED" ? "分层计算" : firstPart?.calculationMode === "EQUIVALENT" ? "当量计算" : "未指定口径";
+        const limitText = limit == null ? "" : `≤${Number(limit).toFixed(2)}`;
+        const kSource = firstPart?.targetKSource === "STANDARD_DERIVED" ? "（标准限值带出）" : firstPart?.targetKSource === "USER_INPUT" ? "（你指定的要求）" : "";
+        // 标准依据：客户是专业人士，限值要能说出是哪本标准、哪一条
+        let basis = "";
+        if (selectionTaskForSse?.regionCode) {
+          try {
+            const [row] = await app.db.select({ basisName: thermalStandardLimits.basisName, clauseRef: thermalStandardLimits.clauseRef, limit: thermalStandardLimits.limitKValue })
+              .from(thermalStandardLimits)
+              .where(and(eq(thermalStandardLimits.regionCode, selectionTaskForSse.regionCode),
+                firstPart?.applicationPart === "ROOF" ? eq(thermalStandardLimits.applicationPart, "ROOF") : eq(thermalStandardLimits.applicationPart, "EXTERNAL_WALL"),
+                selectionTaskForSse.buildingType === "RESIDENTIAL" ? eq(thermalStandardLimits.buildingType, "RESIDENTIAL") : eq(thermalStandardLimits.buildingType, "PUBLIC")))
+              .limit(1);
+            if (row?.basisName)
+              basis = `，依据《${row.basisName}》${row.clauseRef ? ` ${row.clauseRef}` : ""}`;
+          }
+          catch { /* 限值缺失不影响推荐，只是少一句依据 */ }
+        }
+        const changed = /改成|改为|换成|调整成|换成这个|重新算|改一下/.test(String(userMessage?.content ?? ""));
+        progress.start("criteria");
+        progress.complete("criteria", `${changed ? "已按你刚更新的条件重新核对：" : "已确认条件："}${selectionTaskForSse?.regionName ?? "本地区"} · ${selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "居住建筑" : "公共建筑"} · ${partName} · 目标 K${limitText}${kSource}${basis} · ${modeName}`);
+        progress.start("recommend");
+        const thinnest = [...referenceCandidates.candidates].sort((left, right) => Number(left.thicknessMm) - Number(right.thicknessMm))[0];
+        const reason = thinnest && limit != null
+          ? `在 K${limitText} 达标的前提下，最薄的合格档是 ${thinnest.thicknessMm}mm（K=${Number(thinnest.kValue).toFixed(3)}），用料最省；后面更厚的档位余量更大，可按造价或施工习惯再选。`
+          : "下列档位均满足当前条件，厚度越大传热系数越低、余量越大。";
+        progress.complete("recommend", `共 ${constructionCount} 套构造、${referenceCandidates.candidates.length} 个档位满足条件${range}。${reason}`);
+      }
+      // 选型参考页：不论 referencePages 之前是否为空都要落库，
+      // 因为 storedReferences 在上面就已经算完，这里是唯一能补进去的时机。
+      {
+        try {
+          // kValue 一起传：屋面页只能靠 K 值区分当量/分层，少了它就挑不出对应口径的页
+          // systemName 一起传：构造编号在不同图集里会重号，重号时靠体系名挑对页
+          const picked = referenceCandidates.candidates.map(item => ({ constructionCode: item.constructionCode, thicknessMm: item.thicknessMm, kValue: item.kValue, systemName: item.systemName }));
+          const { referencePagesByConstructionCodes } = await import("./ai-reference-pages.service.js");
+          const pages = await referencePagesByConstructionCodes(app, picked, conversation.projectId ?? null);
+          console.warn("SEL_REF_PAGES", JSON.stringify({ count: pages.length, hadReferencePages: referencePages.length }));
+          if (pages.length) {
+            /**
+             * 对比轮 / 报告轮不补推参考页：这两轮已经有对比表或报告卡片，
+             * 而且下面回写 metadata 时本来就跳过了。以前只跳过回写、漏了这一句推送，
+             * 于是「刚生成」能看到推荐表格、从历史记录进来就没了——同一个回答两种画面。
+             */
+            if (!referencePages.length && shouldPushSelectionTables({ hasPayload: true, storedComparison, reportQueued })) {
+              referencePages = pages;
+              writeSse(reply, "reference_pages", { referencePages: pages });
+            }
+            for (const block of pages) {
+              try {
+                const stored = storeReferencePageBlocks([block as never]);
+                if (stored[0]) storedReferences.push(stored[0] as never);
+              }
+              catch (error) {
+                console.warn("STORE_REF_FAIL", String((error as Error)?.message ?? error));
+              }
+            }
+            console.warn("SEL_REF_STORED", storedReferences.length);
+            /**
+             * 消息的 COMPLETED 落库发生在本段之前，metadata 里那时还没有参考页。
+             * 这里补一次回写，否则历史记录里永远看不到这块表格。
+             */
+            // 对比轮和报告轮已经有各自的表，不要把推荐参数表再补回去
+            try {
+              if (storedComparison || reportQueued) { if (process.env.SEL_DEBUG) console.warn("SEL_REF_SKIP", "对比/报告轮"); }
+              else {
+              const [row] = await app.db.select({ metadata: aiMessages.metadata }).from(aiMessages)
+                .where(eq(aiMessages.id, assistantMessage.id)).limit(1);
+              const merged = { ...((row?.metadata as Record<string, unknown> | null) ?? {}), referencePages: storedReferences };
+              await app.db.update(aiMessages).set({ metadata: merged }).where(eq(aiMessages.id, assistantMessage.id));
+              console.warn("SEL_REF_PATCHED", storedReferences.length);
+              }
+            }
+            catch (error) {
+              console.warn("SEL_REF_PATCH_FAIL", String((error as Error)?.message ?? error));
+            }
+          }
+        } catch (error) {
+          request.log?.warn?.({ errorType: error instanceof Error ? error.name : "UNKNOWN" }, "选型参考页加载失败");
+        }
+      }
+    }
     writeProgress(reply, "completed", finishReason === "WAITING_USER_INPUT" ? "需要你确认后继续" : "回答整理完成");
     writeSse(reply, "done", {
       messageId: assistantMessage.id,

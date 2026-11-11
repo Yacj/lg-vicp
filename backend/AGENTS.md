@@ -1,4 +1,13 @@
+2026-10-27 产品只读追问补充：紧邻用户原话中的唯一正式目录名称可作为仅名称指代上下文，绑定本人/同会话/同端/同项目/24h/最新消息，Service再次回读；它不是实际产品读取，不继承旧数值、不创建候选或授权计算/报告。含数值、型号或多产品的旧原话不缩成名称。产品阅读的specThickness复用既有严格长度/比较符校验，不能丢失本轮或同产品已验证的板厚；目录筛已发布同产品规格，知识参数先按相同来源构造/材料层的匹配厚度筛选再合组。计算输入合同全空或厚度证据不在本轮时可独立核验是否仅询问缺项，不补写计算输入，不授予执行。未知适用部位保留需求并说明实际缺少的节点依据，不能套用外墙/屋面。无迁移、源资料改写或部署，见docs/ai/construction-repair-2026-10-27.md。
+
+2026-10-27 构造自然对话修复：中文长度与后接英文名保持词法边界；已核验部位按本人同端同项目24h原时效继承，模型复述旧部位不成为本轮新证据，未知部位不套用外墙/屋面。只读方案建议也受适用部位限制，产品参数读取及计算缺参帮助可继续。平/坡复合部位完整保留；旧确认表仅按完整正式构造标签投影屋面形式/正倒置，不推防水等级，不改源JSON/数值/Revision，v2缺属性仍不猜。报告准备与实际生成分别授权；Backend传递正式候选与对话资料的用途供自然引用，身份、来源及版本仍在执行前重验。报告缺快照时按当前真实状态解释下一步，显示提示不签发权限。计算输入要求可在无旧计算时只读说明，禁止借历史厚度发起计算。滚动摘要采用DeepSeek支持的JSON-object并经Zod解析后写状态；客户回答过滤内部映射备注，保留工程备注与疑点。Snapshot、公式、正式数据和报告授权不变。证据及限制见 docs/ai/construction-repair-2026-10-27.md；本轮未部署。
+2026-10-26 销售介绍目标补修：给客户介绍产品与向客户了解需求是不同的只读目标。复用产品介绍目标复核，补充 CUSTOMER_INTRODUCTION，并区分泛称目录与原话名称；仍由原 Policy 和产品 Service 重验范围、来源及权限，不生成工程参数、正式身份或方案授权。无介绍正文时先给可向客户转述的名称和实际可查字段，再提出一项后续帮助；名称/热工表不能推出用途、优势或供货范围。无产品事实的一般沟通模块不得用需求清单覆盖产品介绍。数值查询、比较、计算、确认、Snapshot和报告门禁保持；本次未部署、未改生产数据。补测证据见 docs/ai/sales-opening-2026-10-26.md。
+
 # 蓝格 VICP 后端 AI 开发规则
+
+2026-10-27 全量发布范围：用户指定当前后端全量发布时，必须从该主工作区构建，核对已上线版本、全部新增模块、迁移和端权限；独立工作树的完整 dist 哈希不能代替主工作区功能清单。必要迁移须先隔离验证、备份后执行；权限菜单定向同步，不以通用 seed 改写模型、Prompt、工程参数或历史快照。文件引用 UUID 集合使用参数化 PostgreSQL ARRAY；工作台日期聚合按选择列别名分组，避免 SELECT/GROUP BY 的时区参数被视为不同表达式。发布与真实 SQL 复测证据见 docs/deploy/backend-release-2026-10-27-full.md。
+
+2026-10-26 自然对话复测修复：产品范围与阅读目标分别保留；泛称复核若发现实际专名，只按用户原话收窄，不继续全目录读取；参数阅读不被销售受众降为概览；缺参照值时只说明缺值，不重问已明确的参数类型。名称未确认的诊断不能被生活化建议覆盖；只回显用户原话片段，不自动纠错绑定。查询续问区分全部可读档位与唯一正式候选，matchedCount仅为会话显示范围元数据，不签发身份。计算只读目标分为过程、来源、输入要求，经原Policy、本人/项目/时效/来源重验，不能发起重算或补参数。原表显示列已标归属待核时，摘要用中性热阻名称并说明不能当整块产品热阻；显示保护不重写来源或改变匹配合同。计算记录核对有独立实际进度，避免冒充重新计算。单条候选的纯字段投影进入详情读取，显式比较仍需至少两条有效记录。公式、发布数据、Revision、Snapshot及报告权限不变。真实复测证据见 docs/ai/conversation-retest-2026-10-26.md；过程中的FAIL保留，不以HTTP成功代替验收。
 
 2026-10-19 全链路修复合同：Semantic 显式使用受支持的 JSON-object 输出（SDK no-schema），Backend Zod、原话证据、权限与业务状态校验继续执行。目标分类与候选身份绑定分别验证；自然称呼只提出当前发布名称与原话厚度，Backend 在当前授权候选及 Revision 中唯一绑定，歧义不猜。Final 与明确保留的参考候选分开，Confirm 冻结后报告只用 Snapshot；正式参考行可用完整发布来源证明，不虚构文件/页图/公式版本。JSONB 来源证明按全部合同字段比较，不依赖属性顺序。原表头及79页页签按客户DOCX和已确认内容指纹作显示投影，源数值/Revision/规则/历史快照不回填。真实UAT使用只读来源副本与独立随机库/Redis/OSS前缀，保持 DeepSeek Chat；最终结果和缺项见 docs/ai/full-chain-uat-2026-10-19.md。无生产部署或业务数据迁移。
 
@@ -137,7 +146,8 @@ C端完整参考页（2026-10-11）：正式查表候选唯一绑定同页同构
 
 - `/api/v1/platform/*`：B 端平台管理，先校验 `B_ADMIN`，再按具体权限码授权；超级管理员全量放行。例外：当前账号可见范围内的只读项目统计 `GET /platform/projects/statistics` 与工作台「我的项目」相同，不要求按钮权限码；平台项目列表 `GET /platform/projects` 仍需 `system:project:list`。
 - `/api/v1/platform/knowledge/*`：B 端平台知识库管理（分类/文档/版本/解析/审核/发布/检索日志/别名词典/批量导入/抓取源/排序规则/检索评测/版本 Wiki 章节树/公开文库只读列表），按 `system:knowledge:*` 权限码授权；批量导入返回预签名地址，直传后走 upload-complete 确认；知识库创建与文件上传解耦：`POST /documents` 只收知识库基本信息，同事务建 Document + 首个 DRAFT Version（不建 ParsingJob、不投递队列，空 DRAFT 合法），返回 `documentId/versionId/versionStatus/currentVersionId`；`POST /documents/create-with-file` 保留兼容，`originalFileId` 改为可选（传了才绑定 ORIGINAL 并自动 PARSE）；原始资料附件与完整页面 PNG/ZIP 在详情中各自独立上传；发布门禁拒绝空版本（`KNOWLEDGE_VERSION_EMPTY`）与未确认页面（`KNOWLEDGE_VERSION_PAGES_UNCONFIRMED`），详情摘要 `GET /documents/:id/workspace`（workingVersion + userStatus + lastJob），更换文件 `POST /documents/:id/replace-file`（新建下一版本并自动解析），草稿 AI 测试 `POST /versions/:versionId/test-qa`（SSE，检索入口限定 versionId，允许 DRAFT/APPROVED/PUBLISHED，权限 `system:knowledge:doc:test`，不对 C_APP 开放）；`GET /versions/:versionId/chapter-tree` 为用户可读章节树（已确认 TOC 优先，否则语义 Section）；`GET /versions/:versionId/sections` 与 C 端公开文库/AI 来源详情共用 knowledge-wiki-read 服务（DRAFT 审核与已发布阅读共用），`GET /public/documents` 与 `/client/knowledge/documents` 同一读取口径（PUBLIC + PUBLISHED + 生效中）。生产 `/api/v1/ai/knowledge-qa` 仍只检索 PUBLISHED + AI_ENABLED + 当前受控版本，不传 versionId。
-- `/api/v1/platform/collection/*`：B 端独立采集管理（手动 URL / 自动 Source+Skill+AI SDK Agent / 结构化记录 / 看板趋势），按 `system:collection:*` 权限码授权；手动完成后进入 `WAITING_CONFIRM`，确认后导入 Knowledge 为 DRAFT，禁止自动发布。自动采集不向管理员暴露 XPath/Cookie/Proxy；模型只调用 `browse_page`/`save_record`/`finish_collection`，同域/去重/上限由 Backend 强制。详见 `docs/collection/README.md`。
+- `/api/v1/platform/collection/*`：B 端独立采集管理（手动 URL / 自动 Source+Skill+AI SDK Agent / 结构化记录 / 看板趋势），按 `system:collection:*` 权限码授权；手动完成后进入 `WAITING_CONFIRM`，确认后导入 Knowledge 为 DRAFT，禁止自动发布。自动采集不向管理员暴露 XPath/Cookie/Proxy；模型只调用 `browse_page`/`save_record`/`finish_collection`，同域/去重/上限由 Backend 强制。
+- `/api/v1/platform/collection/site/*`（01 模块）：网站采集 MVP，`collection_sources(kind=SITE)` 作为任务配置，Worker `runSiteCollection` 确定性执行（SSRF 防护 / robots / 同源 / 限速限额 / 去重 / 取消），结果仅存 `collection_records` 为未审核来源；AI 侧只读 Tool `search_collected_records`，仅返回 `aiQueryEnabled` 且当前身份可见的记录。详见 `docs/collection/README.md`。
 - `/api/v1/platform/products/*`：B 端产品最小骨架 CRUD + 2~N 字段对比（`catalog_products`，可关联 Knowledge Document）；完整参数体系待确认。详见产品模块。
 - `/api/v1/platform/ai/business-prompts*`：B 端业务提示词（BASE_CHAT/KNOWLEDGE_SEARCH/PROJECT_ANALYSIS/PRODUCT_CONSULTATION/THERMAL_CALCULATION/PRODUCT_COMPARE/REPORT_GENERATION/VISION_UNDERSTANDING），内部仍写 `prompt_versions`，普通管理员不接触 version/diff。Prompt 不能覆盖知识权限、data scope、热工引擎、Project Memory 隔离、Tool 权限或报告归属。不保留 PRODUCT_COMPARE_AGENT / THERMAL_AGENT / REPORT_AGENT。
 - `/api/v1/platform/masterdata/*`：Legacy 产品系列/规格/参数审核 API 保留兼容，普通菜单隐藏；P0 普通产品入口走 `/platform/products`。企业内容/证书旧审核 API 仅兼容保留。
@@ -395,3 +405,34 @@ C端完整参考页（2026-10-11）：正式查表候选唯一绑定同页同构
 2026-10-24 报告执行授权独立复核：主/备用Semantic提出REPORT_REQUEST时，窄复核仅见完整本轮原话，区分立即生成与查看入口/状态/操作方法；目标愿望不等于本轮执行授权。完整原话证据及原0.9门槛保持，不接收身份、工程值或方案状态。明确准备/读取只走当前授权方案只读投影，不重新解释为选择；不确定保持只读澄清。实际生成仍走原权限、已确认Snapshot、模板版本及报告授权校验。R59真实复测中“自行操作”被误作生成的失败保留，不以产物存在判PASS。
 
 2026-10-24 对话处理过程：SSE在既有权限/配额/会话锁及消息身份核验后推送实际准备阶段；前端展示真实步骤和有权来源名称/印刷页码，不输出原始推理、工具入参或签名URL，不更换模型、不改变查询/候选/Revision/Confirm/Snapshot/报告授权。过程只保留当前客户端消息，不回填旧记录；停止及失败不得伪装完成。验证与限制见docs/ai/processing-progress-2026-10-24.md。本轮未部署。
+
+2026-10-24 日常咨询与名称纠错：Backend维护有归属/时效的用途、软偏好、待澄清名称及只读原表焦点，Semantic只提增量；旧状态完全相同的重复项由Backend继承，新条件仍须本轮证据。产品事实优先当前授权知识库，目录作规格补充；品牌文本不能被别名缩成单一材料名称。通用近似名称仅提示/确认，不生成ID、不把数字差异当错字。跨轮保留数值、比较符、型号及来源；同参数产品查询保留参数口径；改厚度只比较同来源同构造的有效记录，缺资料或冲突用简短具体说明。所有来源、权限、Revision、正式候选、确认、Snapshot及报告授权保持。实现与真实测试边界见docs/ai/natural-consultation-2026-10-24.md，本轮未部署。
+
+2026-10-24 只读比较与报告入口补充：C端并排读取采用来源列名、符号与单位；混合来源保留行内列名，缺失不得默认“主断面传热阻”或补R₀/K。查看报告入口有独立只读目标和整句操作复核，回答按当前方案状态说明前置步骤；提示入口不授予确认或生成权限，不能从PREPARE升级执行。实现与证据仍见docs/ai/natural-consultation-2026-10-24.md。
+
+
+2026-10-25 日常 H5 对话：泛指现有产品与具体名称分开复核，复核不能删除数值、型号、来源或提高主语义置信度。产品错名建议来自当前可访问知识名称，只提示并保留原词；低置信提示可在同会话确认，不签发正式身份。普通沟通/询价准备由只读建议层按本轮问题组织，独立审核拒绝无据产品、价格、性能、合规及执行状态断言，无工具与写入授权。长度记法支持明确 cm/厘米/公分及标准中文数字的毫米换算，不猜模糊数字。产品缺正文时继续采用仅事实介绍，不推断用途、组成或优势。来源、权限、Revision、Final/Confirm/Snapshot/PDF 原门禁保留。真实测试与限制见 docs/ai/everyday-h5-2026-10-25.md；本轮未发布。
+
+
+2026-10-25 待澄清字段覆盖：待澄清状态除模型提案外，还保存Backend实际覆盖校验检出的requiredPageFields；补条件后的合并提案必须重述这些字段并通过原证据/事实验证，否则继续字段复核或澄清，不能扩大范围。只保存字段义务，不由裸词猜取值或极性。普通沟通文案仍需独立审稿；通用目标中已通过审核的日常建议可展示，不因呈现标签退回产品清单。相关P0真实失败与复测保留于docs/ai/everyday-h5-2026-10-25.md。
+
+2026-10-25 演示身份与工具过程：平台身份为“安徽蓝格利通公司的 AI 助手筑小格”，仅身份/用途介绍时自然说明，不反复自我介绍或添加未经资料确认的能力承诺。H5“已思考”从实际SSE工具事件和后端计算阶段展示知识库检索、产品查询、参数对比及热工计算服务；不展示原始推理、入参、ID或签名链接，调用处理完成不冒充已得到工程结果。未调用、失败或停止不得列为已完成工具。无模型、权限、计算规则或生产模板变更；验证见docs/ai/everyday-h5-2026-10-25.md。
+
+2026-10-25 专业咨询实测补充：首次或新命名产品的多参数读取，若productContinuation仅重复PARAMETERS/field=null/match=READ且已有CURRENT_TURN、NEW、明确IDENTITY及PARAMETERS目标，可只清空重复外壳；其余字段不改，仍完整经过原名称证据、置信、来源及只读Policy。单参数焦点、真正续问、比较、筛选、来源及任何副作用不得借此归一。失败原会话与真实复测均保留，禁止按失败问句路由。身份全称作为最终回答约束，避免旧场景简称覆盖。
+
+2026-10-25 专业联合查询与计算方法：λ查询可附带规格板厚EXACT/LT/LTE/GT/GTE条件，新增板厚不覆盖原λ比较符、数值、名称及归属；执行只读取同产品正式关联的发布规格，不按同名材料层或其他产品凑条件。重复待澄清条件沿用原始证据，新值/删除/比较符变化不复用旧证据。字段复核接收Backend字段级诊断，产品名称可提交catalogProductId字段角色的原话名称，真实ID仍由Backend绑定；多型号须SET+APPEND，不生成ID。计算方法独立只读语义核验不接收工程值或授权；整体/分层结果继续按原V1规则和正式参数执行、冻结，唯一整体产品层表格使用已冻结的产品热阻。资料冲突、规则口径及发布模板保持原值。
+
+2026-10-26 专业演示收口：比较合同可保存用户明确的topCount，数量须有原话数量证据；Backend仅在当前实际引用指标齐全时排序取前N，明确不是全库排名，不创建候选。产品型号读取保存包含/排除的classFilters及阅读样式，经独立窄复核、逐字型号证据及原Policy后按各来源型号过滤；通用同名记录不能遮挡明确请求的型号变体，不用未分类目录参数补缺型号。已验证产品续问的类别可使用本人同端同会话24h原产品目标，底层再次验证，不能误报上游不可用。明确重算可同时要求与上次已核验计算对照，保持原完整执行授权与来源/版本重验；差值仅来自两次冻结结果，不改公式或推断节能率。证据见docs/ai/everyday-h5-2026-10-25.md。
+
+2026-10-26 完整提案不重复复核：产品型号和参数读取目标在主提案中已完整、有逐字证据且一致时，直接执行原Policy及来源读取，不额外增加模型判断门槛；只有缺失/冲突才做窄复核。PARAMETERS展示目标优先于默认介绍或受众标签。显式指定另一发布计算模型时不继承旧模型指纹/参数；同模型改厚仍重验原版本。超出正式厚度范围时说明实际允许厚度及可继续查资料的方向，失败不覆盖原计算记录、不放宽模型范围。
+
+2026-10-26 名称澄清前置覆盖：只读名称提示可能早于完整Query校验结束，因此待澄清查询在保存时也复用现有封闭部位格式核验记录applicationPart覆盖义务；仍只保存字段名，不从裸词填取值/极性。确认名称后的提案缺字段则进入既有窄复核或澄清，禁止静默扩大范围。原失败QuerySpec和最终复测均保留。
+
+2026-10-26 名称恢复共用修正预算：Backend恢复待查询条件后，若发现原问字段遗漏，继续复用同一次窄字段复核及完整Policy/来源/字段覆盖校验，不能从名称恢复入口提前返回或绕过；已经完整的恢复提案不追加模型调用。真实外墙遗漏失败、恢复后查询条件及独立计算复算证据保留。
+
+
+2026-10-26 参数归属矛盾：主提案已声明找产品但参数归属为ANY时，仅窄复核产品/规格参数归属和逐字证据，不重建名称、数值、比较符、厚度、来源或授权；有有效PREVIOUS_PARAMETER时仍由Backend继承原归属。无可靠归属继续自然澄清，禁止混查材料层或放宽规格验证。临时进程观察器保留字段复核失败原因，仅供验收，不能由客户端开启。真实联合参数失败及复测见docs/ai/everyday-h5-2026-10-25.md。
+
+2026-10-26 后端发布：按用户明确指令，从独立已测AI工作树执行pnpm run deploy --skip-db，430个dist文件与线上SHA256一致，API/Worker online，内外网live/ready及中文PDF环境自检通过；.env内容和mtime、既有.htaccess不变，无migration/seed、规则或历史快照改写，未发布前端及并行公开文库代码。原始35问已执行但含PARTIAL，本次为线上人工测试版本，不标最终READY。证据见docs/deploy/backend-release-2026-10-26.md。
+
+2026-10-26 客户展示边界：内部模型编码/UUID仅用于身份、来源与授权，不作为客户名称。对话、方案卡片、冲突提示及HTML/Word/PDF采用同一名称投影；仅已核验KNOWLEDGE_PAGE来源可显示原图集构造编号，热工参考行即使关联页面仍使用可读名称。数值、版本、Revision与门禁不变。新确认/报告将操作人姓名冻结到既有JSON载荷，不改写历史快照；旧报告重新生成才应用新版输出。日期统一UTC+8。B报告列表使用B端授权分页接口，普通角色保留本人范围；详情直接返回已授权报告文件，不借读C会话取得附件。报告模板入口归报告设置。实现、范围与证据见docs/ai/customer-display-2026-10-26.md；本轮未发布。

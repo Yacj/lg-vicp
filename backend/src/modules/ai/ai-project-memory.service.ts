@@ -10,7 +10,7 @@ import { aiConversations, aiMessages, projectAiMemories, projects } from "../../
 import { AUDIT_ACTIONS } from "../../shared/constants.js";
 import type { AuthUser } from "../../shared/auth-user.js";
 import { ForbiddenError, NotFoundError } from "../../shared/errors.js";
-import { canManageProject, canViewProject } from "../../shared/permissions.js";
+import { canManageProject, canViewProjectContent } from "../../shared/permissions.js";
 import { writeAuditLog } from "../audit-logs/audit-log.service.js";
 import { resolveSceneRuntime } from "./ai-runtime.service.js";
 import { languageModelCallOptions, languageModelSamplingOptions } from "../ai-config/ai-task-runtime-policy.js";
@@ -88,6 +88,11 @@ export function formatProjectMemoryContext(memories: InjectableMemory[]): string
   ].join("\n"));
 }
 
+/**
+ * 项目 AI 长期记忆由创建者的私有对话蒸馏而来。
+ * 即使项目对他人可见（PUBLIC / DEPARTMENT），记忆也只对创建者与 B 端超级管理员开放，
+ * 查看与修改统一走 canViewProjectContent，避免「能看项目就能看他人对话结论」。
+ */
 export async function assertProjectMemoryAccess(
   app: FastifyInstance,
   user: AuthUser,
@@ -97,7 +102,7 @@ export async function assertProjectMemoryAccess(
   const [project] = await app.db.select().from(projects)
     .where(eq(projects.id, projectId)).limit(1);
   if (!project || project.deletedAt) throw new NotFoundError("项目不存在或无权查看");
-  if (!canViewProject(user, project)) throw new NotFoundError("项目不存在或无权查看");
+  if (!canViewProjectContent(user, project)) throw new NotFoundError("项目不存在或无权查看");
   if (mode === "manage" && !canManageProject(user, project)) {
     throw new ForbiddenError("只有项目创建者或超级管理员可以修改项目记忆");
   }
@@ -123,7 +128,22 @@ export async function listProjectMemories(
     .orderBy(desc(projectAiMemories.updatedAt));
 }
 
-export async function listInjectableProjectMemories(app: FastifyInstance, projectId: string): Promise<InjectableMemory[]> {
+/**
+ * 注入对话上下文的项目记忆。
+ * 只有项目内容所有者（创建者 / B 端超级管理员）才会拿到记忆：
+ * 他人即使能查看 PUBLIC / DEPARTMENT 项目，也不能通过自己的会话读取创建者的私有结论。
+ */
+export async function listInjectableProjectMemories(
+  app: FastifyInstance,
+  projectId: string,
+  access?: { user?: AuthUser | null }
+): Promise<InjectableMemory[]> {
+  if (access?.user) {
+    const [project] = await app.db.select().from(projects)
+      .where(eq(projects.id, projectId)).limit(1);
+    if (!project || project.deletedAt) return [];
+    if (!canViewProjectContent(access.user, project)) return [];
+  }
   const rows = await app.db.select().from(projectAiMemories)
     .where(and(
       eq(projectAiMemories.projectId, projectId),

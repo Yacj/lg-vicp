@@ -5,7 +5,7 @@ import { customerDomainClarification } from "./domain-clarification.js";
 it("唯一未定角色的数字直接澄清其含义，数量/已定指标及多个数字不作任意字段猜测",()=>{
   const semantic=domainSemanticFixture('材料参数待确认','CLARIFY',{clarificationTarget:'OTHER'});
   const answer=customerDomainClarification(semantic,'有保温17.6的材料吗');
-  expect(answer).toContain('17.6');expect(answer).not.toContain('导热系数');expect(answer).not.toContain('热阻');
+  expect(answer).toContain('17.6');expect(answer).toContain('是不是传热系数');expect(answer).not.toContain('导热系数');
   for(const text of ['介绍4种保温材料','查K<0.27','0.2和0.3分别是什么'])
     expect(customerDomainClarification(semantic,text)).not.toContain('具体指哪项条件或参数');
 });
@@ -200,4 +200,16 @@ it.each(["new-constraint", "empty-query", "read-only"])("查询字段归一：%s
     expect(result.referenceReadFields).toBeNull(); expect(result.pageQuery?.readFields).toEqual(["totalThermalResistance", "layers", "kValue"]);
     expect(result.pageQuery?.constraints).toEqual(semantic.pageQuery?.constraints);expect(result.requestedEffect).toBe("QUERY");expect(result.reference).toEqual(semantic.reference);
   } else expect(result).toEqual(semantic);
+});
+
+it("语义入口的未决名称同样只询问原话名称，不丢弃已知查询或产生身份", () => {
+  const text = "某种做法，28mm", semantic = domainSemanticFixture(text, "REFERENCE_QUERY", {
+    pageQuery: { intent: "REFERENCE_LOOKUP", queryMode: "NEW_QUERY", confidence: .7, preferences: [],
+      unresolved: [{ field: "schemeCode", reason: "内部模型诊断" }],
+      constraints: [{ type: "ENTITY", field: "schemeCode", operation: "SET", entityText: "某种做法", resolvedText: null, value: null, metric: null, operator: null, hard: true, confidence: .6, evidence: "某种做法" }] },
+  });
+  const before = structuredClone(semantic), answer = customerDomainClarification(semantic, text);
+  expect(answer).toContain("某种做法"); expect(answer).toContain("构造做法"); expect(answer).not.toContain("内部模型诊断");
+  expect(semantic).toEqual(before);
+  expect(customerDomainClarification(semantic, "其他问题")).not.toContain("某种做法");
 });

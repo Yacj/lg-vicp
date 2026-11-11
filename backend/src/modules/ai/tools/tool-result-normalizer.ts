@@ -13,6 +13,7 @@ import type { ThermalLookupFilter } from "../../thermal/thermal-lookup-mode.js";
 import { THERMAL_METRIC_LABELS } from "../../thermal/thermal-lookup-mode.js";
 import { THERMAL_FACT_RULES } from "../thermal-answer-facts.js";
 import { renderAllowedFactsForModel, type AllowedAnswerFacts } from "../thermal-answer-validation.js";
+import { customerCandidateName } from "../../../shared/customer-display.js";
 
 export type KnowledgeHitForModel = {
   title: string;
@@ -219,7 +220,7 @@ export function normalizeComparisonForModel(
       label: dimension.label,
       items: dimension.items.map((item) => ({
         productId: item.productId,
-        productName: nameById.get(item.productId) ?? item.productId,
+        productName: nameById.get(item.productId) ?? "未记录产品名称",
         value: item.value ?? null,
         note: item.note
       }))
@@ -491,11 +492,28 @@ export function normalizeToolResultForModel(toolName: AgentToolName | string, ra
 /** 从给模型的工具结果中去掉等待态内部字段，避免把完整 ComparisonResult 倾倒进上下文。 */
 export function toModelVisibleToolOutput(output: unknown): unknown {
   if (!output || typeof output !== "object") return output;
+  if (Array.isArray(output)) return output.map(toModelVisibleToolOutput);
   const record = output as Record<string, unknown>;
+  // 工程与授权事实仍留在后端；表达层只接收同条记录的可读事实，不接收可回显的内部身份。
+  if (record.answerIntent === "REFERENCE_LOOKUP") {
+    const candidate = (value: unknown) => {
+      if (!value || typeof value !== "object") return null;
+      const row = value as ReferenceLookupCandidate;
+      return { name: customerCandidateName(row), systemName: row.systemName, thicknessMm: row.thicknessMm,
+        substrateMaterial: row.substrateMaterial, substrateThickness: row.substrateThickness,
+        productThermalResistance: row.productThermalResistance, totalThermalResistance: row.totalThermalResistance,
+        kValue: row.kValue, lambda: row.lambda, alpha: row.alpha, sourcePageLabel: row.sourcePageLabel,
+        evidenceSource: row.evidenceSource, evidenceRef: row.evidenceRef };
+    };
+    return { answerIntent: record.answerIntent, found: record.found, metric: record.metric, targetValue: record.targetValue,
+      filters: record.filters, thicknessMm: record.thicknessMm, thicknessMin: record.thicknessMin, thicknessMax: record.thicknessMax,
+      candidates: Array.isArray(record.candidates) ? record.candidates.map(candidate) : [],
+      canonicalAnswers: record.canonicalAnswers, instruction: record.instruction, notes: record.notes };
+  }
   const visible: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
     if (WAITING_INTERNAL_KEYS.has(key)) continue;
-    visible[key] = value;
+    visible[key] = toModelVisibleToolOutput(value);
   }
   if (record.__agentSignal === "WAITING_USER_INPUT") {
     visible.waiting = true;

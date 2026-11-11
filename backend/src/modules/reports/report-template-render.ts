@@ -2,6 +2,8 @@ import { Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "do
 import type { ReportTemplateSection } from "../../db/schema.js";
 import { renderSolutionDocumentHtml, renderFrozenReferenceTables, isEmbeddedReportImage } from "./solution-document-render.js";
 import type { SolutionDocumentModel } from "../ai/solution-document-model.js";
+import { reportCustomerContent } from "./report-customer-content.js";
+import { customerDateTime } from "../../shared/customer-display.js";
 
 /**
  * 模板报告确定性渲染器（纯函数，无 AI、无数据库访问）：
@@ -290,10 +292,10 @@ export function renderTemplateHtml(payload: ReportSnapshotPayload): string {
     if (section.sourceType === "TEXT") {
       return `<section><h2>${escapeHtml(section.title)}</h2><p>${escapeHtml(section.content ?? "")}</p></section>`;
     }
-    return `<section><h2>${escapeHtml(section.title)}</h2>${renderSectionHtml(payload[section.key])}</section>`;
+    return `<section><h2>${escapeHtml(section.title)}</h2>${renderSectionHtml(reportCustomerContent(payload[section.key]))}</section>`;
   }).join("");
   const meta = payload.generatedAt || payload.asOfDate
-    ? `<p class="meta">数据生效时点：${escapeHtml(payload.asOfDate ?? "")}；报告生成时间：${escapeHtml(payload.generatedAt ?? "")}</p>`
+    ? `<p class="meta">数据生效时点：${customerDateTime(payload.asOfDate)}；报告生成时间：${customerDateTime(payload.generatedAt)}（北京时间）</p>`
     : "";
   const header = payload.settings?.headerText?.trim()
     ? `<p class="header">${escapeHtml(payload.settings.headerText.trim())}</p>`
@@ -373,7 +375,7 @@ export async function renderTemplateWord(payload: ReportSnapshotPayload): Promis
         children: [new TextRun(
           section.sourceType === "TEXT"
             ? (section.content ?? MISSING_MARK)
-            : flattenValue(payload[section.key])
+            : flattenValue(reportCustomerContent(payload[section.key]))
         )]
       })
     ]),
