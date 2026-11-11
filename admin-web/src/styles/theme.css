@@ -1,382 +1,286 @@
-:root, :root[data-theme="light"] {
-    --vicp-sidebar-bg-dark-base: #132c4f;
-    --vicp-sidebar-bg-dark-strong-base: #0d2342;
-    --vicp-sidebar-border-dark-base: color-mix(in srgb, #8eb7e8 22%, transparent);
-    --td-brand-color-1: #f2f3ff;
-    --td-brand-color-2: #d9e1ff;
-    --td-brand-color-3: #b5c7ff;
-    --td-brand-color-4: #8eabff;
-    --td-brand-color-5: #618dff;
-    --td-brand-color-6: #366ef4;
-    --td-brand-color-7: #0052d9;
-    --td-brand-color-8: #003cab;
-    --td-brand-color-9: #002a7c;
-    --td-brand-color-10: #001a57;
-    --td-warning-color-1: #fff1e9;
-    --td-warning-color-2: #ffd9c2;
-    --td-warning-color-3: #ffb98c;
-    --td-warning-color-4: #fa9550;
-    --td-warning-color-5: #e37318;
-    --td-warning-color-6: #be5a00;
-    --td-warning-color-7: #954500;
-    --td-warning-color-8: #713300;
-    --td-warning-color-9: #532300;
-    --td-warning-color-10: #3b1700;
-    --td-error-color-1: #fff0ed;
-    --td-error-color-2: #ffd8d2;
-    --td-error-color-3: #ffb9b0;
-    --td-error-color-4: #ff9285;
-    --td-error-color-5: #f6685d;
-    --td-error-color-6: #d54941;
-    --td-error-color-7: #ad352f;
-    --td-error-color-8: #881f1c;
-    --td-error-color-9: #68070a;
-    --td-error-color-10: #490002;
-    --td-success-color-1: #e3f9e9;
-    --td-success-color-2: #c6f3d7;
-    --td-success-color-3: #92dab2;
-    --td-success-color-4: #56c08d;
-    --td-success-color-5: #2ba471;
-    --td-success-color-6: #008858;
-    --td-success-color-7: #006c45;
-    --td-success-color-8: #005334;
-    --td-success-color-9: #003b23;
-    --td-success-color-10: #002515;
-    --td-gray-color-1: #fbfcfd;
-    --td-gray-color-2: #f7f8fa;
-    --td-gray-color-3: #f2f3f5;
-    --td-gray-color-4: #e9ebef;
-    --td-gray-color-5: #dcdfe6;
-    --td-gray-color-6: #c8cdd6;
-    --td-gray-color-7: #adb3bd;
-    --td-gray-color-8: #9098a5;
-    --td-gray-color-9: #737b87;
-    --td-gray-color-10: #5c6370;
-    --td-gray-color-11: #464d59;
-    --td-gray-color-12: #353b45;
-    --td-gray-color-13: #272c34;
-    --td-gray-color-14: #1f2329;
-    --td-font-white-1: #fff;
-    --td-font-white-2: rgba(255, 255, 255, .55);
-    --td-font-white-3: rgba(255, 255, 255, .35);
-    --td-font-white-4: rgba(255, 255, 255, .22);
-    --td-font-gray-1: rgba(0, 0, 0, .9);
-    --td-font-gray-2: rgba(0, 0, 0, .6);
-    --td-font-gray-3: rgba(0, 0, 0, .4);
-    --td-font-gray-4: rgba(0, 0, 0, .26);
-    --td-brand-color: var(--td-brand-color-7);
-    --td-warning-color: var(--td-warning-color-5);
-    --td-error-color: var(--td-error-color-6);
-    --td-success-color: var(--td-success-color-5);
-    --td-brand-color-hover: var(--td-brand-color-6);
-    --td-brand-color-focus: var(--td-brand-color-2);
-    --td-brand-color-active: var(--td-brand-color-8);
-    --td-brand-color-disabled: var(--td-brand-color-3);
-    --td-brand-color-light: var(--td-brand-color-1);
-    --td-brand-color-light-hover: var(--td-brand-color-2);
-    --td-warning-color-hover: var(--td-warning-color-4);
-    --td-warning-color-focus: var(--td-warning-color-2);
-    --td-warning-color-active: var(--td-warning-color-6);
-    --td-warning-color-disabled: var(--td-warning-color-3);
-    --td-warning-color-light: var(--td-warning-color-1);
-    --td-warning-color-light-hover: var(--td-warning-color-2);
-    --td-error-color-hover: var(--td-error-color-5);
-    --td-error-color-focus: var(--td-error-color-2);
-    --td-error-color-active: var(--td-error-color-7);
-    --td-error-color-disabled: var(--td-error-color-3);
-    --td-error-color-light: var(--td-error-color-1);
-    --td-error-color-light-hover: var(--td-error-color-2);
-    --td-success-color-hover: var(--td-success-color-4);
-    --td-success-color-focus: var(--td-success-color-2);
-    --td-success-color-active: var(--td-success-color-6);
-    --td-success-color-disabled: var(--td-success-color-3);
-    --td-success-color-light: var(--td-success-color-1);
-    --td-success-color-light-hover: var(--td-success-color-2);
-    --td-mask-active: rgba(0, 0, 0, .6);
-    --td-mask-disabled: rgba(255, 255, 255, .6);
-    --td-bg-color-page: var(--td-gray-color-2);
-    --td-bg-color-container: #fff;
-    --td-bg-color-container-hover: var(--td-gray-color-1);
-    --td-bg-color-container-active: var(--td-gray-color-3);
-    --td-bg-color-container-select: #fff;
-    --td-bg-color-secondarycontainer: var(--td-gray-color-1);
-    --td-bg-color-secondarycontainer-hover: var(--td-gray-color-2);
-    --td-bg-color-secondarycontainer-active: var(--td-gray-color-4);
-    --td-bg-color-component: var(--td-gray-color-3);
-    --td-bg-color-component-hover: var(--td-gray-color-4);
-    --td-bg-color-component-active: var(--td-gray-color-6);
-    --td-bg-color-secondarycomponent: var(--td-gray-color-4);
-    --td-bg-color-secondarycomponent-hover: var(--td-gray-color-5);
-    --td-bg-color-secondarycomponent-active: var(--td-gray-color-6);
-    --td-bg-color-component-disabled: var(--td-gray-color-2);
-    --td-bg-color-specialcomponent: #fff;
-    --td-text-color-primary: var(--td-font-gray-1);
-    --td-text-color-secondary: var(--td-font-gray-2);
-    --td-text-color-placeholder: var(--td-font-gray-3);
-    --td-text-color-disabled: var(--td-font-gray-4);
-    --td-text-color-anti: #fff;
-    --td-text-color-brand: var(--td-brand-color-7);
-    --td-text-color-link: var(--td-brand-color-8);
-    --td-border-level-1-color: var(--td-gray-color-3);
-    --td-component-stroke: var(--td-gray-color-3);
-    --td-border-level-2-color: var(--td-gray-color-4);
-    --td-component-border: var(--td-gray-color-4);
-    --td-shadow-1: 0 1px 10px rgba(0, 0, 0, 0.05), 0 4px 5px rgba(0, 0, 0, 0.08), 0 2px 4px -1px rgba(0, 0, 0, 0.12);
-    --td-shadow-2: 0 3px 14px 2px rgba(0, 0, 0, 0.05), 0 8px 10px 1px rgba(0, 0, 0, 0.06), 0 5px 5px -3px rgba(0, 0, 0, 0.1);
-    --td-shadow-3: 0 6px 30px 5px rgba(0, 0, 0, 0.05), 0 16px 24px 2px rgba(0, 0, 0, 0.04), 0 8px 10px -5px rgba(0, 0, 0, 0.08);
-    --td-shadow-inset-top: inset 0 0.5px 0 #e7eaef;
-    --td-shadow-inset-right: inset 0.5px 0 0 #e7eaef;
-    --td-shadow-inset-bottom: inset 0 -0.5px 0 #e7eaef;
-    --td-table-shadow-color: rgba(0, 0, 0, .08);
-    --td-scrollbar-color: rgba(0, 0, 0, .1);
-    --td-scrollbar-hover-color: rgba(0, 0, 0, .3);
-    --td-scroll-track-color: #fff;
-}
-
-:root.dark, :root[data-theme="dark"] {
-    --td-brand-color-1: #1b2f51;
-    --td-brand-color-2: #173463;
-    --td-brand-color-3: #143975;
-    --td-brand-color-4: #103d88;
-    --td-brand-color-5: #0d429a;
-    --td-brand-color-6: #054bbe;
-    --td-brand-color-7: #2667d4;
-    --td-brand-color-8: #4582e6;
-    --td-brand-color-9: #699ef5;
-    --td-brand-color-10: #96bbf8;
-    --td-warning-color-1: #4f2a1d;
-    --td-warning-color-2: #582f21;
-    --td-warning-color-3: #733c23;
-    --td-warning-color-4: #a75d2b;
-    --td-warning-color-5: #cf6e2d;
-    --td-warning-color-6: #dc7633;
-    --td-warning-color-7: #e8935c;
-    --td-warning-color-8: #ecbf91;
-    --td-warning-color-9: #eed7bf;
-    --td-warning-color-10: #f3e9dc;
-    --td-error-color-1: #472324;
-    --td-error-color-2: #5e2a2d;
-    --td-error-color-3: #703439;
-    --td-error-color-4: #83383e;
-    --td-error-color-5: #a03f46;
-    --td-error-color-6: #c64751;
-    --td-error-color-7: #de6670;
-    --td-error-color-8: #ec888e;
-    --td-error-color-9: #edb1b6;
-    --td-error-color-10: #eeced0;
-    --td-success-color-1: #193a2a;
-    --td-success-color-2: #1a4230;
-    --td-success-color-3: #17533d;
-    --td-success-color-4: #0d7a55;
-    --td-success-color-5: #059465;
-    --td-success-color-6: #43af8a;
-    --td-success-color-7: #46bf96;
-    --td-success-color-8: #80d2b6;
-    --td-success-color-9: #b4e1d3;
-    --td-success-color-10: #deede8;
-    --td-gray-color-1: #f5f6f7;
-    --td-gray-color-2: #e8eaed;
-    --td-gray-color-3: #d7dae0;
-    --td-gray-color-4: #c4c8d0;
-    --td-gray-color-5: #adb3bd;
-    --td-gray-color-6: #949ca8;
-    --td-gray-color-7: #7f8793;
-    --td-gray-color-8: #69717d;
-    --td-gray-color-9: #545b66;
-    --td-gray-color-10: #414750;
-    --td-gray-color-11: #343941;
-    --td-gray-color-12: #292d34;
-    --td-gray-color-13: #202329;
-    --td-gray-color-14: #181b20;
-    --td-font-white-1: rgba(255, 255, 255, .9);
-    --td-font-white-2: rgba(255, 255, 255, .55);
-    --td-font-white-3: rgba(255, 255, 255, .35);
-    --td-font-white-4: rgba(255, 255, 255, .22);
-    --td-font-gray-1: rgba(0, 0, 0, .9);
-    --td-font-gray-2: rgba(0, 0, 0, .6);
-    --td-font-gray-3: rgba(0, 0, 0, .4);
-    --td-font-gray-4: rgba(0, 0, 0, .26);
-    --td-brand-color: var(--td-brand-color-8);
-    --td-warning-color: var(--td-warning-color-5);
-    --td-error-color: var(--td-error-color-6);
-    --td-success-color: var(--td-success-color-5);
-    --td-brand-color-hover: var(--td-brand-color-7);
-    --td-brand-color-focus: var(--td-brand-color-2);
-    --td-brand-color-active: var(--td-brand-color-9);
-    --td-brand-color-disabled: var(--td-brand-color-3);
-    --td-brand-color-light: var(--td-brand-color-1);
-    --td-brand-color-light-hover: var(--td-brand-color-2);
-    --td-warning-color-hover: var(--td-warning-color-4);
-    --td-warning-color-focus: var(--td-warning-color-2);
-    --td-warning-color-active: var(--td-warning-color-6);
-    --td-warning-color-disabled: var(--td-warning-color-3);
-    --td-warning-color-light: var(--td-warning-color-1);
-    --td-warning-color-light-hover: var(--td-warning-color-2);
-    --td-error-color-hover: var(--td-error-color-5);
-    --td-error-color-focus: var(--td-error-color-2);
-    --td-error-color-active: var(--td-error-color-7);
-    --td-error-color-disabled: var(--td-error-color-3);
-    --td-error-color-light: var(--td-error-color-1);
-    --td-error-color-light-hover: var(--td-error-color-2);
-    --td-success-color-hover: var(--td-success-color-4);
-    --td-success-color-focus: var(--td-success-color-2);
-    --td-success-color-active: var(--td-success-color-6);
-    --td-success-color-disabled: var(--td-success-color-3);
-    --td-success-color-light: var(--td-success-color-1);
-    --td-success-color-light-hover: var(--td-success-color-2);
-    --td-mask-active: rgba(0, 0, 0, .4);
-    --td-mask-disabled: rgba(0, 0, 0, .6);
-    --td-bg-color-page: var(--td-gray-color-14);
-    --td-bg-color-container: var(--td-gray-color-13);
-    --td-bg-color-container-hover: var(--td-gray-color-12);
-    --td-bg-color-container-active: var(--td-gray-color-10);
-    --td-bg-color-container-select: var(--td-gray-color-9);
-    --td-bg-color-secondarycontainer: var(--td-gray-color-12);
-    --td-bg-color-secondarycontainer-hover: var(--td-gray-color-11);
-    --td-bg-color-secondarycontainer-active: var(--td-gray-color-9);
-    --td-bg-color-component: var(--td-gray-color-11);
-    --td-bg-color-component-hover: var(--td-gray-color-10);
-    --td-bg-color-component-active: var(--td-gray-color-9);
-    --td-bg-color-secondarycomponent: var(--td-gray-color-10);
-    --td-bg-color-secondarycomponent-hover: var(--td-gray-color-9);
-    --td-bg-color-secondarycomponent-active: var(--td-gray-color-8);
-    --td-bg-color-component-disabled: var(--td-gray-color-12);
-    --td-bg-color-specialcomponent: transparent;
-    --td-text-color-primary: var(--td-font-white-1);
-    --td-text-color-secondary: var(--td-font-white-2);
-    --td-text-color-placeholder: var(--td-font-white-3);
-    --td-text-color-disabled: var(--td-font-white-4);
-    --td-text-color-anti: #fff;
-    --td-text-color-brand: var(--td-brand-color-8);
-    --td-text-color-link: var(--td-brand-color-8);
-    --td-border-level-1-color: var(--td-gray-color-11);
-    --td-component-stroke: var(--td-gray-color-11);
-    --td-border-level-2-color: var(--td-gray-color-9);
-    --td-component-border: var(--td-gray-color-9);
-    --td-shadow-1: 0 4px 6px rgba(0, 0, 0, 0.06), 0 1px 10px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.12);
-    --td-shadow-2: 0 8px 10px rgba(0, 0, 0, 0.12), 0 3px 14px rgba(0, 0, 0, 0.1), 0 5px 5px rgba(0, 0, 0, 0.16);
-    --td-shadow-3: 0 16px 24px rgba(0, 0, 0, 0.14), 0 6px 30px rgba(0, 0, 0, 0.12), 0 8px 10px rgba(0, 0, 0, 0.2);
-    --td-shadow-inset-top: inset 0 0.5px 0 #5e5e5e;
-    --td-shadow-inset-right: inset 0.5px 0 0 #5e5e5e;
-    --td-shadow-inset-bottom: inset 0 -0.5px 0 #5e5e5e;
-    --td-table-shadow-color: rgba(0, 0, 0, .55);
-    --td-scrollbar-color: rgba(255, 255, 255, .1);
-    --td-scrollbar-hover-color: rgba(255, 255, 255, .3);
-    --td-scroll-track-color: #333;
-}
+/**
+ * 设计 Token（唯一真源）
+ *
+ * 分层口径（AntD 观感 + shadcn 底子）：
+ * - background：页面底（浅灰）
+ * - card：卡片 / 表格 / 内容块（白）
+ * - popover：弹窗 / 抽屉 / 下拉 / 浮层（白）
+ * - border / input：控件描边（#d9d9d9 级）
+ * - split：分隔线、卡片边、表格行线（#f0f0f0 级）
+ *
+ * 只允许在这里调整设计值，组件侧一律消费语义类（bg-card / border-split / shadow-card 等）。
+ */
 
 :root {
-    --td-font-family: pingfang sc, microsoft yahei, arial regular;
-    --td-font-family-medium: pingfang sc, microsoft yahei, arial medium;
-    --td-font-size-link-small: 12px;
-    --td-font-size-link-medium: 14px;
-    --td-font-size-link-large: 16px;
-    --td-font-size-mark-small: 12px;
-    --td-font-size-mark-medium: 14px;
-    --td-font-size-body-small: 12px;
-    --td-font-size-body-medium: 14px;
-    --td-font-size-body-large: 16px;
-    --td-font-size-title-small: 14px;
-    --td-font-size-title-medium: 16px;
-    --td-font-size-title-large: 18px;
-    --td-font-size-title-extraLarge: 20px;
-    --td-font-size-headline-small: 24px;
-    --td-font-size-headline-medium: 28px;
-    --td-font-size-headline-large: 36px;
-    --td-font-size-display-medium: 48px;
-    --td-font-size-display-large: 64px;
-    --td-line-height-link-small: 20px;
-    --td-line-height-link-medium: 22px;
-    --td-line-height-link-large: 24px;
-    --td-line-height-mark-small: 20px;
-    --td-line-height-mark-medium: 22px;
-    --td-line-height-body-small: 20px;
-    --td-line-height-body-medium: 22px;
-    --td-line-height-body-large: 24px;
-    --td-line-height-title-small: 22px;
-    --td-line-height-title-medium: 24px;
-    --td-line-height-title-large: 26px;
-    --td-line-height-title-extraLarge: 28px;
-    --td-line-height-headline-small: 32px;
-    --td-line-height-headline-medium: 36px;
-    --td-line-height-headline-large: 44px;
-    --td-line-height-display-medium: 56px;
-    --td-line-height-display-large: 72px;
-    --td-font-link-small: var(--td-font-size-link-small) / var(--td-line-height-link-small) var(--td-font-family);
-    --td-font-link-medium: var(--td-font-size-link-medium) / var(--td-line-height-link-medium) var(--td-font-family);
-    --td-font-link-large: var(--td-font-size-link-large) / var(--td-line-height-link-large) var(--td-font-family);
-    --td-font-mark-small: 600 var(--td-font-size-mark-small) / var(--td-line-height-mark-small) var(--td-font-family);
-    --td-font-mark-medium: 600 var(--td-font-size-mark-medium) / var(--td-line-height-mark-medium) var(--td-font-family);
-    --td-font-body-small: var(--td-font-size-body-small) / var(--td-line-height-body-small) var(--td-font-family);
-    --td-font-body-medium: var(--td-font-size-body-medium) / var(--td-line-height-body-medium) var(--td-font-family);
-    --td-font-body-large: var(--td-font-size-body-large) / var(--td-line-height-body-large) var(--td-font-family);
-    --td-font-title-small: 600 var(--td-font-size-title-small) / var(--td-line-height-title-small) var(--td-font-family);
-    --td-font-title-medium: 600 var(--td-font-size-title-medium) / var(--td-line-height-title-medium) var(--td-font-family);
-    --td-font-title-large: 600 var(--td-font-size-title-large) / var(--td-line-height-title-large) var(--td-font-family);
-    --td-font-headline-small: 600 var(--td-font-size-headline-small) / var(--td-line-height-headline-small) var(--td-font-family);
-    --td-font-headline-medium: 600 var(--td-font-size-headline-medium) / var(--td-line-height-headline-medium) var(--td-font-family);
-    --td-font-headline-large: 600 var(--td-font-size-headline-large) / var(--td-line-height-headline-large) var(--td-font-family);
-    --td-font-display-medium: 600 var(--td-font-size-display-medium) / var(--td-line-height-display-medium) var(--td-font-family);
-    --td-font-display-large: 600 var(--td-font-size-display-large) / var(--td-line-height-display-large) var(--td-font-family);
-    --td-radius-small: 4px;
-    --td-radius-default: 6px;
-    --td-radius-medium: 12px;
-    --td-radius-large: 18px;
-    --td-radius-extraLarge: 24px;
-    --td-radius-round: 999px;
-    --td-radius-circle: 50%;
-    --td-size-1: 2px;
-    --td-size-2: 4px;
-    --td-size-3: 6px;
-    --td-size-4: 8px;
-    --td-size-5: 12px;
-    --td-size-6: 16px;
-    --td-size-7: 20px;
-    --td-size-8: 24px;
-    --td-size-9: 28px;
-    --td-size-10: 32px;
-    --td-size-11: 36px;
-    --td-size-12: 40px;
-    --td-size-13: 48px;
-    --td-size-14: 56px;
-    --td-size-15: 64px;
-    --td-size-16: 72px;
-    --td-comp-size-xxxs: var(--td-size-6);
-    --td-comp-size-xxs: var(--td-size-7);
-    --td-comp-size-xs: var(--td-size-8);
-    --td-comp-size-s: var(--td-size-9);
-    --td-comp-size-m: var(--td-size-10);
-    --td-comp-size-l: var(--td-size-11);
-    --td-comp-size-xl: var(--td-size-12);
-    --td-comp-size-xxl: var(--td-size-13);
-    --td-comp-size-xxxl: var(--td-size-14);
-    --td-comp-size-xxxxl: var(--td-size-15);
-    --td-comp-size-xxxxxl: var(--td-size-16);
-    --td-pop-padding-s: var(--td-size-2);
-    --td-pop-padding-m: var(--td-size-3);
-    --td-pop-padding-l: var(--td-size-4);
-    --td-pop-padding-xl: var(--td-size-5);
-    --td-pop-padding-xxl: var(--td-size-6);
-    --td-comp-paddingLR-xxs: var(--td-size-1);
-    --td-comp-paddingLR-xs: var(--td-size-2);
-    --td-comp-paddingLR-s: var(--td-size-4);
-    --td-comp-paddingLR-m: var(--td-size-5);
-    --td-comp-paddingLR-l: var(--td-size-6);
-    --td-comp-paddingLR-xl: var(--td-size-8);
-    --td-comp-paddingLR-xxl: var(--td-size-10);
-    --td-comp-paddingTB-xxs: var(--td-size-1);
-    --td-comp-paddingTB-xs: var(--td-size-2);
-    --td-comp-paddingTB-s: var(--td-size-4);
-    --td-comp-paddingTB-m: var(--td-size-5);
-    --td-comp-paddingTB-l: var(--td-size-6);
-    --td-comp-paddingTB-xl: var(--td-size-8);
-    --td-comp-paddingTB-xxl: var(--td-size-10);
-    --td-comp-margin-xxs: var(--td-size-1);
-    --td-comp-margin-xs: var(--td-size-2);
-    --td-comp-margin-s: var(--td-size-4);
-    --td-comp-margin-m: var(--td-size-5);
-    --td-comp-margin-l: var(--td-size-6);
-    --td-comp-margin-xl: var(--td-size-7);
-    --td-comp-margin-xxl: var(--td-size-8);
-    --td-comp-margin-xxxl: var(--td-size-10);
+  --radius: 0.5rem;
+
+  --background: #fafafa;
+  --foreground: #1f2329;
+
+  --card: #ffffff;
+  --card-foreground: #1f2329;
+
+  --popover: #ffffff;
+  --popover-foreground: #1f2329;
+
+  /* 品牌主色 #0052d9 的 oklch 表示，与该 hex 视觉一致 */
+  --primary: oklch(0.492 0.218 261.4);
+  --primary-foreground: #ffffff;
+
+  --secondary: #f5f5f5;
+  --secondary-foreground: #1f2329;
+
+  --muted: #f5f5f5;
+  --muted-foreground: #595959;
+
+  --accent: #f5f5f5;
+  --accent-foreground: #1f2329;
+
+  /* destructive 用于文字/图标，destructive-solid 用于危险实心按钮 */
+  --destructive: #ff4d4f;
+  --destructive-solid: #ff4d4f;
+  --destructive-foreground: #ffffff;
+  --destructive-bg: #fff2f0;
+  --destructive-border: #ffccc7;
+
+  --border: #e5e7eb;
+  --input: #e5e7eb;
+  --split: #f0f0f0;
+  --ring: #0052d9;
+
+  /* 三级文字（描述、占位、辅助说明），灰底对比度约 4.96:1 */
+  --fg-tertiary: #5f6b7a;
+
+  /* 中性填充：hover 与按下/选中 */
+  --fill: #f5f5f5;
+  --fill-strong: #f0f0f0;
+
+  /* 表格专用：表头底、行 hover、行选中 */
+  --table-header: #fafafa;
+  --table-row-hover: #fafafa;
+  --table-row-selected: #e6f4ff;
+
+  /* 语义色：软底 + 软边 + 深色文字，均满足 WCAG AA */
+  --success: #52c41a;
+  --success-bg: #f6ffed;
+  --success-border: #b7eb8f;
+
+  --warning: #faad14;
+  --warning-bg: #fffbe6;
+  --warning-border: #ffe58f;
+
+  --info: #1677ff;
+  --info-bg: #e6f4ff;
+  --info-border: #91caff;
+
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+
+  /* 侧栏独立分层：白底 + 品牌浅底选中 */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1f2329;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f0f5ff;
+  --sidebar-accent-foreground: #0052d9;
+  --sidebar-border: var(--split);
+  --sidebar-ring: var(--ring);
+
+  /* 控件与表格密度：全局固定值，不提供用户档位 */
+  --control-height: 2rem;
+  --control-height-sm: 1.75rem;
+  --control-height-lg: 2.5rem;
+  --table-header-height: 3.25rem;
+  --table-row-height: 3.4375rem;
+  --table-cell-px: 1rem;
+  --table-state-height: calc(var(--table-row-height) * 6);
+  --table-max-height: max(18rem, calc(100svh - 23rem));
+
+  /* 页面核对工作台：一次能看到整页原图与完整信息面板的最小可用高度 */
+  --workbench-height: clamp(32rem, calc(100svh - 23rem), 52rem);
+
+  /* 工作台分析卡：三卡内容盒统一高度（不含 p-4），13rem = 208px，
+     恰好容纳检索热度 5 行（5×32 + 4×10 间距）。 */
+  --workbench-insight-content: 13rem;
+  /* 分析卡主体最小高度 = 内容盒 + 上下 p-4 */
+  --workbench-insight-body: calc(var(--workbench-insight-content) + 2rem);
+  /* 最近动态卡内滚动区：1 个日期组头（36）+ 5 条动态（5×56） */
+  --workbench-feed-height: 20rem;
+
+  /* 动效：全站统一时长与缓动 */
+  --motion-duration: 200ms;
+  --motion-duration-fast: 120ms;
+  --motion-ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* 阴影层级：card 用于内容块，raised 用于浮起元素，overlay 用于弹层，sticky 用于固定列投影 */
+  --elevation-card:
+    0 1px 2px 0 rgb(0 0 0 / 0.03), 0 1px 6px -1px rgb(0 0 0 / 0.02),
+    0 2px 4px 0 rgb(0 0 0 / 0.02);
+  --elevation-raised:
+    0 1px 2px -2px rgb(0 0 0 / 0.16), 0 3px 6px 0 rgb(0 0 0 / 0.12),
+    0 5px 12px 4px rgb(0 0 0 / 0.09);
+  --elevation-overlay:
+    0 6px 16px 0 rgb(0 0 0 / 0.08), 0 3px 6px -4px rgb(0 0 0 / 0.12),
+    0 9px 28px 8px rgb(0 0 0 / 0.05);
+  --elevation-sticky: -8px 0 8px -8px rgb(0 0 0 / 0.1);
+}
+
+.dark {
+  --background: #0d0d0f;
+  --foreground: #e8e8e8;
+
+  /* 卡片与页面保留明度差，否则暗色下卡片不可辨 */
+  --card: #161618;
+  --card-foreground: #e8e8e8;
+
+  --popover: #1f1f22;
+  --popover-foreground: #e8e8e8;
+
+  /* 深色下品牌色提亮，正文仍用深色前景保证对比度 */
+  --primary: oklch(0.66 0.17 258);
+  --primary-foreground: #0b0f14;
+
+  --secondary: #232327;
+  --secondary-foreground: #e8e8e8;
+
+  --muted: #1c1c1f;
+  --muted-foreground: #a6a6a6;
+
+  --accent: #232327;
+  --accent-foreground: #e8e8e8;
+
+  --destructive: #dc4446;
+  --destructive-solid: #dc4446;
+  --destructive-foreground: #ffffff;
+  --destructive-bg: #2c1618;
+  --destructive-border: #5b2526;
+
+  --border: #3a3a40;
+  --input: #3a3a40;
+  --split: #2a2a2f;
+  --ring: #4c8dff;
+
+  --fg-tertiary: #9a9a9a;
+
+  --fill: #232327;
+  --fill-strong: #2a2a2f;
+
+  --table-header: #1c1c1f;
+  --table-row-hover: #1f1f23;
+  --table-row-selected: rgb(76 141 255 / 0.18);
+
+  --success: #49aa19;
+  --success-bg: #162312;
+  --success-border: #274916;
+
+  --warning: #d89614;
+  --warning-bg: #2b2111;
+  --warning-border: #594214;
+
+  --info: #1668dc;
+  --info-bg: #111a2c;
+  --info-border: #15325b;
+
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+
+  --sidebar: #141416;
+  --sidebar-foreground: #e8e8e8;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: #0b0f14;
+  --sidebar-accent: rgb(76 141 255 / 0.18);
+  --sidebar-accent-foreground: #8ab4ff;
+  --sidebar-border: var(--split);
+  --sidebar-ring: var(--ring);
+
+  /* 暗色下阴影几乎不可见，层级主要靠 split 边与 card 亮度差表达 */
+  --elevation-card:
+    0 1px 2px 0 rgb(0 0 0 / 0.55), 0 1px 6px -1px rgb(0 0 0 / 0.45),
+    0 2px 4px 0 rgb(0 0 0 / 0.4);
+  --elevation-raised:
+    0 1px 2px -2px rgb(0 0 0 / 0.6), 0 3px 6px 0 rgb(0 0 0 / 0.55),
+    0 5px 12px 4px rgb(0 0 0 / 0.45);
+  --elevation-overlay:
+    0 6px 16px 0 rgb(0 0 0 / 0.6), 0 3px 6px -4px rgb(0 0 0 / 0.55),
+    0 9px 28px 8px rgb(0 0 0 / 0.45);
+  --elevation-sticky: -8px 0 8px -8px rgb(0 0 0 / 0.55);
+}
+
+@theme inline {
+  --font-inter: 'Inter', 'sans-serif';
+  --font-manrope: 'Manrope', 'sans-serif';
+
+  --radius-xs: calc(var(--radius) - 6px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --text-table: 0.875rem;
+  --text-table--line-height: 1.375rem;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-bg: var(--destructive-bg);
+  --color-destructive-border: var(--destructive-border);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-split: var(--split);
+  --color-ring: var(--ring);
+  --color-fg-tertiary: var(--fg-tertiary);
+  --color-fill: var(--fill);
+  --color-fill-strong: var(--fill-strong);
+  --color-table-header: var(--table-header);
+  --color-table-row-hover: var(--table-row-hover);
+  --color-table-row-selected: var(--table-row-selected);
+  --color-success: var(--success);
+  --color-success-bg: var(--success-bg);
+  --color-success-border: var(--success-border);
+  --color-warning: var(--warning);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-border: var(--warning-border);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-info-border: var(--info-border);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --shadow-card: var(--elevation-card);
+  --shadow-raised: var(--elevation-raised);
+  --shadow-elevated: var(--elevation-overlay);
+  --shadow-sticky-right: var(--elevation-sticky);
+
+  --ease-standard: var(--motion-ease);
 }

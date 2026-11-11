@@ -1,177 +1,317 @@
-import axios from 'axios'
-import { api, httpClient } from '@/api/http/client'
-import { presignedClient } from '@/api/http/presigned'
-import type {
-  CompleteUploadResult,
-  CreateUploadIntentInput,
-  DownloadUrlResult,
-  FilePageQuery,
-  FilePageResult,
-  FilePreviewResult,
-  FileRecentResult,
-  FileStatusResult,
-  UploadFileContext,
-  UploadIntent,
-} from '@/types/file'
+/**
+ * 文件中心接口（对应 backend `src/modules/files/files.routes.ts`）。
+ *
+ * 上传是三段式预签名直传，不是 multipart：
+ *   1. `createUploadIntent` 申请凭证（带 sha256 时可能直接秒传）
+ *   2. `putObjectWithProgress` 把二进制 PUT 到对象存储（不经过后端，不经过 httpClient）
+ *   3. `completeFileUpload` 让后端回读校验大小 / SHA-256 / 真实类型
+ *
+ * 注意：直传 URL 是绝对签名地址，**不能**走 `api`/`httpClient`——签名 URL 不允许携带
+ * Authorization、X-Client-Type 或默认 JSON 头，且响应不是统一 `{ success, data }` 包装。
+ */
+import { api } from '@/api/http/client'
 import { HttpRequestError } from '@/types/error'
 
 const FILES_PREFIX = '/api/v1/files'
 
-/** 创建直传凭证（上传方式由后端决定，当前为对象存储预签名 PUT）。 */
-export function createUploadIntent(input: CreateUploadIntentInput): Promise<UploadIntent> {
-  return api.post<UploadIntent>(`${FILES_PREFIX}/upload-intents`, input)
+/** 后端 `file.schemas.ts` 的 MIME 白名单，注意不含 xlsx / zip / csv */
+export const SUPPORTED_MIME_TYPES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'image/png',
+  'image/jpeg',
+  'image/svg+xml',
+  'application/acad',
+  'application/dxf',
+] as const
+
+export type SupportedMime = (typeof SUPPORTED_MIME_TYPES)[number]
+
+/** 对应 backend `env.MAX_UPLOAD_BYTES` 默认值，后端超限文案为「文件不能超过 1000 MB」 */
+export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
+
+export type UploadPurpose =
+  | 'GENERAL'
+  | 'CHAT_IMAGE'
+  | 'KNOWLEDGE_SOURCE'
+  | 'PUBLIC_LIBRARY'
+
+/** 各用途的后端限额（仅用于前端预校验，最终以后端为准） */
+export const PURPOSE_LIMITS: Record<
+  UploadPurpose,
+  { maxBytes: number; mimes: readonly SupportedMime[] }
+> = {
+  CHAT_IMAGE: {
+    maxBytes: Math.min(10 * 1024 * 1024, MAX_UPLOAD_BYTES),
+    mimes: ['image/jpeg', 'image/png'],
+  },
+  GENERAL: { maxBytes: MAX_UPLOAD_BYTES, mimes: SUPPORTED_MIME_TYPES },
+  KNOWLEDGE_SOURCE: { maxBytes: MAX_UPLOAD_BYTES, mimes: SUPPORTED_MIME_TYPES },
+  PUBLIC_LIBRARY: {
+    maxBytes: Math.min(100 * 1024 * 1024, MAX_UPLOAD_BYTES),
+    mimes: [
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ],
+  },
 }
 
-/** 确认文件上传完成，后端校验大小与 SHA-256 后进入解析队列。 */
-export function completeFileUpload(fileId: string): Promise<CompleteUploadResult> {
-  return api.post<CompleteUploadResult>(`${FILES_PREFIX}/${encodeURIComponent(fileId)}/complete`)
+export interface CreateUploadIntentInput {
+  projectId?: string
+  purpose?: UploadPurpose
+  fileName: string
+  mimeType: SupportedMime
+  sizeBytes: number
+  /** 64 位小写 hex；命中后端已有文件时直接秒传 */
+  sha256?: string
 }
 
-/** 获取文件与关联解析任务状态（轮询入口）。 */
-export function fetchFileStatus(fileId: string, signal?: AbortSignal): Promise<FileStatusResult> {
-  return api.get<FileStatusResult>(`${FILES_PREFIX}/${encodeURIComponent(fileId)}/status`, { signal })
+export interface ReusableFileBrief {
+  id: string
+  originalName: string
+  mimeType: string
+  sizeBytes: number
+  sha256: string | null
 }
 
-/** 获取源文件预签名下载地址。 */
-export function fetchFileDownloadUrl(fileId: string): Promise<DownloadUrlResult> {
-  return api.get<DownloadUrlResult>(`${FILES_PREFIX}/${encodeURIComponent(fileId)}/download-url`)
+export interface ReuseUploadIntent {
+  mode: 'REUSE'
+  message: string
+  fileId: string
+  file: ReusableFileBrief
 }
 
-/** 分页获取文件中心 / FilePicker 列表。 */
-export function fetchFiles(query: FilePageQuery, signal?: AbortSignal): Promise<FilePageResult> {
-  return api.get<FilePageResult>(FILES_PREFIX, { params: query, signal })
+export interface UploadIntent {
+  mode: 'UPLOAD'
+  message: string
+  fileId: string
+  /** 绝对签名 URL，禁止拼接 baseURL */
+  uploadUrl: string
+  /** 必须原样用于 PUT，尤其 content-type 参与签名 */
+  headers: Record<string, string>
+  expiresAt: string
 }
 
-/** FilePicker 最近使用文件。 */
-export function fetchRecentFiles(limit = 20, signal?: AbortSignal): Promise<FileRecentResult> {
-  return api.get<FileRecentResult>(`${FILES_PREFIX}/recent`, { params: { limit }, signal })
+export type UploadIntentResult = ReuseUploadIntent | UploadIntent
+
+export interface CompleteUploadResult {
+  message: string
+  fileId: string
+  status?: FileStatus
+  /** 进入文档解析队列时返回 */
+  taskId?: string
+  /** 撞哈希合并时返回，此时 fileId 已是合并目标 */
+  duplicateOfFileId?: string
 }
 
-/** 文件中心预览（可内联类型返回短期签名 URL）。 */
-export function fetchFilePreview(fileId: string, signal?: AbortSignal): Promise<FilePreviewResult> {
-  return api.get<FilePreviewResult>(`${FILES_PREFIX}/${encodeURIComponent(fileId)}/preview`, { signal })
+export type FileStatus =
+  | 'UPLOADING'
+  | 'UPLOADED'
+  | 'QUEUED'
+  | 'PARSING'
+  | 'OCR_REQUIRED'
+  | 'INDEXING'
+  | 'READY'
+  | 'FAILED'
+  | 'DELETED'
+  | 'RECYCLED'
+
+export interface FileRecord {
+  id: string
+  projectId: string | null
+  ownerUserId: string
+  originalName: string
+  mimeType: string
+  sizeBytes: number
+  sha256: string | null
+  purpose: UploadPurpose
+  source: string
+  status: FileStatus
+  errorMessage: string | null
+  version: number
+  createdAt: string
+  updatedAt: string
+  deletedAt: string | null
+  recycledAt: string | null
 }
 
-/** 删除文件（软删除，存储对象由维护任务延迟清理）。 */
+export interface FileAsyncTask {
+  id: string
+  queueName: string
+  jobType: string
+  status: string
+  errorMessage: string | null
+}
+
+export interface FileStatusResult {
+  file: FileRecord
+  task: FileAsyncTask | null
+}
+
+export interface FilePreviewResult {
+  fileId: string
+  mode: 'INLINE' | 'DOWNLOAD'
+  url?: string
+  /** 秒 */
+  expiresIn?: number
+}
+
+export interface FileDownloadResult {
+  url: string
+  expiresIn: number
+}
+
+export function createUploadIntent(
+  input: CreateUploadIntentInput,
+  signal?: AbortSignal
+): Promise<UploadIntentResult> {
+  return api.post<UploadIntentResult>(
+    `${FILES_PREFIX}/upload-intents`,
+    { purpose: 'GENERAL', ...input },
+    { signal }
+  )
+}
+
+export function completeFileUpload(
+  fileId: string,
+  signal?: AbortSignal
+): Promise<CompleteUploadResult> {
+  return api.post<CompleteUploadResult>(
+    `${FILES_PREFIX}/${encodeURIComponent(fileId)}/complete`,
+    undefined,
+    { signal }
+  )
+}
+
+export function fetchFileStatus(
+  fileId: string,
+  signal?: AbortSignal
+): Promise<FileStatusResult> {
+  return api.get<FileStatusResult>(
+    `${FILES_PREFIX}/${encodeURIComponent(fileId)}/status`,
+    { signal }
+  )
+}
+
+export function fetchFilePreview(fileId: string): Promise<FilePreviewResult> {
+  return api.get<FilePreviewResult>(
+    `${FILES_PREFIX}/${encodeURIComponent(fileId)}/preview`
+  )
+}
+
+export function fetchFileDownloadUrl(
+  fileId: string
+): Promise<FileDownloadResult> {
+  return api.get<FileDownloadResult>(
+    `${FILES_PREFIX}/${encodeURIComponent(fileId)}/download-url`
+  )
+}
+
 export function deleteFile(fileId: string): Promise<{ message: string }> {
-  return api.delete<{ message: string }>(`${FILES_PREFIX}/${encodeURIComponent(fileId)}`)
+  return api.delete<{ message: string }>(
+    `${FILES_PREFIX}/${encodeURIComponent(fileId)}`
+  )
 }
 
-function isPresignSuccessStatus(status: number): boolean {
-  return status >= 200 && status < 300
+export interface PutObjectInput {
+  url: string
+  headers: Record<string, string>
+  blob: Blob
+  signal?: AbortSignal
+  onProgress?: (loaded: number, total: number) => void
 }
 
-function extractPresignErrorBody(data: unknown): string {
-  if (typeof data === 'string') {
-    // MinIO/OSS 的失败响应为 <Error>...</Error> 或含 <Message> 子标签
-    const xmlMessage = /<Message>(.*?)<\/Message>/s.exec(data)
-      ?? /^<Error>(.*?)<\/Error>$/s.exec(data.trim())
-    if (xmlMessage?.[1]) {
-      return xmlMessage[1].slice(0, 200)
-    }
-    return data.slice(0, 200)
+/** 预签名 PUT 的 403：凭证过期或被篡改，上层可据此重新申请 intent */
+export const PRESIGN_EXPIRED_CODE = 'PRESIGN_EXPIRED'
+
+export class PresignPutError extends HttpRequestError {
+  readonly reason: typeof PRESIGN_EXPIRED_CODE | 'HTTP'
+
+  constructor(message: string, status: number | undefined, reason: PresignPutError['reason']) {
+    super(message, { status })
+    this.name = 'PresignPutError'
+    this.reason = reason
   }
-  if (typeof data === 'object' && data !== null) {
-    const message = (data as { message?: unknown }).message
-    if (typeof message === 'string') {
-      return message.slice(0, 200)
-    }
-  }
-  return '对象存储返回了不可识别的错误响应'
 }
 
 /**
- * 向预签名地址执行 PUT 直传。
- * 返回对象存储的原始响应数据（MinIO 为空字符串，OSS 为 XML 文本）。
+ * 用 XHR 直传对象存储：只有这样才能拿到 upload 进度，也才能完全控制请求头。
+ * 任何多余的头（Authorization / X-Client-Type / 默认 JSON Content-Type）都会让 OSS 签名校验失败。
  */
-export async function uploadFileToPresignedUrl(
-  url: string,
-  file: File,
-  context: UploadFileContext,
-): Promise<unknown> {
-  try {
-    const response = await presignedClient.put<unknown>(url, file, {
-      headers: { 'Content-Type': file.type },
-      signal: context.signal,
-      onUploadProgress: (event) => {
-        context.onProgress({
-          loaded: event.loaded,
-          total: event.total,
-          percent: event.total && event.total > 0
-            ? Math.min(100, Math.max(0, Math.round((event.loaded * 100) / event.total)))
-            : 0,
-        })
-      },
-    })
-    if (!isPresignSuccessStatus(response.status)) {
-      const body = extractPresignErrorBody(response.data)
-      throw new HttpRequestError(`对象存储上传失败（HTTP ${response.status}）：${body}`, { status: response.status })
+export function putObjectWithProgress({
+  url,
+  headers,
+  blob,
+  signal,
+  onProgress,
+}: PutObjectInput): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('上传已取消', 'AbortError'))
+      return
     }
-    return response.data
-  }
-  catch (error) {
-    if (axios.isCancel(error) || (error instanceof DOMException && error.name === 'AbortError')) {
-      throw error
+
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', url, true)
+    xhr.withCredentials = false
+
+    for (const [key, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(key, value)
     }
-    if (axios.isAxiosError(error)) {
-      const status = error.response?.status
-      const body = extractPresignErrorBody(error.response?.data)
-      throw new HttpRequestError(
-        status ? `对象存储上传失败（HTTP ${status}）：${body}` : `对象存储上传失败：${error.message}`,
-        { status },
+
+    const cleanup = () => {
+      signal?.removeEventListener('abort', handleAbort)
+      xhr.upload.onprogress = null
+      xhr.onload = null
+      xhr.onerror = null
+      xhr.onabort = null
+    }
+
+    function handleAbort() {
+      xhr.abort()
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(event.loaded, event.total)
+      }
+    }
+
+    xhr.onload = () => {
+      cleanup()
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve()
+        return
+      }
+      const expired = xhr.status === 403
+      reject(
+        new PresignPutError(
+          expired
+            ? '上传凭证已失效，正在重新获取'
+            : `文件直传失败（${xhr.status}）`,
+          xhr.status,
+          expired ? PRESIGN_EXPIRED_CODE : 'HTTP'
+        )
       )
     }
-    throw error
-  }
-}
 
-/** 下载预签名地址内容为 Blob（可跟踪进度、可取消），并携带解析文件名所需的响应头。 */
-export interface UrlDownloadResult {
-  blob: Blob
-  contentDisposition: string | null
-  contentType: string
-}
+    xhr.onerror = () => {
+      cleanup()
+      reject(
+        new PresignPutError(
+          '文件直传失败，请检查网络或存储跨域配置',
+          undefined,
+          'HTTP'
+        )
+      )
+    }
 
-/** 下载预签名地址内容为 Blob（可跟踪进度、可取消）。 */
-export async function downloadUrlToBlob(
-  url: string,
-  context: { signal: AbortSignal, onProgress?: (percent: number) => void },
-): Promise<UrlDownloadResult> {
-  const response = await presignedClient.get<Blob>(url, {
-    responseType: 'blob',
-    signal: context.signal,
-    onDownloadProgress: (event) => {
-      if (context.onProgress && event.total && event.total > 0) {
-        context.onProgress(Math.min(100, Math.max(0, Math.round((event.loaded * 100) / event.total))))
-      }
-    },
+    xhr.onabort = () => {
+      cleanup()
+      reject(new DOMException('上传已取消', 'AbortError'))
+    }
+
+    signal?.addEventListener('abort', handleAbort, { once: true })
+    xhr.send(blob)
   })
-  if (!isPresignSuccessStatus(response.status)) {
-    throw new HttpRequestError(`文件下载失败（HTTP ${response.status}）`, { status: response.status })
-  }
-  const contentDisposition = typeof response.headers['content-disposition'] === 'string'
-    ? response.headers['content-disposition']
-    : null
-  const contentType = typeof response.headers['content-type'] === 'string'
-    ? response.headers['content-type']
-    : ''
-  return { blob: response.data, contentDisposition, contentType }
-}
-
-/** 供测试与复用：通过业务客户端获取 Blob（后端导出等场景）。 */
-export async function requestBlob(
-  config: { url: string, signal?: AbortSignal, onProgress?: (percent: number) => void },
-): Promise<Blob> {
-  const response = await httpClient.request<Blob>({
-    method: 'GET',
-    responseType: 'blob',
-    signal: config.signal,
-    url: config.url,
-    onDownloadProgress: (event) => {
-      if (config.onProgress && event.total && event.total > 0) {
-        config.onProgress(Math.min(100, Math.max(0, Math.round((event.loaded * 100) / event.total))))
-      }
-    },
-  })
-  return response.data
 }

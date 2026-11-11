@@ -1,253 +1,160 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, httpClient } from '@/api/http/client'
-import { presignedClient } from '@/api/http/presigned'
-import {
-  completeFileUpload,
-  createUploadIntent,
-  deleteFile,
-  downloadUrlToBlob,
-  fetchFileDownloadUrl,
-  fetchFileStatus,
-  fetchFiles,
-  fetchFilePreview,
-  fetchRecentFiles,
-  requestBlob,
-  uploadFileToPresignedUrl,
-} from './files'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PRESIGN_EXPIRED_CODE, PresignPutError, putObjectWithProgress } from './files'
 
-vi.mock('@/api/http/presigned', () => ({
-  presignedClient: {
-    get: vi.fn(),
-    put: vi.fn(),
-  },
-}))
+/** 极简 XHR 替身：记录 setRequestHeader / send，手动触发 onload / onprogress / onabort */
+class FakeXhr {
+  static last: FakeXhr | null = null
 
-vi.mock('@/api/http/client', () => ({
-  api: {
-    delete: vi.fn(),
-    get: vi.fn(),
-    patch: vi.fn(),
-    post: vi.fn(),
-    put: vi.fn(),
-  },
-  httpClient: {
-    request: vi.fn(),
-  },
-}))
+  headers: Record<string, string> = {}
+  status = 200
+  withCredentials = true
+  sentBody: unknown = null
 
-const mockedApi = vi.mocked(api)
-const mockedHttpClient = vi.mocked(httpClient)
-const mockedPresignedClient = vi.mocked(presignedClient)
+  upload = {
+    onprogress: null as ((event: ProgressEvent) => void) | null,
+  }
+
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  onabort: (() => void) | null = null
+
+  constructor() {
+    FakeXhr.last = this
+  }
+
+  open() {}
+
+  setRequestHeader(key: string, value: string) {
+    this.headers[key] = value
+  }
+
+  send(body: unknown) {
+    this.sentBody = body
+  }
+
+  abort() {
+    this.onabort?.()
+  }
+
+  /** 测试辅助：推进度 */
+  emitProgress(loaded: number, total: number) {
+    this.upload.onprogress?.({
+      lengthComputable: true,
+      loaded,
+      total,
+    } as ProgressEvent)
+  }
+
+  finish(status: number) {
+    this.status = status
+    this.onload?.()
+  }
+}
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  FakeXhr.last = null
+  vi.stubGlobal('XMLHttpRequest', FakeXhr)
 })
 
-describe('file api contracts', () => {
-  it('creates upload intent with real backend body fields', async () => {
-    await createUploadIntent({
-      fileName: '图纸.pdf',
-      mimeType: 'application/pdf',
-      projectId: 'project-1',
-      sha256: 'a'.repeat(64),
-      sizeBytes: 1024,
-    })
-
-    expect(mockedApi.post).toHaveBeenCalledWith('/api/v1/files/upload-intents', {
-      fileName: '图纸.pdf',
-      mimeType: 'application/pdf',
-      projectId: 'project-1',
-      sha256: 'a'.repeat(64),
-      sizeBytes: 1024,
-    })
-  })
-
-  it('forwards purpose so knowledge files become READY without entering the parse queue', async () => {
-    await createUploadIntent({
-      purpose: 'KNOWLEDGE_SOURCE',
-      fileName: 'page-001.png',
-      mimeType: 'image/png',
-      sizeBytes: 2048,
-    })
-
-    expect(mockedApi.post).toHaveBeenCalledWith('/api/v1/files/upload-intents', {
-      purpose: 'KNOWLEDGE_SOURCE',
-      fileName: 'page-001.png',
-      mimeType: 'image/png',
-      sizeBytes: 2048,
-    })
-  })
-
-  it('completes upload with the file id path', async () => {
-    await completeFileUpload('file-1')
-
-    expect(mockedApi.post).toHaveBeenCalledWith('/api/v1/files/file-1/complete')
-  })
-
-  it('fetches file status and passes abort signal for polling', async () => {
-    const signal = new AbortController().signal
-    await fetchFileStatus('file-1', signal)
-
-    expect(mockedApi.get).toHaveBeenCalledWith('/api/v1/files/file-1/status', { signal })
-  })
-
-  it('fetches presigned download url', async () => {
-    await fetchFileDownloadUrl('file-1')
-
-    expect(mockedApi.get).toHaveBeenCalledWith('/api/v1/files/file-1/download-url')
-  })
-
-  it('queries file list with backend pagination parameters', async () => {
-    const signal = new AbortController().signal
-    await fetchFiles({ page: 2, pageSize: 20, projectId: 'project-1' }, signal)
-
-    expect(mockedApi.get).toHaveBeenCalledWith('/api/v1/files', {
-      params: { page: 2, pageSize: 20, projectId: 'project-1' },
-      signal,
-    })
-  })
-
-  it('queries file center picker filters, recent files and preview', async () => {
-    const signal = new AbortController().signal
-    await fetchFiles({
-      page: 1,
-      pageSize: 10,
-      keyword: '图集',
-      mimeType: 'application/pdf',
-      status: 'READY',
-    }, signal)
-    expect(mockedApi.get).toHaveBeenCalledWith('/api/v1/files', {
-      params: {
-        page: 1,
-        pageSize: 10,
-        keyword: '图集',
-        mimeType: 'application/pdf',
-        status: 'READY',
-      },
-      signal,
-    })
-
-    await fetchRecentFiles(20, signal)
-    expect(mockedApi.get).toHaveBeenCalledWith('/api/v1/files/recent', { params: { limit: 20 }, signal })
-
-    await fetchFilePreview('file-1', signal)
-    expect(mockedApi.get).toHaveBeenCalledWith('/api/v1/files/file-1/preview', { signal })
-  })
-
-  it('deletes file by id', async () => {
-    await deleteFile('file-1')
-
-    expect(mockedApi.delete).toHaveBeenCalledWith('/api/v1/files/file-1')
-  })
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
-describe('uploadFileToPresignedUrl', () => {
-  it('performs presigned PUT with the raw file and reports progress', async () => {
-    const file = new File(['content'], '图纸.pdf', { type: 'application/pdf' })
-    const progress = vi.fn()
-    mockedPresignedClient.put.mockImplementation(async (_url, _data, config) => {
-      config?.onUploadProgress?.({ loaded: 50, total: 100, bytes: 50, lengthComputable: true })
-      return { status: 200, data: '' }
+describe('putObjectWithProgress', () => {
+  it('只发送后端给的头，不追加任何默认头', async () => {
+    const promise = putObjectWithProgress({
+      blob: new Blob(['x']),
+      headers: { 'content-type': 'application/pdf' },
+      url: 'https://oss.example.com/a.pdf?sig=1',
     })
 
-    await uploadFileToPresignedUrl('https://storage.example/upload', file, {
-      onProgress: progress,
-      signal: new AbortController().signal,
-    })
+    const xhr = FakeXhr.last!
+    expect(xhr.headers).toEqual({ 'content-type': 'application/pdf' })
+    expect(xhr.withCredentials).toBe(false)
 
-    expect(mockedPresignedClient.put).toHaveBeenCalledWith(
-      'https://storage.example/upload',
-      file,
-      expect.objectContaining({
-        headers: { 'Content-Type': 'application/pdf' },
-      }),
-    )
-    expect(progress).toHaveBeenCalledWith({ loaded: 50, percent: 50, total: 100 })
+    xhr.finish(200)
+    await expect(promise).resolves.toBeUndefined()
   })
 
-  it('normalizes HTTP error from storage into HttpRequestError', async () => {
-    const file = new File(['content'], 'a.pdf', { type: 'application/pdf' })
-    mockedPresignedClient.put.mockResolvedValue({ status: 403, data: '<Error>denied</Error>' })
+  it('把 blob 原样作为 body 发送，不做额外拷贝', async () => {
+    const blob = new Blob(['payload'])
+    const promise = putObjectWithProgress({
+      blob,
+      headers: {},
+      url: 'https://oss.example.com/x',
+    })
+    expect(FakeXhr.last!.sentBody).toBe(blob)
+    FakeXhr.last!.finish(200)
+    await promise
+  })
 
-    await expect(uploadFileToPresignedUrl('https://storage.example/upload', file, {
-      onProgress: vi.fn(),
-      signal: new AbortController().signal,
-    })).rejects.toMatchObject({
-      message: '对象存储上传失败（HTTP 403）：denied',
-      status: 403,
+  it('上传进度只上报可计算的区间', async () => {
+    const onProgress = vi.fn()
+    const promise = putObjectWithProgress({
+      blob: new Blob(['x']),
+      headers: {},
+      onProgress,
+      url: 'https://oss.example.com/x',
+    })
+
+    FakeXhr.last!.emitProgress(50, 100)
+    expect(onProgress).toHaveBeenCalledWith(50, 100)
+
+    FakeXhr.last!.finish(200)
+    await promise
+  })
+
+  it('403 标记为凭证过期，便于上层重新申请 intent', async () => {
+    const promise = putObjectWithProgress({
+      blob: new Blob(['x']),
+      headers: {},
+      url: 'https://oss.example.com/x',
+    })
+    FakeXhr.last!.finish(403)
+
+    await expect(promise).rejects.toBeInstanceOf(PresignPutError)
+    await promise.catch((error: PresignPutError) => {
+      expect(error.reason).toBe(PRESIGN_EXPIRED_CODE)
+      expect(error.status).toBe(403)
     })
   })
 
-  it('normalizes network failure into HttpRequestError', async () => {
-    const file = new File(['content'], 'a.pdf', { type: 'application/pdf' })
-    mockedPresignedClient.put.mockRejectedValue({ isAxiosError: true, message: 'Network Error' })
-
-    await expect(uploadFileToPresignedUrl('https://storage.example/upload', file, {
-      onProgress: vi.fn(),
-      signal: new AbortController().signal,
-    })).rejects.toMatchObject({
-      message: '对象存储上传失败：Network Error',
+  it('网络错误给出可读文案', async () => {
+    const promise = putObjectWithProgress({
+      blob: new Blob(['x']),
+      headers: {},
+      url: 'https://oss.example.com/x',
     })
+    FakeXhr.last!.onerror?.()
+    await expect(promise).rejects.toThrow('文件直传失败')
   })
 
-  it('rethrows abort errors as-is', async () => {
-    const file = new File(['content'], 'a.pdf', { type: 'application/pdf' })
-    mockedPresignedClient.put.mockRejectedValue(new DOMException('aborted', 'AbortError'))
-
-    await expect(uploadFileToPresignedUrl('https://storage.example/upload', file, {
-      onProgress: vi.fn(),
-      signal: new AbortController().signal,
-    })).rejects.toBeInstanceOf(DOMException)
-  })
-})
-
-describe('downloadUrlToBlob', () => {
-  it('returns blob with content headers for filename resolution', async () => {
-    const blob = new Blob(['pdf-data'], { type: 'application/pdf' })
-    mockedPresignedClient.get.mockResolvedValue({
-      status: 200,
-      data: blob,
-      headers: {
-        'content-disposition': 'attachment; filename="report.pdf"',
-        'content-type': 'application/pdf',
-      },
+  it('signal 取消时抛 AbortError', async () => {
+    const controller = new AbortController()
+    const promise = putObjectWithProgress({
+      blob: new Blob(['x']),
+      headers: {},
+      signal: controller.signal,
+      url: 'https://oss.example.com/x',
     })
 
-    const result = await downloadUrlToBlob('https://storage.example/file.pdf', {
-      signal: new AbortController().signal,
-    })
-
-    expect(result.blob).toBe(blob)
-    expect(result.contentDisposition).toBe('attachment; filename="report.pdf"')
-    expect(result.contentType).toBe('application/pdf')
+    controller.abort()
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
   })
 
-  it('throws HttpRequestError on storage error response', async () => {
-    mockedPresignedClient.get.mockResolvedValue({ status: 404, data: new Blob(['not found']) })
+  it('已取消的 signal 不会发起请求', async () => {
+    const controller = new AbortController()
+    controller.abort()
 
-    await expect(downloadUrlToBlob('https://storage.example/missing.pdf', {
-      signal: new AbortController().signal,
-    })).rejects.toMatchObject({
-      message: '文件下载失败（HTTP 404）',
-      status: 404,
-    })
-  })
-})
+    await expect(
+      putObjectWithProgress({
+        blob: new Blob(['x']),
+        headers: {},
+        signal: controller.signal,
+        url: 'https://oss.example.com/x',
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' })
 
-describe('requestBlob', () => {
-  it('fetches blob through the business http client', async () => {
-    const blob = new Blob(['csv'], { type: 'text/csv' })
-    mockedHttpClient.request.mockResolvedValue({ data: blob })
-
-    const result = await requestBlob({
-      url: '/api/v1/platform/users/export',
-    })
-
-    expect(result).toBe(blob)
-    expect(mockedHttpClient.request).toHaveBeenCalledWith(expect.objectContaining({
-      method: 'GET',
-      responseType: 'blob',
-      url: '/api/v1/platform/users/export',
-    }))
+    expect(FakeXhr.last).toBeNull()
   })
 })

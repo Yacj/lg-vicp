@@ -1,7 +1,9 @@
 import type { AuthClient, ChannelType, FixedUserRole } from './auth'
 
 export type UserStatus = 'ACTIVE' | 'DISABLED'
-export type DataScope = 'ALL' | 'CUSTOM' | 'DEPT' | 'DEPT_AND_CHILDREN' | 'PROJECT_OWNER' | 'SELF'
+
+export type DataScope =
+  'ALL' | 'CUSTOM' | 'DEPT' | 'DEPT_AND_CHILDREN' | 'PROJECT_OWNER' | 'SELF'
 
 export interface CurrentUser {
   id: string
@@ -10,7 +12,7 @@ export interface CurrentUser {
   email: string | null
   role: FixedUserRole
   channelType: ChannelType | null
-  /** 是否允许登录 B 端管理后台；仅普通用户可能为 false。 */
+  /** 是否允许登录 B 端管理后台；仅普通用户可能为 false */
   adminLoginEnabled: boolean
   status: UserStatus
   clientType: AuthClient
@@ -29,23 +31,11 @@ export interface UserDataScope {
   departmentIds?: string[]
 }
 
+/** `GET /api/v1/auth/b/getInfo` 的返回体 */
 export interface CurrentUserInfo {
   user: CurrentUser
   departments: UserDepartment[]
   permissions: string[]
   roles: string[]
   dataScopes: UserDataScope[]
-}
-
-export interface PermissionCapabilities {
-  canCreateProject: boolean
-  canReadPublicProjects: boolean
-  canManagePlatform: boolean
-}
-
-export interface CurrentPermissionInfo {
-  user: CurrentUser
-  roles: string[]
-  permissions: string[]
-  capabilities: PermissionCapabilities
 }

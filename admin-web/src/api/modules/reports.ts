@@ -1,3 +1,4 @@
+import type { PageResult } from '@/types/api'
 import type {
   ConversationAssetsResult,
   CreateReportInput,
@@ -7,6 +8,8 @@ import type {
   DisableShareResult,
   MyReportItem,
   MyReportQuery,
+  PlatformReportListItem,
+  PlatformReportListQuery,
   PublicReportType,
   PublishReportResult,
   RegenerateReportResult,
@@ -17,7 +20,6 @@ import type {
   ReportSettings,
   ReportSettingsUpdate,
 } from '@/types/report'
-import type { PageResult } from '@/types/api'
 import { api } from '@/api/http/client'
 
 const REPORTS_PREFIX = '/api/v1/reports'
@@ -44,6 +46,10 @@ function reportPath(id: string): string {
 }
 
 const PLATFORM_REPORTS_PREFIX = '/api/v1/platform/reports'
+
+export function fetchPlatformReportList(query: PlatformReportListQuery, signal?: AbortSignal): Promise<PageResult<PlatformReportListItem>> {
+  return api.get<PageResult<PlatformReportListItem>>(`${PLATFORM_REPORTS_PREFIX}/list`, { params: query, signal })
+}
 
 /** 系统预置报告类型（GET /api/v1/reports/types，不含模板版本与渲染细节）。 */
 export function fetchReportTypes(signal?: AbortSignal): Promise<{ items: PublicReportType[] }> {

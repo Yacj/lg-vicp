@@ -1,76 +1,53 @@
-import path from 'node:path'
-import process from 'node:process'
+/// <reference types="vitest/config" />
+import path from 'path'
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { tanstackRouter } from '@tanstack/router-plugin/vite'
+import { playwright } from '@vitest/browser-playwright'
 
-import { TDesignResolver } from '@tdesign-vue-next/auto-import-resolver'
-import vue from '@vitejs/plugin-vue'
-import vueJsx from '@vitejs/plugin-vue-jsx'
-import Unocss from 'unocss/vite'
-import autoImport from 'unplugin-auto-import/vite'
-import components from 'unplugin-vue-components/vite'
-import { defineConfig, loadEnv } from 'vite'
-import { createSvgIconsPlugin } from 'vite-plugin-svg-icons'
-import vueDevTools from 'vite-plugin-vue-devtools'
-import { parseEnv } from './src/utils/env.ts'
-
-export default defineConfig(({ command, mode }) => {
-  const env = loadEnv(mode, process.cwd())
-  parseEnv(env)
-  return {
-    plugins: [
-      vue(),
-      vueJsx(),
-      env.VITE_OPEN_DEVTOOLS === 'true' ? vueDevTools() : null,
-      autoImport({
-        imports: [
-          'vue',
-          'vue-router',
-          'pinia',
-          '@vueuse/core',
-        ],
-        resolvers: [TDesignResolver({
-          library: 'vue-next',
-        })],
-        dts: 'src/types/auto-imports.d.ts',
-        dirs: [
-          './src/hooks/**',
-          './src/composables/**',
-        ],
-      }),
-      components({
-        dirs: [
-          'src/components',
-        ],
-        resolvers: [TDesignResolver({
-          library: 'vue-next',
-        })],
-        include: [/\.vue$/, /\.vue\?vue/, /\.jsx$/],
-        dts: 'src/types/components.d.ts',
-      }),
-      createSvgIconsPlugin({
-        iconDirs: [path.resolve(process.cwd(), 'src/assets/icons')],
-        symbolId: 'icon-[dir]-[name]',
-      }),
-      Unocss(),
-    ].filter(Boolean),
-    resolve: {
-      alias: {
-        '@': path.resolve(import.meta.dirname, 'src'),
-      },
+// https://vite.dev/config/
+export default defineConfig({
+  plugins: [
+    tanstackRouter({
+      target: 'react',
+      autoCodeSplitting: true,
+    }),
+    react(),
+    tailwindcss(),
+  ],
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, './src'),
     },
-    server: {
-      open: env.VITE_DEV_SERVER_OPEN === 'true',
-      host: '0.0.0.0',
-      proxy: {
-        '/proxy': {
-          target: env.VITE_APP_API_BASEURL,
-          changeOrigin: command === 'serve' && env.VITE_OPEN_PROXY === 'true',
-          rewrite: (path: string) => path.replace(/\/proxy/, ''),
-        },
-      },
+  },
+  test: {
+    silent: 'passed-only',
+    unstubEnvs: true,
+    setupFiles: ['./src/test-utils/setup.ts'],
+    browser: {
+      enabled: true,
+      // 无外网下载 Playwright 浏览器时，可用本机已装浏览器跑测试：
+      // VITEST_BROWSER_CHANNEL=msedge pnpm test
+      provider: playwright(
+        process.env.VITEST_BROWSER_CHANNEL
+          ? { launchOptions: { channel: process.env.VITEST_BROWSER_CHANNEL } }
+          : undefined
+      ),
+      instances: [{ browser: 'chromium' }],
+      // 桌面端管理后台：固定视口，避免 md:/lg: 断点相关的可见性抖动
+      viewport: { width: 1280, height: 800 },
     },
-    build: {
-      outDir: mode === 'production' ? 'dist' : `dist-${mode}`,
-      sourcemap: env.VITE_BUILD_SOURCEMAP === 'true',
+    coverage: {
+      // include: ['src/**/*.{js,jsx,ts,tsx}'], // Uncomment to expand the report to all src/**/* so untested modules appear as 0% coverage.
+      exclude: [
+        'src/components/ui/**',
+        'src/assets/**',
+        'src/tanstack-table.d.ts',
+        'src/routeTree.gen.ts',
+        'src/test-utils/**',
+        'src/routes/**',
+      ],
     },
-  }
+  },
 })

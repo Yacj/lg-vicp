@@ -1,19 +1,30 @@
+/** 产品中心契约（对齐旧 B 端 `types/catalog-product.ts` 与后端 `/platform/products`） */
 import type { PageQuery, PageResult } from './api'
 
 export const catalogProductStatuses = ['ACTIVE', 'DISABLED'] as const
 export type CatalogProductStatus = (typeof catalogProductStatuses)[number]
 
-/** P0 产品最小骨架，仅 Backend 已确认字段。 */
+export type CatalogProductSpecClass = 'I' | 'II' | 'III'
+
 export interface CatalogProduct {
   id: string
   name: string
   categoryId: string | null
   summary: string | null
   productType?: string | null
-  specClass?: 'I' | 'II' | 'III' | null
+  specClass?: CatalogProductSpecClass | null
   thermalConductivity?: number | null
   correctionFactor?: number | null
   thicknessOptionsMm?: number[]
+  productCategory?: 'VICP' | 'TRADITIONAL' | 'OTHER'
+  recordType?: 'PRODUCT' | 'MATERIAL_REFERENCE'
+  lambdaMode?: 'SINGLE' | 'MAX' | 'RANGE'
+  lambdaMax?: number | null
+  combustionGradeCode?: string | null
+  combustionGradeStandard?: string | null
+  sourceText?: string | null
+  recommendable?: boolean
+  comparable?: boolean
   status: CatalogProductStatus
   sortOrder: number
   knowledgeDocumentIds: string[]
@@ -31,10 +42,19 @@ export interface CatalogProductInput {
   categoryId?: string | null
   summary?: string | null
   productType?: string | null
-  specClass?: 'I' | 'II' | 'III' | null
+  specClass?: CatalogProductSpecClass | null
   thermalConductivity?: number | null
   correctionFactor?: number | null
   thicknessOptionsMm?: number[]
+  productCategory?: 'VICP' | 'TRADITIONAL' | 'OTHER'
+  recordType?: 'PRODUCT' | 'MATERIAL_REFERENCE'
+  lambdaMode?: 'SINGLE' | 'MAX' | 'RANGE'
+  lambdaMax?: number | null
+  combustionGradeCode?: string | null
+  combustionGradeStandard?: string | null
+  sourceText?: string | null
+  recommendable?: boolean
+  comparable?: boolean
   status?: CatalogProductStatus
   sortOrder?: number
   knowledgeDocumentIds?: string[]
@@ -45,7 +65,8 @@ export interface CatalogProductMutationResult {
   product: CatalogProduct
 }
 
-/** 旧对比接口字段行，新工作台会投影为 dimensions。 */
+export type CatalogProductPageResult = PageResult<CatalogProduct>
+
 export interface CatalogProductCompareFieldValue {
   productId: string
   value: unknown
@@ -56,14 +77,6 @@ export interface CatalogProductCompareField {
   values: CatalogProductCompareFieldValue[]
   same: boolean
 }
-
-export type CatalogProductCompareSourceType
-  = | 'PRODUCT_FIELD'
-    | 'KNOWLEDGE'
-    | 'USER_REQUIREMENT'
-    | 'THERMAL'
-    | 'OTHER'
-    | (string & {})
 
 export interface CatalogProductCompareEvidenceRef {
   type: string
@@ -83,13 +96,16 @@ export interface CatalogProductCompareDimensionItem {
 export interface CatalogProductCompareDimension {
   key: string
   label: string
-  sourceType?: CatalogProductCompareSourceType
+  sourceType?: string
   items: CatalogProductCompareDimensionItem[]
   insufficient?: boolean
   note?: string
 }
 
-export type CatalogProductCompareThermalStatus = 'NOT_AVAILABLE' | 'PENDING' | 'AVAILABLE'
+export type CatalogProductCompareThermalStatus =
+  | 'NOT_AVAILABLE'
+  | 'PENDING'
+  | 'AVAILABLE'
 
 export interface CatalogProductCompareThermal {
   status: CatalogProductCompareThermalStatus
@@ -102,11 +118,23 @@ export interface CatalogProductCompareInput {
 }
 
 /**
- * 产品对比响应。优先消费 dimensions[]；fields 仅兼容旧接口。
- * ranking / scores / agentConfig / targetK 即使回传也不作为新功能依赖。
+ * 产品对比响应。优先消费 `dimensions[]`，`fields` 仅兼容旧接口；
+ * `ranking` / `scores` 即使回传也不作为功能依赖。
  */
+/** 固定对标基准：传统保温材料（口径与客户手里的对比表一致） */
+export interface TraditionalBaselineRow {
+  id: string
+  name: string
+  level: string | null
+  thermalConductivity: number
+  correctionFactor: number
+  combustionGrade: string
+  thicknessRatioVsVicp: string
+}
+
 export interface CatalogProductCompareResult {
   products: CatalogProduct[]
+  traditional?: TraditionalBaselineRow[]
   dimensions?: CatalogProductCompareDimension[]
   fields?: CatalogProductCompareField[]
   aiExplanation: string | null
@@ -116,5 +144,3 @@ export interface CatalogProductCompareResult {
   ranking?: null
   scores?: null
 }
-
-export type CatalogProductPageResult = PageResult<CatalogProduct>

@@ -8,7 +8,7 @@ import type {
   UpdateSystemUserInput,
   UserImportResult,
   UserMutationResult,
-} from '@/types/system-management'
+} from '@/types/system-user'
 import { api, httpClient } from '@/api/http/client'
 
 const PLATFORM_PREFIX = '/api/v1/platform'
@@ -19,29 +19,37 @@ function resourcePath(id: string): string {
 
 export function fetchUsers(
   query: SystemUserQuery,
-  signal?: AbortSignal,
+  signal?: AbortSignal
 ): Promise<PageResult<SystemDepartmentMember>> {
-  return api.get<PageResult<SystemDepartmentMember>>(`${PLATFORM_PREFIX}/users`, {
-    params: query,
-    signal,
-  })
+  return api.get<PageResult<SystemDepartmentMember>>(
+    `${PLATFORM_PREFIX}/users`,
+    {
+      params: query,
+      signal,
+    }
+  )
 }
 
 export function fetchUserDetail(id: string): Promise<SystemUserDetail> {
   return api.get<SystemUserDetail>(resourcePath(id))
 }
 
-export function createUser(input: CreateSystemUserInput): Promise<UserMutationResult> {
+export function createUser(
+  input: CreateSystemUserInput
+): Promise<UserMutationResult> {
   return api.post<UserMutationResult>(`${PLATFORM_PREFIX}/users`, input)
 }
 
-export function updateUser(id: string, input: UpdateSystemUserInput): Promise<UserMutationResult> {
+export function updateUser(
+  id: string,
+  input: UpdateSystemUserInput
+): Promise<UserMutationResult> {
   return api.patch<UserMutationResult>(resourcePath(id), input)
 }
 
 export function updateUserStatus(
   id: string,
-  status: 'ACTIVE' | 'DISABLED',
+  status: 'ACTIVE' | 'DISABLED'
 ): Promise<UserMutationResult> {
   return api.patch<UserMutationResult>(`${resourcePath(id)}/status`, { status })
 }
@@ -54,30 +62,47 @@ export function restoreUser(id: string): Promise<UserMutationResult> {
   return api.post<UserMutationResult>(`${resourcePath(id)}/restore`)
 }
 
-export function resetUserPassword(id: string, password: string): Promise<MutationMessage> {
-  return api.post<MutationMessage>(`${resourcePath(id)}/reset-password`, { password })
+export function resetUserPassword(
+  id: string,
+  password: string
+): Promise<MutationMessage> {
+  return api.post<MutationMessage>(`${resourcePath(id)}/reset-password`, {
+    password,
+  })
 }
 
-export function setUserRoles(id: string, roleIds: string[]): Promise<MutationMessage> {
+export function setUserRoles(
+  id: string,
+  roleIds: string[]
+): Promise<MutationMessage> {
   return api.put<MutationMessage>(`${resourcePath(id)}/roles`, { roleIds })
 }
 
-export function setUserDepartments(id: string, ids: string[]): Promise<MutationMessage> {
+export function setUserDepartments(
+  id: string,
+  ids: string[]
+): Promise<MutationMessage> {
   return api.put<MutationMessage>(`${resourcePath(id)}/departments`, { ids })
 }
 
-export function setUserPosts(id: string, ids: string[]): Promise<MutationMessage> {
+export function setUserPosts(
+  id: string,
+  ids: string[]
+): Promise<MutationMessage> {
   return api.put<MutationMessage>(`${resourcePath(id)}/posts`, { ids })
 }
 
-/** 导入用户 CSV：dryRun 仅校验不落库；失败行明细由后端逐行返回。 */
-export function importUsers(input: { csv: string; dryRun?: boolean }): Promise<UserImportResult> {
+/** 导入用户 CSV：失败行明细由后端逐行返回，前端不做二次解析 */
+export function importUsers(input: {
+  csv: string
+  dryRun?: boolean
+}): Promise<UserImportResult> {
   return api.post<UserImportResult>(`${PLATFORM_PREFIX}/users/import`, input)
 }
 
 /**
- * 导出用户 CSV：后端直接返回 text/csv（含 BOM），
- * 不走统一 JSON 契约，因此绕过 api 包装直接使用 httpClient（拦截器仍会附加令牌）。
+ * 导出 CSV：后端直接返回 text/csv（含 BOM），不走统一 JSON 契约，
+ * 因此绕过 api 包装直接使用 httpClient，拦截器仍会附加令牌。
  */
 export async function exportUsersCsv(signal?: AbortSignal): Promise<Blob> {
   const response = await httpClient.request<Blob>({

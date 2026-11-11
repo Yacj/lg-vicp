@@ -1,39 +1,59 @@
-import antfu from '@antfu/eslint-config'
+import globals from 'globals'
+import js from '@eslint/js'
+import pluginQuery from '@tanstack/eslint-plugin-query'
+import reactHooks from 'eslint-plugin-react-hooks'
+import reactRefresh from 'eslint-plugin-react-refresh'
+import { defineConfig } from 'eslint/config'
+import tseslint from 'typescript-eslint'
 
-export default antfu(
+export default defineConfig(
+  { ignores: ['dist', 'src/components/ui'] },
   {
-    ignores: [
-      'public',
-      'dist*',
-      'docs',
+    extends: [
+      js.configs.recommended,
+      ...tseslint.configs.recommended,
+      ...pluginQuery.configs['flat/recommended'],
     ],
-  },
-  {
-    rules: {
-      'eslint-comments/no-unlimited-disable': 'off',
-      'curly': ['error', 'all'],
-      'no-console': 'off',
+    files: ['**/*.{ts,tsx}'],
+    languageOptions: {
+      ecmaVersion: 2020,
+      globals: globals.browser,
     },
-  },
-  {
-    files: [
-      'src/**/*.vue',
-    ],
+    plugins: {
+      'react-hooks': reactHooks,
+      'react-refresh': reactRefresh,
+    },
     rules: {
-      'no-alert': 'error',
-      'no-restricted-syntax': [
-        'error',
-        { selector: 'VElement[name=\'button\']', message: '请使用 TDesign Button。' },
-        { selector: 'VElement[name=\'input\']', message: '请使用 TDesign Input。' },
-        { selector: 'VElement[name=\'select\']', message: '请使用 TDesign Select。' },
-        { selector: 'VElement[name=\'textarea\']', message: '请使用 TDesign Textarea。' },
-        { selector: 'VElement[name=\'dialog\']', message: '请使用 TDesign Dialog。' },
-        { selector: 'VElement[name=\'form\']', message: '请使用 TDesign Form。' },
-        { selector: 'VElement[name=\'table\']', message: '请使用 TDesign Table。' },
+      ...reactHooks.configs.recommended.rules,
+      'react-refresh/only-export-components': [
+        'warn',
+        { allowConstantExport: true },
       ],
-      'vue/block-order': ['error', {
-        order: ['route', 'script', 'template', 'style'],
-      }],
+      'no-console': 'error',
+      'no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          args: 'all',
+          argsIgnorePattern: '^_',
+          caughtErrors: 'all',
+          caughtErrorsIgnorePattern: '^_',
+          destructuredArrayIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          ignoreRestSiblings: true,
+        },
+      ],
+      // Enforce type-only imports for TypeScript types
+      '@typescript-eslint/consistent-type-imports': [
+        'error',
+        {
+          prefer: 'type-imports',
+          fixStyle: 'inline-type-imports',
+          disallowTypeAnnotations: false,
+        },
+      ],
+      // Prevent duplicate imports from the same module
+      'no-duplicate-imports': 'error',
     },
-  },
+  }
 )

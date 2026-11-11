@@ -1,3 +1,7 @@
+/**
+ * 认证契约。字段与旧 B 端 `src/types/auth.ts` 一致，后端仍以 `X-Client-Type: B_ADMIN` 区分端。
+ */
+
 export const B_ADMIN_CLIENT = 'B_ADMIN' as const
 
 export type AuthClient = typeof B_ADMIN_CLIENT | 'C_APP' | 'PC_AI'

@@ -1,17 +1,15 @@
-/** 企业信息普通业务 DTO，对齐 /api/v1/platform/company。 */
-
-export const COMPANY_PERMISSIONS = {
-  view: 'system:md:enterprise:list',
-  edit: 'system:md:enterprise:edit',
-  addQualification: 'system:md:enterprise:add',
-  removeQualification: 'system:md:enterprise:remove',
-} as const
-
+/**
+ * 企业信息契约（后端前缀 `/api/v1/platform/company`）。
+ *
+ * 只包含对外展示所需字段：名称/简称/Logo/简介/官网 + 资质证书。
+ * 工商、银行、联系人等历史字段不进入本契约，后端 DTO 也不返回。
+ */
 export interface CompanyQualification {
   id: string
   name: string
   fileId: string | null
   certificateNo: string | null
+  /** YYYY-MM-DD */
   expireDate: string | null
   sortOrder: number
   previewUrl: string | null
@@ -62,27 +60,28 @@ export interface CompanyMutationMessage {
   message: string
 }
 
-export interface CompanyProfileForm {
-  name: string
-  shortName: string
-  logoFileId: string
-  website: string
-  description: string
-}
+/** 企业信息权限码（与后端 `md-permissions.ts` 一致） */
+export const COMPANY_PERMISSIONS = {
+  approve: 'system:md:enterprise:approve',
+  create: 'system:md:enterprise:add',
+  delete: 'system:md:enterprise:remove',
+  update: 'system:md:enterprise:edit',
+  view: 'system:md:enterprise:list',
+} as const
 
-export interface CompanyQualificationForm extends Record<string, unknown> {
-  name: string
-  fileId: string
-  certificateNo: string
-  expireDate: string
-  mimeType: string
-  previewUrl: string
-  fileName: string
-}
+/** Logo 只允许图片，资质附件允许图片或 PDF（后端 company-files.ts 同源） */
+export const COMPANY_LOGO_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/svg+xml',
+] as const
 
-export interface CompanySelectedFile {
-  fileId: string
-  mimeType: string
-  name: string
-  previewUrl: string
-}
+export const COMPANY_QUALIFICATION_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/svg+xml',
+  'application/pdf',
+] as const
+
+export const COMPANY_LOGO_MAX_BYTES = 5 * 1024 * 1024
+export const COMPANY_QUALIFICATION_MAX_BYTES = 20 * 1024 * 1024

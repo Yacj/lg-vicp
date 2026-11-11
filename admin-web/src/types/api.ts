@@ -1,3 +1,10 @@
+/**
+ * 后端统一响应契约。
+ *
+ * 与旧 B 端 `src/types/api.ts` 完全一致，不要在前端改写包装结构：
+ * 成功 `{ success: true, data, requestId }`，失败 `{ success: false, error, requestId }`。
+ */
+
 export interface ApiErrorPayload {
   code: number
   message: string
@@ -35,7 +42,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function isApiResponse(value: unknown): value is ApiResponse<unknown> {
-  if (!isRecord(value) || typeof value.success !== 'boolean' || typeof value.requestId !== 'string') {
+  if (
+    !isRecord(value) ||
+    typeof value.success !== 'boolean' ||
+    typeof value.requestId !== 'string'
+  ) {
     return false
   }
 
@@ -43,11 +54,15 @@ export function isApiResponse(value: unknown): value is ApiResponse<unknown> {
     return 'data' in value
   }
 
-  return isRecord(value.error)
-    && typeof value.error.code === 'number'
-    && typeof value.error.message === 'string'
+  return (
+    isRecord(value.error) &&
+    typeof value.error.code === 'number' &&
+    typeof value.error.message === 'string'
+  )
 }
 
-export function isApiSuccess<T>(response: ApiResponse<T>): response is ApiSuccess<T> {
+export function isApiSuccess<T>(
+  response: ApiResponse<T>
+): response is ApiSuccess<T> {
   return response.success
 }

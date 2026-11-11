@@ -1,175 +1,11 @@
-import type { PageResult } from '@/types/api'
-import type {
-  EvidenceLevel,
-  EvidenceMeta,
-  ProfessionalPageQuery,
-  ReviewMeta,
-  VersionMeta,
-} from '@/types/professional'
+/** 热工计算契约（对齐旧 B 端 `types/thermal.ts` 中计算相关部分） */
 
-export interface ValidationResult {
-  valid: boolean
-  violations: Array<{ field: string, message: string }>
-}
+export const thermalCalcModes = [
+  'REFERENCE_TABLE',
+  'EQUIVALENT',
+  'LAYERED',
+] as const
 
-export interface MutationMessageResponse {
-  message: string
-}
-
-/** 图集热工参考集（版本化实体，优先以图集节能计算参考选用表为准） */
-export interface ThermalSet extends VersionMeta, ReviewMeta, EvidenceMeta {
-  id: string
-  code: string
-  name: string
-  description: string | null
-  atlasDocumentId: string | null
-  createdById: string | null
-  updatedById: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-export interface ThermalSetInput {
-  code: string
-  name: string
-  description?: string
-  atlasDocumentId?: string
-  changeNote?: string
-  evidenceSource?: string
-  evidenceRef?: string
-  evidenceLevel?: EvidenceLevel
-  effectiveAt?: string
-  expiresAt?: string
-}
-
-/** 热工参考行（子表，随参考集版本复制；原文值保留 raw_* 字段） */
-export interface ThermalRow {
-  id: string
-  setId: string
-  schemeId: string
-  productSpecId: string
-  thicknessMm: number
-  productThermalResistance: number
-  totalThermalResistance: number
-  kValue: number
-  rawThickness: string
-  rawProductResistance: string
-  rawTotalResistance: string
-  rawKValue: string
-  evidenceSource: string
-  evidenceRef: string
-  evidenceLevel: EvidenceLevel
-  catalogProductId: string | null
-  sourceDocumentId: string | null
-  sourcePageId: string | null
-  sourcePageLabel: string | null
-  sortOrder: number
-  createdById: string | null
-  updatedById: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-export interface ThermalRowInput {
-  schemeId: string
-  productSpecId: string
-  thicknessMm: number
-  productThermalResistance: number
-  totalThermalResistance: number
-  kValue: number
-  rawThickness: string
-  rawProductResistance: string
-  rawTotalResistance: string
-  rawKValue: string
-  evidenceSource: string
-  evidenceRef: string
-  evidenceLevel?: EvidenceLevel
-  catalogProductId?: string | null
-  sourceDocumentId?: string | null
-  sourcePageId?: string | null
-  sourcePageLabel?: string | null
-  sortOrder?: number
-}
-
-
-export interface ThermalCalcRule extends VersionMeta, ReviewMeta, EvidenceMeta {
-  id: string
-  code: string
-  name: string
-  formulaVersion: string
-  interiorSurfaceResistance: number
-  exteriorSurfaceResistance: number
-  precision: number
-  roundingMode: 'HALF_UP' | 'HALF_EVEN' | 'TRUNCATE' | 'NONE'
-  compareField: 'K_VALUE' | 'TOTAL_RESISTANCE'
-  compareOperator: 'LTE' | 'GTE'
-  includeNonProductLayers: boolean
-  includeSurfaceResistances: boolean
-  parameterCodes: { equivalentConductivity: string, correctionFactor: string }
-  paramSourcePriority: string[]
-  usage: string | null
-  applicableScope: string | null
-  createdById: string | null
-  updatedById: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-export interface ThermalCalcRuleInput {
-  code: string
-  name: string
-  formulaVersion: string
-  interiorSurfaceResistance: number
-  exteriorSurfaceResistance: number
-  precision?: number
-  roundingMode?: 'HALF_UP' | 'HALF_EVEN' | 'TRUNCATE' | 'NONE'
-  compareField?: 'K_VALUE' | 'TOTAL_RESISTANCE'
-  compareOperator?: 'LTE' | 'GTE'
-  includeNonProductLayers?: boolean
-  includeSurfaceResistances?: boolean
-  parameterCodes: { equivalentConductivity: string, correctionFactor: string }
-  paramSourcePriority?: string[]
-  usage?: string
-  applicableScope?: string
-  changeNote?: string
-  evidenceSource?: string
-  evidenceRef?: string
-  evidenceLevel?: EvidenceLevel
-  effectiveAt?: string
-  expiresAt?: string
-}
-
-/** 地区标准限值（版本化实体） */
-export interface ThermalStandardLimit extends VersionMeta, ReviewMeta, EvidenceMeta {
-  id: string
-  regionCode: string
-  regionName: string
-  basisCode: string
-  basisName: string
-  clauseRef: string
-  limitKValue: number
-  createdById: string | null
-  updatedById: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-export interface ThermalStandardLimitInput {
-  regionCode: string
-  regionName: string
-  basisCode: string
-  basisName: string
-  clauseRef: string
-  limitKValue: number
-  changeNote?: string
-  evidenceSource?: string
-  evidenceRef?: string
-  evidenceLevel?: EvidenceLevel
-  effectiveAt?: string
-  expiresAt?: string
-}
-
-export const thermalCalcModes = ['REFERENCE_TABLE', 'EQUIVALENT', 'LAYERED'] as const
 export type ThermalCalcMode = (typeof thermalCalcModes)[number]
 
 export interface ThermalCalcRequest {
@@ -180,6 +16,8 @@ export interface ThermalCalcRequest {
   regionCode?: string
   ruleCode?: string
   projectId?: string
+  /** 仅参考构造：附带一份系统验算值用于与参考值对账（不改变参考值与判定） */
+  includeVerification?: boolean
 }
 
 export interface ThermalCalcFieldError {
@@ -195,7 +33,10 @@ export interface ThermalCalcExecution {
   record: ThermalCalcRecord | null
 }
 
-/** 计算记录（全快照只读，历史结果不随后台参数漂移） */
+/**
+ * 计算记录：全量冻结快照，历史结果不随后台参数漂移。
+ * layers / steps / rule / standard 是后端透传结构，前端只做投影读取。
+ */
 export interface ThermalCalcRecord {
   id: string
   requestId: string | null
@@ -217,166 +58,144 @@ export interface ThermalCalcRecord {
   createdAt: string
 }
 
-export const thermalImportJobStatuses = ['CREATED', 'QUEUED', 'PARSING', 'PARSED', 'APPLIED', 'FAILED'] as const
-export type ThermalImportJobStatus = (typeof thermalImportJobStatuses)[number]
+/** ---------------------------------------------------------------- 地区标准限值 */
 
-/** 图集热工导入任务 */
-export interface ThermalImportJob {
+export type ThermalReviewStatus =
+  | 'DRAFT'
+  | 'PENDING_REVIEW'
+  | 'APPROVED'
+  | 'PUBLISHED'
+  | 'DISABLED'
+  | 'REJECTED'
+
+export type ThermalApplicationPart = 'EXTERNAL_WALL' | 'ROOF'
+export type ThermalBuildingType = 'RESIDENTIAL' | 'PUBLIC'
+
+/**
+ * 一条限值 = 城市 × 标准 × 部位 × 建筑类型。
+ * `applicationPart` / `buildingType` 同时为空表示「尚未按部位/类型核验」，
+ * 此时不能据此断言工程达标，C 端只显示标准名称。
+ */
+export interface ThermalStandardLimit {
   id: string
-  setCode: string
-  name: string | null
-  setId: string | null
-  fileId: string
-  templateVersion: number
-  status: ThermalImportJobStatus
-  rowCount: number
-  validCount: number
-  errorCount: number
-  errorSummary: string | null
-  errorMessage: string | null
-  appliedById: string | null
-  appliedAt: string | null
-  createdById: string | null
+  regionCode: string
+  version: number
+  regionName: string
+  basisCode: string
+  basisName: string
+  clauseRef: string
+  limitKValue: number
+  applicationPart: ThermalApplicationPart | null
+  buildingType: ThermalBuildingType | null
+  /** true 表示原文是「低于」，判定用严格小于 */
+  limitKExclusive: boolean
+  /** 图集/标准原文页次（业务页码） */
+  sourcePageLabel: string | null
+  changeNote: string | null
+  evidenceSource: string | null
+  evidenceRef: string | null
+  evidenceLevel: 'A' | 'B' | 'C' | null
+  status: ThermalReviewStatus
+  effectiveAt: string | null
+  expiresAt: string | null
   createdAt: string
   updatedAt: string
 }
 
-export interface ThermalSetQuery extends ProfessionalPageQuery {}
-
-export interface ThermalCalcRuleQuery extends ProfessionalPageQuery {}
-
-export interface ThermalStandardLimitQuery extends ProfessionalPageQuery {
-  regionCode?: string
-}
-
-export interface ThermalCalcRecordQuery extends ProfessionalPageQuery {
-  mode?: ThermalCalcMode | '' | 'all'
-  projectId?: string
-}
-
-export interface ThermalImportJobQuery extends Omit<ProfessionalPageQuery, 'status'> {
-  status?: ThermalImportJobStatus
-  setCode?: string
-}
-
-export interface ThermalRowQuery {
+export interface ThermalStandardLimitQuery {
   page: number
   pageSize: number
-  schemeId?: string
-}
-
-// ===== 候选方案查询（B 端试算与 AI 端共用同一契约） =====
-
-/** 热工指标（后端 THERMAL_LOOKUP_METRICS）：K 传热系数 / TOTAL_R 总热阻 / PRODUCT_R 产品层热阻。 */
-export const thermalLookupMetrics = ['K', 'TOTAL_R', 'PRODUCT_R'] as const
-export type ThermalLookupMetric = (typeof thermalLookupMetrics)[number]
-
-/** 指标匹配语义（后端 THERMAL_LOOKUP_MODES）。 */
-export const thermalLookupModes = ['APPROX', 'MAX_LIMIT', 'MIN_LIMIT', 'EXACT'] as const
-export type ThermalLookupMode = (typeof thermalLookupModes)[number]
-
-/** 单个热工指标条件；多个条件之间为 AND（后端 filters[]，1–12 条）。 */
-export interface ThermalLookupFilter {
-  metric: ThermalLookupMetric
-  targetValue: number
-  /** 缺省由后端按指标取默认语义（K 默认 MAX_LIMIT）。 */
-  mode?: ThermalLookupMode
-  /** APPROX/EXACT 有效；缺省用后端集中配置的业务默认值。 */
-  tolerance?: number
-}
-
-/** 候选查询响应的已归一化条件，容差来源由 Backend 给出。 */
-export interface ThermalNormalizedLookupFilter extends ThermalLookupFilter {
-  /** 查询响应中的后端归一化容差元信息。 */
-  toleranceSource?: 'USER' | 'DEFAULT'
-  requestedTolerance?: number
-  effectiveTolerance?: number
-  toleranceAdjusted?: boolean
-}
-
-export interface ThermalCandidateQuery {
-  /** 多指标条件（AND）；提供时优先于单指标与旧字段。 */
-  filters?: ThermalLookupFilter[]
-  metric?: ThermalLookupMetric
-  targetValue?: number
-  mode?: ThermalLookupMode
-  tolerance?: number
+  keyword?: string
   regionCode?: string
-  standardLimitId?: string
-  buildingType?: string
-  systemId?: string
-  schemeId?: string
-  schemeCode?: string
-  productSpecId?: string
-  catalogProductId?: string
-  substrateMaterial?: string
-  substrateThickness?: number
-  specClass?: 'I' | 'II' | 'III'
-  /** 精确厚度档与厚度区间互斥 */
-  thicknessMm?: number
-  thicknessMin?: number
-  thicknessMax?: number
-  /** @deprecated 请使用 metric='K' + targetValue。 */
-  targetK?: number
-  /** @deprecated 请使用 metric='TOTAL_R' + targetValue。 */
-  targetResistance?: number
-  neighborTolerance?: number
-  asOfDate?: string
+  applicationPart?: ThermalApplicationPart
+  buildingType?: ThermalBuildingType
+  status?: ThermalReviewStatus
 }
 
-/** 候选方案（图集参考行匹配结果）；ranking.isClosestToTarget 由后端标记最接近目标值 */
-export interface ThermalCandidate {
-  candidateId: string
-  matchType: 'EXACT' | 'NEIGHBOR'
-  neighborGap: number | null
-  matchedConditions: string[]
-  unmatchedConditions: string[]
-  missingConditions: string[]
-  compliant: boolean | null
-  ranking?: { metric?: ThermalLookupMetric, metricGap?: number, kGap: number, isClosestToTarget: boolean }
-  scheme: { id: string, code: string, version: number, substrateMaterial: string, substrateThickness: number | null, atlasPage: string | null }
-  system: { id: string, code: string | null, name: string | null }
-  productSpec: { id: string, specCode: string, specVersion: number, specClass: 'I' | 'II' | 'III' | null }
-  set: { id: string, code: string, version: number, priority: number, buildingTypes: string[] }
-  result: { thicknessMm: number, productThermalResistance: number, totalThermalResistance: number, kValue: number }
-  /** 来源资料与印刷页码（用于回溯原始页面）。 */
-  sourceDocumentId?: string | null
-  sourcePageId?: string | null
-  sourcePageLabel?: string | null
-  catalogProductId?: string | null
-  evidence: { source: string, ref: string }
-}
-
-export interface ThermalLimitSnapshot {
-  id: string
+export interface ThermalStandardLimitInput {
   regionCode: string
   regionName: string
   basisCode: string
   basisName: string
   clauseRef: string
   limitKValue: number
+  applicationPart?: ThermalApplicationPart | null
+  buildingType?: ThermalBuildingType | null
+  limitKExclusive?: boolean
+  sourcePageLabel?: string | null
+  evidenceSource?: string | null
+  evidenceRef?: string | null
+  evidenceLevel?: 'A' | 'B' | 'C' | null
+}
+
+/** ---------------------------------------------------------------- 图集热工参考集与档位 */
+
+export type ThermalCalculationMode = 'EQUIVALENT' | 'LAYERED'
+
+/**
+ * 一张参考集 = 一张图集选用表（某个分系统的当量表或分层表）。
+ * 集上的 `calculationMode` / `recommendPriority` 是**文档级配置**，行级为空时继承。
+ */
+export interface ThermalReferenceSet {
+  id: string
+  code: string
   version: number
+  name: string
+  description: string | null
+  atlasDocumentId: string | null
+  calculationMode: ThermalCalculationMode | null
+  recommendPriority: number | null
+  changeNote: string | null
+  evidenceSource: string | null
+  evidenceLevel: 'A' | 'B' | 'C' | null
+  status: ThermalReviewStatus
+  publishedAt: string | null
+  createdAt: string
+  updatedAt: string
 }
 
-export interface ThermalCandidateQueryResult {
-  /** 实际生效的查询条件（回显）。 */
-  filters?: ThermalNormalizedLookupFilter[]
-  requestedTolerance?: number
-  effectiveTolerance?: number
-  toleranceAdjusted?: boolean
-  metric?: ThermalLookupMetric
-  targetValue?: number | null
-  tolerance?: number | null
-  calculationSource: 'REFERENCE_TABLE'
-  /** 实际生效的匹配语义（确认「接近」与「上限」未被混淆）。 */
-  lookupMode?: ThermalLookupMode
-  kTolerance?: number | null
-  candidates: ThermalCandidate[]
-  missingConditions: string[]
-  notes: string[]
-  limit: ThermalLimitSnapshot | null
-  /** 多标准并存时非空：须由用户选择（standardLimitId）。 */
-  limitCandidates: ThermalLimitSnapshot[] | null
+/** 一条档位 = 构造编号 × 厚度。`schemeCode` 等由列表接口带出，用于人工核对。 */
+export interface ThermalReferenceRow {
+  id: string
+  setId: string
+  schemeId: string
+  productSpecId: string
+  schemeCode?: string
+  schemeName?: string
+  systemName?: string
+  thicknessMm: number
+  productThermalResistance: number
+  totalThermalResistance: number
+  kValue: number
+  rawThickness: string
+  rawKValue: string
+  evidenceSource: string
+  evidenceRef: string
+  evidenceLevel: 'A' | 'B' | 'C'
+  sourcePageLabel: string | null
+  calculationMode: ThermalCalculationMode | null
+  recommendPriority: number | null
+  pageLabelVerified: boolean
+  sortOrder: number
 }
 
-export type { EvidenceLevel, PageResult }
+export interface ThermalReferenceSetQuery {
+  page: number
+  pageSize: number
+  keyword?: string
+  status?: ThermalReviewStatus
+}
+
+export interface ThermalRowQuery {
+  page: number
+  pageSize: number
+  keyword?: string
+  calculationMode?: ThermalCalculationMode
+}
+
+export interface ThermalRowSettingsInput {
+  ids: string[]
+  calculationMode?: ThermalCalculationMode | null
+  recommendPriority?: number | null
+  pageLabelVerified?: boolean
+}

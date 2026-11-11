@@ -41,15 +41,16 @@ export interface PublicReportType {
 }
 
 /** 报告状态，与后端 reportStatusEnum 对齐。 */
-export type ReportStatus =
-  | 'DRAFT'
-  | 'QUEUED'
-  | 'GENERATING'
-  | 'READY'
-  | 'FAILED'
-  | 'PENDING_REVIEW'
-  | 'APPROVED'
-  | 'REJECTED'
+export type ReportStatus
+  = | 'DRAFT'
+    | 'QUEUED'
+    | 'GENERATING'
+    | 'READY'
+    | 'FAILED'
+    | 'CANCELLED'
+    | 'PENDING_REVIEW'
+    | 'APPROVED'
+    | 'REJECTED'
 
 /** 报告导出默认格式（报告设置 defaultExportFormat）。 */
 export type ReportExportFormat = 'PDF' | 'DOCX'
@@ -159,6 +160,20 @@ export interface MyReportQuery {
   projectId?: string
 }
 
+/** B端报告列表的可读投影；内部数据保留在受控详情接口。 */
+export interface PlatformReportListItem extends MyReportItem {
+  summary: string
+  creator: { name: string }
+  publishedAt: string | null
+  conversation: { id: string, title: string } | null
+}
+
+export interface PlatformReportListQuery extends MyReportQuery {
+  keyword?: string
+  affiliation?: ReportAffiliationFilter
+  status?: ReportStatus
+}
+
 export type ReportAffiliationFilter = 'all' | 'linked' | 'standalone'
 
 /** 分享链接（share_links 表投影）。 */
@@ -223,6 +238,10 @@ export interface CreateReportResult {
 /** GET /reports/:id 响应。无项目时 project 为 null，不展示所属项目。 */
 export interface ReportDetailResult {
   report: ReportItem
+  creator?: { name: string }
+  displayContent?: Record<string, unknown> | null
+  shareLinks?: Omit<ShareLink, 'snapshotJson'>[]
+  artifacts?: ReportArtifactItem[]
   project?: { id: string, name: string } | null
   sources: ReportSource[]
   availableFormats: ReportArtifactType[]

@@ -1,7 +1,8 @@
 {
   "recommendations": [
-    "Vue.volar",
+    "esbenp.prettier-vscode",
+    "bradlc.vscode-tailwindcss",
     "dbaeumer.vscode-eslint",
-    "EditorConfig.EditorConfig"
+    "vitest.explorer"
   ]
 }
