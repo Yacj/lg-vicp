@@ -18,3 +18,18 @@ test-output.txt
 **/.patchwork/
 **/.workbuddy/
 /backend/docs/**/evidence/
+
+# 本地临时产物：损坏依赖备份、排查截图、工具临时目录、Vite 配置时间戳
+/.nm-broken-backend/
+/.tools/
+**/.tmp-tool
+*.timestamp-*.mjs
+
+# 后端本地调试脚本与临时导出（一次性排查用，不进版本库）
+/backend/_diag-*
+/backend/_find-*
+/backend/_verify-e12.ts
+/backend/.*.mjs
+/backend/.*.cjs
+/backend/.sync*
+/backend/.tmp-*
