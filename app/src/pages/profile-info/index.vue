@@ -17,6 +17,7 @@ interface ProfileInfoItem {
   label: string
   value: string
   icon: string
+  tone: string
   placeholder: boolean
 }
 
@@ -50,6 +51,7 @@ const infoItems = computed<ProfileInfoItem[]>(() => [
     label: '姓名',
     value: profileName.value,
     icon: 'i-my-icons-profile',
+    tone: 'is-primary',
     placeholder: false,
   },
   {
@@ -57,6 +59,7 @@ const infoItems = computed<ProfileInfoItem[]>(() => [
     label: '手机号',
     value: phoneText.value || '未绑定手机号',
     icon: 'i-my-icons-phone',
+    tone: 'is-energy',
     placeholder: !phoneText.value,
   },
   {
@@ -64,6 +67,7 @@ const infoItems = computed<ProfileInfoItem[]>(() => [
     label: '邮箱',
     value: emailText.value || '未设置邮箱',
     icon: 'i-my-icons-email',
+    tone: 'is-ai',
     placeholder: !emailText.value,
   },
   {
@@ -71,6 +75,7 @@ const infoItems = computed<ProfileInfoItem[]>(() => [
     label: '身份',
     value: roleText.value,
     icon: 'i-my-icons-identity',
+    tone: 'is-warning',
     placeholder: false,
   },
 ])
@@ -103,34 +108,41 @@ function maskPhone(phone?: string | null) {
     />
 
     <view v-if="isAuthenticated" class="mx-auto box-border max-w-750px w-full pb-10">
-      <view class="flex flex-col items-center px-4 pb-6 pt-8">
-        <view class="profile-info-avatar">
-          <view class="profile-info-avatar__ring">
-            <wd-avatar
-              :text="avatarText"
-              size="144rpx"
-              shape="round"
-              bg-color="var(--app-action-primary)"
-              color="var(--app-text-inverse)"
-            />
-          </view>
-        </view>
-        <view class="mt-4 max-w-full truncate px-4 text-40rpx font-bold leading-56rpx">
-          {{ profileName }}
-        </view>
-        <view class="profile-info-role mt-2">
-          {{ roleText }}
-        </view>
-        <view class="app-tertiary mt-2 text-24rpx leading-34rpx">
-          筑小格工作空间
-        </view>
+      <view class="mt-2">
+        <wd-cell-group insert custom-class="pi-group">
+          <wd-cell
+            center
+            :border="false"
+            value-align="left"
+            custom-style="padding: 36rpx 28rpx;"
+          >
+            <view class="pi-header">
+              <view class="pi-avatar">
+                <wd-avatar
+                  :text="avatarText"
+                  size="112rpx"
+                  shape="round"
+                  bg-color="var(--app-action-primary)"
+                  color="var(--app-text-inverse)"
+                />
+              </view>
+              <view class="min-w-0 flex-1">
+                <view class="pi-header__name truncate">
+                  {{ profileName }}
+                </view>
+                <view class="mt-2">
+                  <text class="pi-header__role">
+                    {{ roleText }}
+                  </text>
+                </view>
+              </view>
+            </view>
+          </wd-cell>
+        </wd-cell-group>
       </view>
 
-      <view class="px-4 pb-2 text-26rpx font-bold leading-40rpx">
-        账号信息
-      </view>
-      <view class="">
-        <wd-cell-group insert custom-class="profile-info-cells">
+      <view class="mt-4">
+        <wd-cell-group insert title="账号信息" custom-class="pi-group">
           <wd-cell
             v-for="(item, index) in infoItems"
             :key="item.key"
@@ -139,26 +151,21 @@ function maskPhone(phone?: string | null) {
             center
           >
             <template #prefix>
-              <view class="profile-info-icon relative top-0.5" :class="item.icon" />
+              <view class="pi-icon app-tone" :class="item.tone">
+                <view class="pi-icon__glyph" :class="item.icon" />
+              </view>
             </template>
-            <view
-              class="min-w-0 truncate text-right text-28rpx leading-40rpx"
-              :class="item.placeholder ? 'app-tertiary' : ''"
-            >
+            <view class="truncate" :class="item.placeholder ? 'app-tertiary' : ''">
               {{ item.value }}
             </view>
           </wd-cell>
         </wd-cell-group>
       </view>
-      <view class="mt-6">
-        <view
-          class="profile-info-logout app-pressable"
-          role="button"
-          aria-label="退出登录"
-          @click="requestLogout"
-        >
+
+      <view class="mt-8 px-4 text-center">
+        <text class="pi-logout app-pressable" @click="requestLogout">
           退出登录
-        </view>
+        </text>
       </view>
     </view>
   </view>
@@ -168,6 +175,21 @@ function maskPhone(phone?: string | null) {
 .profile-info-page {
   min-height: 100vh;
   background: var(--app-profile-page-gradient);
+
+  // 将 wot cell 体系接到项目 design token
+  --wot-cell-group-bg: var(--app-bg-surface);
+  --wot-cell-group-insert-radius: var(--app-radius-md);
+  --wot-cell-group-title-color: var(--app-text-primary);
+  --wot-cell-group-title-font-size: 28rpx;
+  --wot-cell-group-padding: 24rpx 28rpx 8rpx;
+  --wot-cell-padding: 24rpx 28rpx;
+  --wot-cell-title-color: var(--app-text-primary);
+  --wot-cell-title-font-size: 28rpx;
+  --wot-cell-value-color: var(--app-text-secondary);
+  --wot-cell-value-font-size: 28rpx;
+  --wot-cell-label-color: var(--app-text-tertiary);
+  --wot-cell-border-color: var(--app-border-default);
+  --wot-cell-bg-active: var(--app-bg-soft);
 }
 
 :deep(.profile-info-navbar),
@@ -180,59 +202,55 @@ function maskPhone(phone?: string | null) {
   color: var(--app-text-primary);
 }
 
-.profile-info-avatar {
+.pi-header {
+  display: flex;
+  align-items: center;
+}
+
+.pi-avatar {
+  flex-shrink: 0;
+  margin-right: 24rpx;
   padding: 8rpx;
   border-radius: var(--app-radius-pill);
-  background: var(--app-gradient-brand);
-  box-shadow: var(--app-shadow-float);
+  background: var(--app-action-primary-soft);
 }
 
-.profile-info-avatar__ring {
-  padding: 6rpx;
-  border-radius: var(--app-radius-pill);
-  background: var(--app-bg-surface);
+.pi-header__name {
+  color: var(--app-text-primary);
+  font-size: 36rpx;
+  font-weight: 700;
+  line-height: 48rpx;
 }
 
-.profile-info-role {
-  padding: 10rpx 22rpx;
+.pi-header__role {
+  padding: 6rpx 20rpx;
   border-radius: var(--app-radius-pill);
   color: var(--app-action-primary);
   background: var(--app-action-primary-soft);
-  font-size: 24rpx;
+  font-size: 22rpx;
   font-weight: 600;
-  line-height: 34rpx;
+  line-height: 32rpx;
 }
 
-.profile-info-section {
-  border-top: 1px solid var(--app-border-default);
-  border-bottom: 1px solid var(--app-border-default);
-  background: var(--app-bg-surface);
-}
-
-.profile-info-icon {
-  width: 40rpx;
-  height: 40rpx;
-  margin-right: 16rpx;
-  color: var(--app-text-secondary);
-}
-
-.profile-info-logout {
+.pi-icon {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  min-height: 104rpx;
-  color: var(--app-project-danger);
-  font-size: 30rpx;
-  font-weight: 600;
-  line-height: 42rpx;
+  width: 56rpx;
+  height: 56rpx;
+  margin-right: 16rpx;
+  border-radius: 16rpx;
 }
 
-:deep(.profile-info-cells),
-:deep(.profile-info-cells .wd-cell) {
-  background: transparent;
+.pi-icon__glyph {
+  width: 28rpx;
+  height: 28rpx;
 }
 
-:deep(.profile-info-cells .wd-cell.is-hover) {
-  background: var(--app-bg-soft);
+.pi-logout {
+  color: var(--app-text-tertiary);
+  font-size: 26rpx;
+  line-height: 36rpx;
 }
 </style>

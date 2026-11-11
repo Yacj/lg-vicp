@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { ApiEnvelope, ApiPage, ProjectRecord, ProjectVisibility } from '@/api/types'
+import type { ApiEnvelope, ApiPage, ProjectRecord, ProjectScopeCounts } from '@/api/types'
 import { projectApi } from '@/api/modules/projects'
 import ProjectVisibilityBadge from '@/components/project/ProjectVisibilityBadge.vue'
 import { useAuthGate } from '@/composables/useAuthGate'
 import { useSelectableDepartments } from '@/composables/useSelectableDepartments'
 import { getPlatformInfo } from '@/services/platform'
 import { useAuthStore } from '@/store/auth'
-import { resolveProjectListKind } from '@/utils/projectVisibility'
+import { projectListEmptyTitle, projectListScopeOf, resolveProjectListKind } from '@/utils/projectVisibility'
 
 definePage({
   name: 'projects',
@@ -16,7 +16,7 @@ definePage({
   },
 })
 
-type ProjectFilter = 'ALL' | ProjectVisibility
+type ProjectFilter = 'ALL' | 'PUBLIC' | 'PRIVATE'
 
 interface ProjectFilterOption {
   value: ProjectFilter
@@ -30,10 +30,11 @@ interface ProjectPagingRef {
   completeByError: (cause: string) => Promise<unknown>
 }
 
+// 「全部」是视图过滤（可访问合集），不是存储权限类型。
 const filters: ProjectFilterOption[] = [
   { value: 'ALL', label: '全部' },
+  { value: 'PUBLIC', label: '公开' },
   { value: 'PRIVATE', label: '私有' },
-  { value: 'DEPARTMENT', label: '部门可见' },
 ]
 
 const router = useRouter()
@@ -53,12 +54,15 @@ function routeScope() {
 
 const isPublicEntry = computed(() => resolveProjectListKind(routeScope()) === 'public')
 const initialScope = routeScope()
-const activeFilter = ref<ProjectFilter>(initialScope === 'private' ? 'PRIVATE' : initialScope === 'department' ? 'DEPARTMENT' : 'ALL')
+const activeFilter = ref<ProjectFilter>(
+  initialScope === 'private' ? 'PRIVATE' : initialScope === 'public-tab' ? 'PUBLIC' : 'ALL',
+)
 const keyword = ref('')
 const queryKeyword = ref('')
 const projects = ref<ProjectRecord[]>([])
 const paging = ref<ProjectPagingRef>()
 const total = ref(0)
+const counts = ref<ProjectScopeCounts | null>(null)
 const pageMounted = ref(false)
 const hasShown = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -108,16 +112,7 @@ const emptyTitle = computed(() => {
   if (!isAuthenticated.value) {
     return '登录后查看项目'
   }
-  if (keyword.value.trim()) {
-    return '没有找到匹配项目'
-  }
-  if (activeFilter.value === 'DEPARTMENT') {
-    return '暂无部门可见项目'
-  }
-  if (activeFilter.value === 'PRIVATE') {
-    return '暂无私有项目'
-  }
-  return '暂无项目'
+  return projectListEmptyTitle(activeFilter.value, Boolean(keyword.value.trim()))
 })
 
 watch(keyword, (value) => {
@@ -147,6 +142,7 @@ onMounted(() => {
   pageMounted.value = true
   if (isAuthenticated.value) {
     void loadDepartments()
+    void loadCounts()
   }
 })
 
@@ -160,9 +156,20 @@ onUnmounted(() => {
 onShow(() => {
   if (hasShown.value && pageMounted.value && isAuthenticated.value) {
     void paging.value?.reload()
+    void loadCounts()
   }
   hasShown.value = true
 })
+
+async function loadCounts() {
+  try {
+    const response = await projectApi.getCounts().send() as ApiEnvelope<ProjectScopeCounts>
+    counts.value = response.data || null
+  }
+  catch {
+    counts.value = null
+  }
+}
 
 async function queryProjects(pageNo: number, pageSize: number) {
   if (isPublicEntry.value) {
@@ -177,15 +184,19 @@ async function queryProjects(pageNo: number, pageSize: number) {
   }
 
   try {
+    // scope 交给后端在授权范围内过滤，前端不做本地假筛选。
     const response = await projectApi.getMy({
       page: pageNo,
       pageSize,
-      visibility: activeFilter.value === 'ALL' ? undefined : activeFilter.value,
+      scope: projectListScopeOf(activeFilter.value),
       keyword: queryKeyword.value || undefined,
-    }).send() as ApiEnvelope<ApiPage<ProjectRecord>>
+    }).send() as ApiEnvelope<ApiPage<ProjectRecord> & { counts?: ProjectScopeCounts }>
     const data = response.data || { items: [], total: 0 }
 
     total.value = data.total || 0
+    if (data.counts) {
+      counts.value = data.counts
+    }
     await paging.value?.completeByTotal(data.items || [], total.value)
   }
   catch {
@@ -318,6 +329,7 @@ function formatTime(value: string) {
               </view>
               <view class="project-row__meta mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <text>更新于 {{ formatTime(project.updatedAt) }}</text>
+                <text v-if="project.createdById !== authStore.user?.id">· 他人项目</text>
               </view>
             </view>
             <wd-icon name="arrow-right" size="30rpx" color="var(--app-text-tertiary)" />
@@ -326,27 +338,6 @@ function formatTime(value: string) {
       </view>
 
       <template #empty="{ isLoadFailed }">
-        <!-- <view class="projects-empty flex flex-col items-center text-center">
-          <view class="projects-empty__icon flex items-center justify-center">
-            <wd-icon
-              :name="isLoadFailed ? 'refresh' : keyword ? 'search' : 'home'"
-              size="48rpx"
-              color="var(--app-action-primary)"
-            />
-          </view>
-          <view class="projects-empty__title">
-            {{ isLoadFailed ? '项目加载失败' : emptyTitle }}
-          </view>
-          <view class="projects-empty__description">
-            {{ isLoadFailed ? '请检查网络后重新加载' : emptyDescription }}
-          </view>
-          <view
-            class="projects-empty__action app-pressable"
-            @click="handleEmptyAction(isLoadFailed)"
-          >
-            {{ emptyActionLabel(isLoadFailed) }}
-          </view>
-        </view> -->
         <wd-empty :tip="isLoadFailed ? '项目加载失败' : emptyTitle">
           <template #icon>
             <wd-icon name="search" size="48rpx" color="var(--app-action-primary)" />
@@ -366,6 +357,7 @@ function formatTime(value: string) {
     </view>
   </view>
 </template>
+
 
 <style lang="scss" scoped>
 .projects-page {

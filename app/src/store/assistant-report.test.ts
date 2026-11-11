@@ -84,6 +84,23 @@ function setup(options: { detail?: () => Promise<ReportDetail>, result?: CreateR
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 
+nodeTest('未获服务端身份的回答重试只重发原输入，不向重生成接口传临时ID', async () => {
+  const { store, streams } = setup()
+  let retried = ''
+  store.resendFromAssistant = async (id: string) => {
+    retried = id
+    return true
+  }
+  assert.equal(await store.regenerate('local-assistant-123'), true)
+  assert.equal(retried, 'local-assistant-123')
+  assert.equal(streams(), 0)
+  assert.equal(store.sendLock, false)
+  store.isStreaming = true
+  retried = ''
+  assert.equal(await store.regenerate('local-assistant-123'), false)
+  assert.equal(retried, '')
+})
+
 nodeTest('本地停止先冻结处理步骤，迟到SSE不能把未完成步骤改为成功', async () => {
   const { store } = setup()
   store.messages = [{ id: 'answer', role: 'ASSISTANT', content: '', status: 'STREAMING', processingSteps: [
@@ -237,6 +254,19 @@ nodeTest('报告轮询遇到 401/403/404 显示后端原文并停止，不伪造
     assert.equal(context.store.sessionReport.status, 'QUEUED')
     assert.equal(context.store.sessionReport.errorMessage, '报告不存在或无权查看')
   }
+})
+
+nodeTest('参考报告从SSE到完成消息保留参考身份，不冒称正式方案', async () => {
+  const context = setup()
+  context.store.messages = [{ id: 'reference-message', role: 'ASSISTANT', content: '', status: 'STREAMING' }]
+  context.store.streamingMessageId = 'reference-message'
+  context.store.handleStreamEvent({ event: 'report_queued', data: { reportId: 'report-1', status: 'QUEUED', reportType: 'reference_scheme' } }, context.store.streamRevision, 'conversation-1')
+  assert.equal(context.store.sessionReport.reportType, 'reference_scheme')
+  assert.match(context.store.messages[0].content, /参考方案/)
+  context.store.markReportReadyMessage()
+  assert.match(context.store.messages[0].content, /尚未确认为正式方案/)
+  assert.match(context.store.messages[0].content, /原资料、来源/)
+  context.store.stopReportPolling()
 })
 
 nodeTest('轮询错误归属不绑定；DRAFT 不继续轮询；临时网络失败仍可恢复', async () => {

@@ -14,6 +14,11 @@ export const reportApi = {
     return request('POST', '/reports', { data })
   },
 
+  /** 按规则给出的报告名称（生成前预填，客户可改） */
+  suggestSolutionTitle(conversationId: string) {
+    return request('GET', '/reports/solution-title', { params: { conversationId } })
+  },
+
   getDetail(id: string) {
     return request('GET', '/reports/{id}', { pathParams: { id } })
   },

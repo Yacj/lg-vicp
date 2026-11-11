@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ApiEnvelope, PublicShareResult, ShareMessageSnapshot } from '@/api/types'
 import { shareApi } from '@/api/modules/shares'
+import { openOriginalFile } from '@/services/files/openOriginalFile'
 import MpHtml from '@/uni_modules/mp-html/components/mp-html/mp-html.vue'
 import { markdownTagStyle, renderMarkdown } from '@/utils/markdown'
 
@@ -19,6 +20,42 @@ const loading = ref(true)
 const failed = ref(false)
 const share = ref<PublicShareResult | null>(null)
 const shareMessages = computed(() => share.value?.payload.messages ?? [])
+const isFileShare = computed(() => share.value?.targetType === 'REPORT_ARTIFACT')
+const fileName = computed(() => share.value?.payload.fileName ?? '')
+const opening = ref(false)
+const openError = ref('')
+let openRevision = 0
+
+/** 下载地址是短期签名，每次点击都重新向公开接口取一次，过期也能继续下载。 */
+async function openFile() {
+  if (opening.value || !token.value)
+    return
+  const revision = ++openRevision
+  opening.value = true
+  openError.value = ''
+  try {
+    await openOriginalFile({
+      mimeType: share.value?.payload.artifactType === 'PDF' ? 'application/pdf' : null,
+      mode: 'download',
+      isCurrent: () => revision === openRevision,
+      getUrl: async () => {
+        const response = await shareApi.getPublic(token.value).send() as ApiEnvelope<PublicShareResult>
+        const payload = response.data?.payload
+        if (!payload?.downloadUrl)
+          throw new Error('分享链接不存在或已失效')
+        return { url: payload.downloadUrl, expiresIn: payload.expiresIn ?? 0 }
+      },
+    })
+  }
+  catch (error) {
+    if (revision === openRevision)
+      openError.value = error instanceof Error ? error.message : '文件打开失败，请重试'
+  }
+  finally {
+    if (revision === openRevision)
+      opening.value = false
+  }
+}
 
 function resolveShareToken(options?: Record<string, any>): string {
   if (options?.token) {
@@ -39,6 +76,9 @@ async function loadShare() {
   loading.value = true
   failed.value = false
   share.value = null
+  openRevision++
+  opening.value = false
+  openError.value = ''
   try {
     const response = await shareApi.getPublic(token.value).send() as ApiEnvelope<PublicShareResult>
     share.value = response.data
@@ -97,11 +137,26 @@ function messageHtml(message: ShareMessageSnapshot) {
             {{ share.title }}
           </text>
           <text class="share-page__banner-meta">
-            {{ shareMessages.length }} 条对话消息
+            {{ isFileShare ? (fileName || '报告文件') : `${shareMessages.length} 条对话消息` }}
           </text>
         </view>
 
-        <view class="share-page__messages space-y-5">
+        <view v-if="isFileShare" class="share-page__file">
+          <text class="share-page__file-name">
+            {{ fileName || '报告文件' }}
+          </text>
+          <text class="share-page__state-text">
+            下载后可用设备阅读器打开
+          </text>
+          <wd-button type="primary" block :loading="opening" :disabled="opening" custom-class="mt-4!" @click="openFile">
+            下载并打开
+          </wd-button>
+          <text v-if="openError" class="share-page__error">
+            {{ openError }}
+          </text>
+        </view>
+
+        <view v-else-if="shareMessages.length" class="share-page__messages space-y-5">
           <view
             v-for="message in shareMessages"
             :key="message.id"
@@ -131,6 +186,12 @@ function messageHtml(message: ShareMessageSnapshot) {
               />
             </view>
           </view>
+        </view>
+
+        <view v-else class="share-page__state">
+          <text class="share-page__state-text">
+            暂不支持在此查看的分享内容
+          </text>
         </view>
       </template>
     </view>
@@ -189,6 +250,28 @@ function messageHtml(message: ShareMessageSnapshot) {
   margin-top: 12rpx;
   font-size: 24rpx;
   color: var(--app-text-tertiary);
+}
+
+.share-page__file {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  padding: 40rpx 32rpx;
+  border-radius: 28rpx;
+  background: var(--app-bg-surface);
+  border: 1px solid var(--app-border-default);
+}
+
+.share-page__file-name {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: var(--app-text-primary);
+  word-break: break-all;
+}
+
+.share-page__error {
+  font-size: 24rpx;
+  color: var(--app-danger);
 }
 
 .share-page__messages {

@@ -26,6 +26,7 @@ setReportTypeCatalog([
 assert(reportTypeLabel('technical_scheme') === '综合技术方案报告', '动态报告类型优先使用 GET /reports/types')
 assert(reportTypeLabel('material_compare', false) === '材料对比报告', '无 projectId 仍可展示类型名')
 assert(reportTypeLabel('energy_design') === '建筑节能设计报告', '历史 code 仅作展示回退')
+assert(reportTypeLabel('reference_scheme') === '参考方案报告', '参考报告不向客户显示内部类型编码')
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed) {

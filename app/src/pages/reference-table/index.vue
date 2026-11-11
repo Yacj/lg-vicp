@@ -7,7 +7,8 @@ import { useBackNavigation } from '@/composables/useBackNavigation'
 import { useReferencePageHighlight } from '@/composables/useReferencePageHighlight'
 import { useAssistantStore } from '@/store/assistant'
 import { knowledgeSourceLocation } from '@/utils/aiSource'
-import { formatReferenceNumber, hasPageRenderModel, referencePageHeading } from '@/utils/referencePage'
+import { customerPageWarnings } from '@/utils/referenceAnnotations'
+import { formatReferenceNumber, hasPageRenderModel, referencePageCitation, referencePageHeading } from '@/utils/referencePage'
 import { resolveReferenceTablePage } from '@/utils/referenceTable'
 import { constructionLabel } from '@/utils/thermalSourceLabels'
 
@@ -85,7 +86,7 @@ onUnload(() => {
         </view>
         <view class="reference-table__source flex items-center justify-between gap-2">
           <text class="reference-table__caption app-muted min-w-0">
-            {{ page?.page.pageLabel ? `印刷页码 ${page.page.pageLabel}` : '印刷页码待核' }}
+            {{ referencePageCitation(page?.page) }}
           </text>
           <wd-button size="small" variant="text" icon="share-external" @click="openSource">
             查看参考页
@@ -110,7 +111,7 @@ onUnload(() => {
         </view>
       </view>
       <view class="reference-table__content min-h-0 flex-1">
-        <ThermalPageTable v-if="tableHeight" :key="viewportWidth" :constructions="model.constructions" :matches="highlight.matches.value" :highlight-enabled="highlight.enabled.value" :active="highlight.active.value" anchor-prefix="full-table" :viewport-height="tableHeight" />
+        <ThermalPageTable v-if="tableHeight" :key="viewportWidth" :constructions="model.constructions" :page-notes="customerPageWarnings(model)" :matches="highlight.matches.value" :highlight-enabled="highlight.enabled.value" :active="highlight.active.value" anchor-prefix="full-table" :viewport-height="tableHeight" />
       </view>
     </template>
     <view v-else class="flex flex-1 flex-col items-center justify-center px-6">

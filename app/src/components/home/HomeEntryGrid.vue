@@ -1,5 +1,5 @@
 <script setup lang="ts">
-export type HomeEntryKey = 'projects' | 'create' | 'public' | 'library'
+export type HomeEntryKey = 'projects' | 'create' | 'thermal' | 'library'
 
 interface HomeEntry {
   key: HomeEntryKey
@@ -21,7 +21,7 @@ const emit = defineEmits<{
 const baseEntries: HomeEntry[] = [
   { key: 'projects', label: '我的项目', description: '查看与跟进项目', icon: 'folder', tone: 'primary' },
   { key: 'create', label: '新建项目', description: '创建节能项目', icon: 'plus', tone: 'energy' },
-  { key: 'public', label: '公开案例', description: '浏览优秀实践', icon: 'public', tone: 'ai' },
+  { key: 'thermal', label: '传热计算', description: '按厚度算 K 值', icon: 'formula', tone: 'ai' },
   { key: 'library', label: '公开文库', description: '查阅公开资料', icon: 'book', tone: 'warning' },
 ]
 

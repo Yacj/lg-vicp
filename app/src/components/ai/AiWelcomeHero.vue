@@ -18,7 +18,7 @@ defineProps<{
       你好，我是筑小格
     </view>
     <view class="app-muted mt-2 max-w-680rpx text-3.5 leading-6">
-      你可以直接输入项目、图集、标准、材料或建筑节能相关问题，也可以从输入框上方的快捷提问开始。
+      我是安徽蓝格利通公司的 AI 助手。可以帮你查产品资料、核对参数、比较参考做法和进行热工计算，直接说说你的需求就好。
     </view>
   </view>
 </template>

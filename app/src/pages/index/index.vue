@@ -86,9 +86,13 @@ function handleEntry(key: HomeEntryKey) {
     return
   }
 
-  if (key === 'public') {
+  /**
+   * 传热计算：客户点进来就是想算个数，不需要先建项目。
+   * 公开案例入口已下线——项目页的「公开」筛选就是同一个入口，没必要占首页一格。
+   */
+  if (key === 'thermal') {
     if (requireLogin()) {
-      router.push({ name: 'public-projects' })
+      router.push({ name: 'thermal-calc' })
     }
     return
   }

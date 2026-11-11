@@ -68,6 +68,38 @@ export function createSolutionActions(api: SolutionApi, reports?: SolutionReport
       }
     },
 
+    /** 批量加入方案：客户一句「外墙A3-4」或「全都」时一次提交，不用逐档点 */
+    async activateReferenceCandidates(this: SolutionContext, candidateIds: string[]) {
+      const id = this.conversation?.id
+      const result = this.referenceCandidates
+      const eligible = new Set(result?.candidates.filter(item => item.confirmationEligible).map(item => item.candidateId) ?? [])
+      const ids = [...new Set(candidateIds)].filter(candidateId => eligible.has(candidateId))
+      if (!id || !result || !api.activateSolution || this.solutionActionLoading || !ids.length)
+        return false
+      const revision = this.solutionRequestRevision
+      const loadRevision = this.loadRevision
+      const isCurrent = () => this.conversation?.id === id && revision === this.solutionRequestRevision && loadRevision === this.loadRevision
+      this.solutionActionLoading = true
+      this.solutionNotice = ''
+      try {
+        const response = await api.activateSolution(id, { candidateQueryRevision: result.queryRevision, action: 'ADD', candidateIds: ids }).send() as ApiEnvelope<SolutionUpdate>
+        if (!isCurrent())
+          return false
+        return this.applySolutionState(response.data)
+      }
+      catch (error) {
+        if (isCurrent()) {
+          this.solutionNotice = error instanceof Error ? error.message : '候选已变化，请重新查询后选择'
+          await this.refreshReferenceCandidates().catch(() => undefined)
+        }
+        return false
+      }
+      finally {
+        if (isCurrent())
+          this.solutionActionLoading = false
+      }
+    },
+
     async activateReferenceCandidate(this: SolutionContext, candidateId: string) {
       const id = this.conversation?.id
       const result = this.referenceCandidates
@@ -219,8 +251,8 @@ export function createSolutionActions(api: SolutionApi, reports?: SolutionReport
     },
 
     /** 只由工作区显式按钮调用；仍使用 assistant 的同一 sessionReport/轮询。 */
-    async createConfirmedReport(this: SolutionContext) {
-      const body = confirmedReportBody(this.solutionState, this.conversation?.id)
+    async createConfirmedReport(this: SolutionContext, title?: string | null) {
+      const body = confirmedReportBody(this.solutionState, this.conversation?.id, title)
       const userId = reports?.currentUserId()
       if (!body || !userId || this.conversation?.userId !== userId || !reports?.canCreate()
         || this.solutionActionLoading || this.solutionReportCreating || !this.applyReportTask) {

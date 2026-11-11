@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import * as solution from '../../utils/aiSolution'
+import * as customerDisplay from '../../utils/customerDisplay'
 
 for (const current of [true, false]) {
   test(`候选卡片明确区分本次命中和历史回看：${current}`, async () => {
@@ -16,12 +17,13 @@ for (const current of [true, false]) {
     const exports: Record<string, any> = {}
     runInNewContext(ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
       exports,
-      require: (name: string) => name === 'vue' ? vue : name === '@/utils/aiSolution' ? solution : {},
+      require: (name: string) => name === 'vue' ? vue : name === '@/utils/aiSolution' ? solution : name === '@/utils/customerDisplay' ? customerDisplay : {},
     })
-    const result = { queryRevision: 2, matchesCurrentQuery: current,
-      candidates: [{ candidateId: 'valid', position: 1, sourceType: 'REFERENCE', confirmationEligible: true, schemeName: '已发布做法', thicknessMm: 25 }] }
+    const result = { queryRevision: 2, matchesCurrentQuery: current, candidates: [{ candidateId: 'valid', position: 1, sourceType: 'REFERENCE', confirmationEligible: true, schemeName: '已发布做法', thicknessMm: 25 }] }
     const app = vue.createSSRApp(exports.default, { result, selectedIds: [], disabled: false, notice: '' })
-    app.component('wd-button', { render() { return vue.h('button', this.$slots.default?.()) } })
+    app.component('wd-button', { render() {
+      return vue.h('button', this.$slots.default?.())
+    } })
     const html = await renderToString(app)
     assert.match(html, current ? /本次可选参考方案/ : /上次查询的参考方案/)
     assert.equal(html.includes('不符合最新筛选条件'), !current)

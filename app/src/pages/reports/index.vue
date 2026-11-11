@@ -172,7 +172,7 @@ function openProject(projectId: string) {
       @click-left="goBack"
     />
 
-    <view class="app-enter reports-page box-border px-4 py-4 pb-8">
+    <view class="app-enter reports-page box-border px-2 py-4 pb-8">
       <view v-if="status === 'loading'" class="flex flex-col items-center justify-center py-16">
         <wd-loading size="48rpx" color="var(--app-action-primary)" />
         <view class="app-muted mt-3 text-3">

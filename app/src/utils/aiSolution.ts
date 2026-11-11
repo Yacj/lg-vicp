@@ -1,4 +1,5 @@
 import type { ReferenceCandidateResult, SolutionAction, SolutionActionBody, SolutionCandidate, SolutionCandidateCard, SolutionStage, SolutionStateDto, SolutionUpdate } from '@/api/solution-types'
+import { customerCandidateName } from '@/utils/customerDisplay'
 
 export const solutionStageLabels: Record<SolutionStage, string> = {
   COLLECTING_REQUIREMENTS: '正在补充条件',
@@ -27,9 +28,10 @@ export function parseReferenceCandidates(value: unknown): ReferenceCandidateResu
     return item && typeof item.candidateId === 'string' && item.candidateId.length > 0
       && ['REFERENCE', 'CALCULATED', 'PRODUCT'].includes(String(item.sourceType))
       && Number.isInteger(item.position) && Number(item.position) > 0 && typeof item.confirmationEligible === 'boolean'
-      && ['thicknessMm', 'kValue', 'productThermalResistance', 'totalThermalResistance'].every(key => item[key] == null || typeof item[key] === 'number' && Number.isFinite(item[key]))
-  }))
+      && ['thicknessMm', 'kValue', 'productThermalResistance', 'totalThermalResistance'].every(key => item[key] == null || (typeof item[key] === 'number' && Number.isFinite(item[key])))
+  })) {
     return null
+  }
   return data as unknown as ReferenceCandidateResult
 }
 
@@ -48,6 +50,7 @@ export function solutionClientState(state: SolutionStateDto): SolutionStateDto {
   return { ...result, candidateCards: state.candidateCards.map(card => pickFields(card, [
     'candidateId',
     'sourceType',
+    'referenceKind',
     'title',
     'position',
     'status',
@@ -126,7 +129,7 @@ export function solutionActionBody(state: SolutionStateDto, action: SolutionActi
 }
 
 export function solutionSourceQuery(candidate: SolutionCandidate) {
-  return { documentId: candidate.sourceDocumentId || undefined, pageId: candidate.sourcePageId || undefined, pageLabel: candidate.sourcePageLabel || undefined, optionId: candidate.optionId, title: candidate.constructionCode || candidate.systemName || candidate.productName, view: 'content' }
+  return { documentId: candidate.sourceDocumentId || undefined, pageId: candidate.sourcePageId || undefined, pageLabel: candidate.sourcePageLabel || undefined, optionId: candidate.optionId, title: customerCandidateName(candidate), view: 'content' }
 }
 
 export function solutionErrorCode(error: unknown): string {
@@ -163,7 +166,7 @@ export function solutionMetrics(candidate: SolutionCandidate) {
 }
 
 export function snapshotCandidateCard(candidate: SolutionCandidate, final: boolean): SolutionCandidateCard {
-  return { ...candidate, title: candidate.constructionCode || candidate.systemName || candidate.productName || '已确认方案', position: null, status: final ? 'FINAL' : 'SELECTED', selected: true, final, conflict: false, conflictMessages: [] }
+  return { ...candidate, title: customerCandidateName(candidate), position: null, status: final ? 'FINAL' : 'SELECTED', selected: true, final, conflict: false, conflictMessages: [] }
 }
 
 /** 保存候选选择，丢弃请求锁、临时比较和快照缓存；重进时从 Backend 读取并续签来源。 */

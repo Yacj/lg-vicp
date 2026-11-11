@@ -28,6 +28,8 @@ const formModel = reactive({
   phone: '',
   password: '',
   confirmPassword: '',
+  businessIdentity: 'GENERAL' as 'GENERAL' | 'DESIGNER',
+  companyName: '',
 })
 
 const formRules = {
@@ -94,6 +96,8 @@ async function submitRegister() {
     password: formModel.password,
     confirmPassword: formModel.confirmPassword,
     agreementChecked: agreementChecked.value,
+    businessIdentity: formModel.businessIdentity,
+    companyName: formModel.companyName,
   })
   if (!payload.ok) {
     return
@@ -176,6 +180,19 @@ async function submitRegister() {
               no-border
               custom-class="login-input"
             />
+            <view class="mt-3 flex gap-2">
+              <text class="selection-chip" :class="{ 'selection-chip--on': formModel.businessIdentity === 'GENERAL' }" @click="formModel.businessIdentity = 'GENERAL'">普通用户</text>
+              <text class="selection-chip" :class="{ 'selection-chip--on': formModel.businessIdentity === 'DESIGNER' }" @click="formModel.businessIdentity = 'DESIGNER'">设计师</text>
+            </view>
+            <wd-input
+              v-if="formModel.businessIdentity === 'DESIGNER' || formModel.companyName"
+              v-model="formModel.companyName"
+              label="单位"
+              :placeholder="formModel.businessIdentity === 'DESIGNER' ? '设计师必填单位名称' : '单位名称（可选）'"
+              clearable
+              no-border
+              custom-class="login-input"
+            />
             <wd-button
               type="primary"
               block
@@ -216,6 +233,9 @@ async function submitRegister() {
 .login-page {
   overflow: hidden;
 }
+
+.selection-chip { padding: 8rpx 18rpx; border-radius: 999rpx; background: var(--app-surface-muted, #f4f5f7); font-size: 24rpx; }
+.selection-chip--on { background: var(--app-action-primary-soft, #e8f3ff); color: var(--app-action-primary); }
 
 .login-page__main {
   width: 100%;

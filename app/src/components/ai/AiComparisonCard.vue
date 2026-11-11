@@ -11,11 +11,12 @@ const props = defineProps<{
 }>()
 
 const gridWidth = computed(() => `${160 + Math.max(props.comparison.products.length, 1) * 200}rpx`)
-const thermalExpanded = ref(false)
-const explanationExpanded = ref(false)
+// 明细默认展开，客户不需要「查看详细说明」这一步
+const thermalExpanded = ref(true)
+const explanationExpanded = ref(true)
 
 const explanationText = computed(() => props.explanation || '')
-const explanationLayers = computed(() => splitAnswerLayers(explanationText.value))
+const explanationLayers = computed(() => splitAnswerLayers(explanationText.value, { forceExpand: true }))
 const summaryHtml = computed(() => {
   if (!explanationText.value) {
     return props.explanationHtml || ''

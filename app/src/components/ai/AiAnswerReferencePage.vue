@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { AiReferencePage, ReferenceHighlight } from '@/api/reference-page'
 import { computed, ref, watch } from 'vue'
-import { formatReferenceNumber, hasPageRenderModel, referenceSolutions } from '@/utils/referencePage'
+import { formatReferenceNumber, hasPageRenderModel, referencePageCitation, referenceSolutions } from '@/utils/referencePage'
 import { thermalColumnHeader } from '@/utils/thermalSourceLabels'
 import ReferencePageViewer from './ReferencePageViewer.vue'
 
@@ -51,7 +51,7 @@ watch(() => props.page.page.imageUrl, () => {
     </template>
     <view class="answer-reference__citation">
       <view class="app-muted text-2.5 leading-5">
-        来源：{{ page.page.documentTitle || '参考资料' }}{{ page.page.pageLabel ? ` · 印刷页码 ${page.page.pageLabel}` : ' · 印刷页码待核' }}{{ page.page.pageLabelVerified === false ? '（页码待人工核验）' : '' }}
+        来源：{{ page.page.documentTitle || '参考资料' }} · {{ referencePageCitation(page.page) }}
       </view>
       <view v-if="page.page.docNumber" class="app-muted text-2.5 leading-5">
         图集号：{{ page.page.docNumber }}

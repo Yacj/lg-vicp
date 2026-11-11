@@ -1,8 +1,10 @@
 import type { AiStreamEventPayload } from '@/api/types'
+import { mergeProcessingSources } from './aiProcessing'
 import { isSolutionState, parseReferenceCandidates, parseSolutionUpdate } from './aiSolution'
+import { parseSelectionTask } from './selectionTask'
 import { normalizeAiSources } from './aiSource.ts'
 import { normalizeReferencePages } from './referencePage'
-import { mergeProcessingSources } from './aiProcessing'
+import { parseMaterialComparison } from './materialComparison'
 
 function asText(value: unknown) {
   return typeof value === 'string' ? value : ''
@@ -16,7 +18,18 @@ export function parseStreamEvent(event: string, data: Record<string, unknown>): 
     }
     case 'solution_state': {
       const update = parseSolutionUpdate(data)
-      return update ? { event: 'solution_state', data: update } : null
+      const selectionTask = parseSelectionTask(data.selectionTask)
+      const selectionFollowUp = typeof data.selectionFollowUp === 'string' ? data.selectionFollowUp : undefined
+      if (!update && !selectionTask)
+        return null
+      return {
+        event: 'solution_state',
+        data: {
+          ...(update ?? {}),
+          ...(selectionTask ? { selectionTask } : {}),
+          ...(selectionFollowUp ? { selectionFollowUp } : {}),
+        },
+      }
     }
     // 后端为兼容新旧客户端会双发同内容事件（message/message_start、delta/text_delta、done/message_done）。
     // 只消费旧事件名，忽略别名，否则同一段正文会被拼接两次。
@@ -47,12 +60,9 @@ export function parseStreamEvent(event: string, data: Record<string, unknown>): 
         ? data.stage
         : 'analyzing'
       const status = data.status === 'active' || data.status === 'done' || data.status === 'error' || data.status === 'stopped'
-        ? data.status : undefined
-      return { event: 'progress', data: { stage, message: data.message,
-        stepId: typeof data.stepId === 'string' ? data.stepId.slice(0, 80) : undefined,
-        status,
-        sources: Array.isArray(data.sources) ? mergeProcessingSources([], data.sources.filter(item => item && typeof item === 'object')) : undefined,
-      } }
+        ? data.status
+        : undefined
+      return { event: 'progress', data: { stage, message: data.message, stepId: typeof data.stepId === 'string' ? data.stepId.slice(0, 80) : undefined, status, sources: Array.isArray(data.sources) ? mergeProcessingSources([], data.sources.filter(item => item && typeof item === 'object')) : undefined } }
     }
     case 'agent_status': {
       // writeProgress 会顺带发一条带 stage 的 agent_status，与 progress 重复；工具级状态才处理。
@@ -192,6 +202,7 @@ export function parseStreamEvent(event: string, data: Record<string, unknown>): 
         event: 'report_queued',
         data: {
           reportId,
+          reportType: asText(data.reportType) || undefined,
           taskId: asText(data.taskId) || undefined,
           status: asText(data.status) || 'QUEUED',
           selectedProductIds: Array.isArray(data.selectedProductIds)
@@ -216,6 +227,10 @@ export function parseStreamEvent(event: string, data: Record<string, unknown>): 
           title: asText(data.title) || undefined,
         },
       }
+    }
+    case 'material_comparison': {
+      const comparison = parseMaterialComparison(data)
+      return comparison ? { event: 'material_comparison', data: comparison } : null
     }
     case 'reference_pages': {
       return { event: 'reference_pages', data: { referencePages: normalizeReferencePages(data.referencePages) } }

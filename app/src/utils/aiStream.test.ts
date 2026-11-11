@@ -1,5 +1,5 @@
-import { parseStreamEvent } from './aiStream.ts'
 import { referenceFixture } from '../test/fixtures/referencePage'
+import { parseStreamEvent } from './aiStream.ts'
 
 let failed = 0
 let passed = 0
@@ -69,6 +69,9 @@ const queued = parseStreamEvent('report_queued', {
 assert(queued?.event === 'report_queued' && queued.data.reportId === 'r1', '报告入队后结束 AI loading')
 assert(queued?.event === 'report_queued' && queued.data.status === 'QUEUED', '入队状态')
 assert(queued?.event === 'report_queued' && !('snapshotId' in queued.data), '入队不暴露 snapshotId')
+const referenceQueued = parseStreamEvent('report_queued', { reportId: 'r2', status: 'QUEUED', reportType: 'reference_scheme', sourceMessageId: 'internal' })
+assert(referenceQueued?.event === 'report_queued' && referenceQueued.data.reportType === 'reference_scheme', 'SSE保留参考报告类型')
+assert(referenceQueued?.event === 'report_queued' && !('sourceMessageId' in referenceQueued.data), '参考报告来源内部身份不进展示事件')
 
 const started = parseStreamEvent('report_started', { conversationId: 'c1', snapshotId: 's1' })
 assert(started?.event === 'report_started', '报告开始状态')

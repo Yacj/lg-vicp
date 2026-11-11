@@ -37,9 +37,8 @@ export default defineUniPages({
     borderStyle: '@tabBorderStyle',
     list: TABBAR_ITEMS.map(({ pagePath }) => ({ pagePath })),
   },
-  easycom: {
-    custom: {
-      '^(?!z-paging-refresh|z-paging-load-more)z-paging(.*)': 'z-paging/components/z-paging$1/z-paging$1.vue',
-    },
-  },
+  // z-paging 曾通过 easycom.custom 注册，但本项目使用 @uni-helper/plugin-uni +
+  // vite-plugin-uni-components，两者都不读取 pages.json 的 easycom，
+  // 该规则从未生效（<z-paging> 退化为未知元素，@query 不触发）。
+  // 现改由 src/resolver/index.ts 的 ZPagingResolver 注册，这里不再保留无效配置。
 })

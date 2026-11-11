@@ -64,9 +64,17 @@ const projectResource = useAsyncResource<ProjectRecord | null>(async () => {
 const project = projectResource.data
 const projectStatus = projectResource.status
 
+/** 项目内容所有权：只有创建者可读该项目的会话/报告/记忆；他人可见项目只读元数据。 */
+const canManage = computed(() => project.value?.canManage ?? false)
+
 const conversationTotal = ref(0)
 const reportTotal = ref(0)
 const conversationSection = useAsyncSection<ConversationListItem>(async () => {
+  // 他人可见项目不查询创建者的会话：后端按内容所有权拒绝，前端也不制造空态误导。
+  if (!canManage.value) {
+    conversationTotal.value = 0
+    return []
+  }
   const response = await aiApi.listConversations({
     projectId: projectId.value,
     clientApp: 'c_app',
@@ -78,6 +86,10 @@ const conversationSection = useAsyncSection<ConversationListItem>(async () => {
 })
 
 const reportSection = useAsyncSection<MyReportItem>(async () => {
+  if (!canManage.value) {
+    reportTotal.value = 0
+    return []
+  }
   const response = await reportApi.listMy({
     projectId: projectId.value,
     page: 1,
@@ -87,7 +99,6 @@ const reportSection = useAsyncSection<MyReportItem>(async () => {
   return response.data?.items || []
 })
 
-const canManage = computed(() => project.value?.canManage ?? false)
 const conversations = conversationSection.items
 const conversationStatus = conversationSection.status
 const reports = reportSection.items
@@ -547,6 +558,9 @@ function formatRelativeTime(value?: string | null) {
                       <template v-if="project.visibility === 'DEPARTMENT' && project.includeChildDepartments !== false">
                         · 包含下级部门
                       </template>
+                    </view>
+                    <view v-if="!canManage" class="app-tertiary mt-1 text-2.5 leading-4.5">
+                      项目信息对你可见；创建者的 AI 对话、附件、报告与 PDF 属于其私有资料，不会随项目公开。
                     </view>
                   </view>
                   <text

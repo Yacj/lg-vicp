@@ -1,8 +1,10 @@
 import {
+  confirmedReportBody,
   isInProgressReportStatus,
   isTerminalReportStatus,
   mapReportTaskStatus,
   REPORT_COMPLETED_MESSAGE,
+  reportDetailPresentation,
   reportTaskTitle,
   shouldPollReportStatus,
 } from './aiReportTask.ts'
@@ -45,6 +47,19 @@ assert(mapReportTaskStatus('QUEUED') === 'QUEUED', 'retry 后回到 QUEUED')
 assert(mapReportTaskStatus('CANCELLED') === 'CANCELLED', 'CANCELLED')
 assert(!shouldPollReportStatus('CANCELLED'), '页面退出后终态不再轮询')
 assert(shouldPollReportStatus('QUEUED'), '页面回来后恢复 QUEUED 轮询')
+
+const referenceView = reportDetailPresentation({ report: { id: 'reference-report', projectId: null, reportType: 'reference_scheme', status: 'READY' }, availableFormats: ['PDF'] } as any)
+assert(referenceView.reference && !referenceView.formal, '参考PDF不展示正式方案确认状态')
+assert(referenceView.canPreviewPdf && referenceView.pdfLabel === 'PDF 已就绪', '参考报告复用真实PDF预览入口')
+const formalView = reportDetailPresentation({ report: { id: 'formal-report', projectId: null, reportType: 'technical_scheme', status: 'READY' }, availableFormats: ['PDF'] } as any)
+assert(formalView.formal && !formalView.reference, '正式报告保持原有展示身份')
+
+// 报告名称：只有客户真的填了才随请求发出去，否则交给后端按规则生成
+const confirmedState = { conversationId: 'c1', stage: 'CONFIRMED', confirmedSnapshotId: 's1' } as any
+assert(confirmedReportBody(confirmedState, 'c1')?.title === undefined, '不填名称时不传 title，由后端按规则生成')
+assert(confirmedReportBody(confirmedState, 'c1', '  ')?.title === undefined, '空白名称按未填处理')
+assert(confirmedReportBody(confirmedState, 'c1', ' 滨江花园外墙方案 ')?.title === '滨江花园外墙方案', '客户改过的名称去空白后随请求提交')
+assert(confirmedReportBody({ ...confirmedState, stage: 'READY_TO_CONFIRM' }, 'c1', 'x') === null, '未确认方案仍不能生成报告')
 
 console.log(`\n${passed} passed, ${failed} failed`)
 if (failed) {

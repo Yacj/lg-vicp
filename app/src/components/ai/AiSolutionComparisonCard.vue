@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { SolutionCandidate, SolutionComparisonResult } from '@/api/solution-types'
 import { solutionMetrics } from '@/utils/aiSolution'
+import { customerCandidateName, customerEntityText } from '@/utils/customerDisplay'
 
 defineProps<{ comparison: SolutionComparisonResult }>()
 const emit = defineEmits<{ source: [candidate: SolutionCandidate] }>()
@@ -18,13 +19,13 @@ const emit = defineEmits<{ source: [candidate: SolutionCandidate] }>()
       <view class="comparison__columns">
         <view v-for="candidate in comparison.candidates" :key="candidate.candidateId" class="comparison__column">
           <view class="text-3 font-semibold">
-            {{ candidate.constructionCode || candidate.productName || '方案' }}
+            {{ customerCandidateName(candidate) }}
           </view>
           <view class="comparison__row">
             体系：{{ candidate.systemName || '待补齐' }}
           </view>
           <view class="comparison__row">
-            构造：{{ candidate.constructionCode || '待补齐' }}
+            构造：{{ customerCandidateName(candidate) }}
           </view>
           <view v-if="candidate.productName" class="comparison__row">
             产品：{{ candidate.productName }}
@@ -43,7 +44,7 @@ const emit = defineEmits<{ source: [candidate: SolutionCandidate] }>()
           <view v-if="candidate.conflicts.length" class="comparison__warning">
             <view>与当前条件冲突</view>
             <view v-for="conflict in candidate.conflicts" :key="`${conflict.code}:${conflict.relatedConstraint}`">
-              {{ conflict.message }}
+              {{ customerEntityText(conflict.message, [candidate]) }}
             </view>
           </view>
           <view v-if="comparison.recommendedCandidateIds.includes(candidate.candidateId)" class="comparison__recommend">

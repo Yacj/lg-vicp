@@ -3,6 +3,7 @@ import type {
   PageQuery,
   ProjectListQuery,
   ProjectMemoryView,
+  ProjectScopeCounts,
   UpdateProjectBody,
   UpdateProjectMemoryBody,
   UpdateProjectVisibilityBody,
@@ -10,12 +11,20 @@ import type {
 import { request } from '../request'
 
 export const projectApi = {
-  /** C 端我的项目分页列表（GET /projects/my 被 B 端网关注定，客户端走 /client/projects） */
+  /**
+   * C 端授权范围内项目列表。
+   * scope=ALL/PUBLIC/PRIVATE 由后端按当前用户授权过滤（不传则保持历史「我创建的」语义）。
+   */
   getMy(params: ProjectListQuery = {}) {
     return request('GET', '/client/projects', { params })
   },
 
-  /** 公开/部门可见项目（含历史 PUBLIC），不要用 getMy + scope=public 代替 */
+  /** 授权范围内项目计数（全部 / 公开 / 私有）。 */
+  getCounts() {
+    return request('GET', '/client/projects/counts')
+  },
+
+  /** 公开/部门可见项目（含本人），首页「公开案例」入口使用。 */
   getPublic(params: PageQuery = {}) {
     return request('GET', '/projects/public', { params })
   },

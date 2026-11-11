@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ChatImageDraft } from '@/composables/useChatImageUpload'
+import { readKeyboardHeight, reportKeyboardHeight } from '@/composables/useKeyboardVisibility'
 import { useVoiceInput } from '@/composables/useVoiceInput'
 
 const props = defineProps<{
@@ -45,6 +46,25 @@ const sheetActions = [
   { name: '从相册选择' },
 ]
 
+/**
+ * 收起态：仅保留单行输入条。失焦且无草稿/图片、非录音、非生成中、无附件弹层时才收起。
+ * 延迟收起让「+」等按钮的 click 先于失焦收起生效，避免布局抖动吃掉点击。
+ */
+const canCollapse = computed(() => !props.active && !canSend.value && !voiceActive.value && !props.streaming && !sheetVisible.value)
+const collapsed = ref(canCollapse.value)
+let collapseTimer: ReturnType<typeof setTimeout> | undefined
+watch(canCollapse, (idle) => {
+  clearTimeout(collapseTimer)
+  if (idle) {
+    collapseTimer = setTimeout(() => {
+      collapsed.value = true
+    }, 150)
+  }
+  else {
+    collapsed.value = false
+  }
+})
+
 let pressStartY = 0
 
 watch(() => props.active, (active) => {
@@ -54,6 +74,7 @@ watch(() => props.active, (active) => {
 })
 
 onUnmounted(() => {
+  clearTimeout(collapseTimer)
   reset()
 })
 
@@ -107,6 +128,14 @@ function handlePressCancel() {
   }
 }
 
+function handleKeyboardHeightChange(payload: unknown) {
+  const height = readKeyboardHeight(payload)
+  if (height === null) {
+    return
+  }
+  reportKeyboardHeight(height)
+}
+
 function openAttachSheet() {
   if (attachDisabled.value) {
     return
@@ -129,7 +158,7 @@ function previewDraft(draft: ChatImageDraft) {
 
 <template>
   <view class="ai-composer-wrap">
-    <view class="ai-composer app-panel-flat p-3">
+    <view class="ai-composer app-panel-flat p-3" :class="{ 'is-collapsed': collapsed }">
       <view v-if="attachments?.length && !voiceActive" class="ai-composer__thumbs mb-2">
         <view
           v-for="item in attachments"
@@ -190,8 +219,10 @@ function previewDraft(draft: ChatImageDraft) {
         :model-value="modelValue"
         :disabled="disabled"
         :cursor-spacing="12"
+        :adjust-position="false"
         auto-height
         confirm-type="send"
+        :show-confirm-bar="false"
         :placeholder="placeholder || '输入你的问题...'"
         no-border
         custom-class="!p-0"
@@ -199,11 +230,12 @@ function previewDraft(draft: ChatImageDraft) {
         @focus="emit('update:active', true)"
         @blur="emit('update:active', false)"
         @confirm="handleAction"
+        @keyboardheightchange="handleKeyboardHeightChange"
         @update:model-value="emit('update:modelValue', $event)"
       />
 
       <!-- 操作行常驻：麦克风按钮作为手势目标，录音态不因 DOM 移除而中断触摸 -->
-      <view class="mt-1 flex items-center gap-2">
+      <view class="ai-composer__actions mt-1 flex items-center gap-2">
         <view v-show="!voiceActive" class="app-tertiary min-w-0 flex-1 text-2.5">
           {{ disabled ? '正在加载会话…' : uploading ? '正在上传图片…' : (statusText || '') }}
         </view>
@@ -267,7 +299,20 @@ function previewDraft(draft: ChatImageDraft) {
   transition: border-color var(--app-transition-fast) ease, box-shadow var(--app-transition-fast) ease;
 }
 
-.ai-composer:focus-within {
+.ai-composer.is-collapsed {
+  padding: 16rpx 24rpx;
+  border-radius: 999rpx;
+}
+
+.ai-composer.is-collapsed .ai-composer__actions {
+  display: none;
+}
+
+.ai-composer.is-collapsed :deep(.ai-composer__textarea) {
+  min-height: 44rpx;
+}
+
+.ai-composer:not(.is-collapsed):focus-within {
   border-color: var(--app-action-primary);
   box-shadow: 0 0 0 6rpx var(--app-action-primary-soft);
 }

@@ -51,3 +51,29 @@ test('用连贯说明概括实际查询，合并书名并隐藏逐页明细；�
   for (const hidden of ['A7', 'A8', '请求已接收', '已完成产品资料查询', '计算', '对比']) assert.ok(!text.includes(hidden), hidden)
   assert.ok(processingNarrative([{ key: 'knowledge', status: 'stopped', message: '本步已停止' }], false).join('').includes('处理已停止'))
 })
+
+test('仅按实际工具事件显示能力，计算处理不等于已有数值结果，失败不冒充完成', () => {
+  const steps = [
+    { key: 'tool:search_knowledge', status: 'done' as const, message: '已查询' },
+    { key: 'tool:thermal_calculate', status: 'done' as const, message: '已处理' },
+    { key: 'calculation', status: 'done' as const, message: '已处理' },
+    { key: 'tool:compare_products', status: 'error' as const, message: '未完成' },
+  ]
+  const text = processingNarrative(steps, false).join('\n')
+  assert.ok(text.includes('本次使用了知识库检索、热工计算服务'))
+  assert.ok(text.includes('还缺少的条件'))
+  for (const hidden of ['thermal_calculate', 'search_knowledge', '产品参数对比', '已计算出', 'tool:'])
+    assert.ok(!text.includes(hidden), hidden)
+  const active = processingNarrative([{ key: 'tool:thermal_calculate', status: 'active', message: '正在处理' }], true).join('')
+  assert.ok(active.includes('正在使用热工计算服务'))
+  assert.ok(!active.includes('本次使用了'))
+  assert.ok(!processingNarrative([], false).join('').includes('热工'))
+})
+
+test('读取已有计算只展示记录核对，不宣称重新计算或检索知识库', () => {
+  const text = processingNarrative([{ key: 'calculation_read', status: 'done', message: '已完成计算记录核对' }], false).join('\n')
+  assert.ok(text.includes('核对上次的计算记录'))
+  assert.ok(text.includes('计算记录核对服务'))
+  assert.ok(!text.includes('知识库检索'))
+  assert.ok(!text.includes('热工计算服务'))
+})

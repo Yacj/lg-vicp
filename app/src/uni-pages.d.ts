@@ -12,6 +12,7 @@ type _LocationUrl =
   "/pages/conversation-history/index" |
   "/pages/knowledge-source/index" |
   "/pages/library/index" |
+  "/pages/library-detail/index" |
   "/pages/password/index" |
   "/pages/profile/index" |
   "/pages/profile-info/index" |
@@ -26,7 +27,8 @@ type _LocationUrl =
   "/pages/register/index" |
   "/pages/report-detail/index" |
   "/pages/reports/index" |
-  "/pages/share/index";
+  "/pages/share/index" |
+  "/pages/thermal-calc/index";
 
 interface NavigateToOptions {
   url: _LocationUrl;

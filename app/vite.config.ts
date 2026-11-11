@@ -13,7 +13,7 @@ import dayjs from 'dayjs'
 import UnoCSS from 'unocss/vite'
 import AutoImport from 'unplugin-auto-import/vite'
 import { defineConfig, loadEnv } from 'vite'
-import { WotResolver } from './src/resolver'
+import { WotResolver, ZPagingResolver } from './src/resolver'
 import { mpNodeEnvPolyfill } from './vite/mp-node-env-polyfill'
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
@@ -50,7 +50,7 @@ export default defineConfig(({ command, mode }) => {
       UniHelperLayouts(),
       // https://github.com/uni-helper/vite-plugin-uni-components
       UniHelperComponents({
-        resolvers: [WotResolver()],
+        resolvers: [WotResolver(), ZPagingResolver()],
         dts: 'src/components.d.ts',
         dirs: ['src/components', 'src/business'],
         directoryAsNamespace: true,

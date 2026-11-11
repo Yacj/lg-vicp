@@ -53,11 +53,16 @@ const details = computed(() => formatDepartmentVisibilityDetails({
   background: var(--app-bg-drawer);
 }
 
-.project-visibility-badge__tag--department,
-.project-visibility-badge__tag--legacy-public {
+.project-visibility-badge__tag--department {
   border-color: var(--app-action-primary-soft);
   color: var(--app-action-primary);
   background: var(--app-action-primary-soft);
+}
+
+.project-visibility-badge__tag--public {
+  border-color: var(--app-energy-soft);
+  color: var(--app-energy);
+  background: var(--app-energy-soft);
 }
 
 .project-visibility-badge__detail {

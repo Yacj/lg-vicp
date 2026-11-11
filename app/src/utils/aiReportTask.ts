@@ -13,6 +13,11 @@ export const REPORT_TASK_COPY: Record<ReportTaskStatus, string> = {
 }
 
 export const REPORT_COMPLETED_MESSAGE = '报告已生成。'
+export function reportCompletedMessage(reportType?: string) {
+  return reportType === 'reference_scheme'
+    ? '参考方案 PDF 已生成，原资料、来源和需要核对的问题都保留在报告里。可先用于沟通，尚未确认为正式方案。'
+    : REPORT_COMPLETED_MESSAGE
+}
 
 export function isTerminalReportStatus(status: ReportTaskStatus | string | null | undefined) {
   return status === 'READY' || status === 'FAILED' || status === 'CANCELLED'
@@ -46,8 +51,8 @@ export function mapReportTaskStatus(raw: string | null | undefined): ReportTaskS
   return 'GENERATING'
 }
 
-export function reportTaskTitle(status: ReportTaskStatus) {
-  return REPORT_TASK_COPY[status]
+export function reportTaskTitle(status: ReportTaskStatus, reportType?: string) {
+  return `${reportType === 'reference_scheme' ? '参考方案 · ' : ''}${REPORT_TASK_COPY[status]}`
 }
 
 export function shouldPollReportStatus(status: ReportTaskStatus | string | null | undefined) {
@@ -55,10 +60,11 @@ export function shouldPollReportStatus(status: ReportTaskStatus | string | null 
 }
 
 /** 只从服务端方案状态取 ID，不代用户 Confirm，也不提交工程值。 */
-export function confirmedReportBody(state: SolutionStateDto | null | undefined, conversationId: string | null | undefined): CreateReportBody | null {
+export function confirmedReportBody(state: SolutionStateDto | null | undefined, conversationId: string | null | undefined, title?: string | null): CreateReportBody | null {
   if (!conversationId || state?.conversationId !== conversationId || state.stage !== 'CONFIRMED' || !state.confirmedSnapshotId)
     return null
-  return { reportType: 'technical_scheme', conversationId, solutionSnapshotId: state.confirmedSnapshotId }
+  const trimmed = title?.trim()
+  return { reportType: 'technical_scheme', conversationId, solutionSnapshotId: state.confirmedSnapshotId, ...(trimmed ? { title: trimmed } : {}) }
 }
 
 export function createdReportTask(result: CreateReportResult): SessionReport {
@@ -66,6 +72,7 @@ export function createdReportTask(result: CreateReportResult): SessionReport {
   const status = mapReportTaskStatus(reportStatus)
   return {
     id: result.report.id,
+    reportType: result.report.reportType,
     projectId: result.report.projectId,
     conversationId: result.report.conversationId ?? undefined,
     solutionSnapshotId: result.solutionSnapshotId,
@@ -87,7 +94,7 @@ export function reportTaskPresentation(report: SessionReport) {
   const taskLabel = ({ QUEUED: '任务排队中', ACTIVE: '任务执行中', COMPLETED: '任务已完成', FAILED: '任务失败' } as const)[report.task?.status ?? 'QUEUED']
   return {
     status,
-    title: report.reportStatus === 'DRAFT' ? '报告草稿，尚未生成' : reportTaskTitle(status),
+    title: report.reportStatus === 'DRAFT' ? '报告草稿，尚未生成' : reportTaskTitle(status, report.reportType),
     reviewLabel,
     publicationLabel: report.publishedAt === undefined ? '' : report.publishedAt ? '已发布' : '未发布',
     taskLabel: report.task ? taskLabel : '',
@@ -103,6 +110,7 @@ export function reportTaskPresentation(report: SessionReport) {
 export function reportDetailPresentation(detail: ReportDetail) {
   const presentation = reportTaskPresentation({
     id: detail.report.id,
+    reportType: detail.report.reportType,
     projectId: detail.report.projectId,
     title: '',
     reportStatus: detail.report.status,
@@ -114,6 +122,7 @@ export function reportDetailPresentation(detail: ReportDetail) {
   return {
     ...presentation,
     formal: detail.report.reportType === 'technical_scheme' || detail.report.reportType === 'project_brief',
+    reference: detail.report.reportType === 'reference_scheme',
     pdfLabel: presentation.canPreviewPdf
       ? 'PDF 已就绪'
       : presentation.shouldPoll

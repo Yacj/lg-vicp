@@ -2,6 +2,7 @@
 import type { SolutionAction, SolutionCandidateCard } from '@/api/solution-types'
 import { computed } from 'vue'
 import { solutionMetrics } from '@/utils/aiSolution'
+import { customerCandidateName, customerEntityText } from '@/utils/customerDisplay'
 
 const props = defineProps<{
   candidate: SolutionCandidateCard
@@ -21,6 +22,13 @@ const emit = defineEmits<{
 const metrics = computed(() => solutionMetrics(props.candidate))
 const incomplete = computed(() => metrics.value.length < 4)
 const sourceLabel = computed(() => ({ REFERENCE: '参考方案', CALCULATED: '正式计算', PRODUCT: '产品候选' })[props.candidate.sourceType])
+const modeLabel = computed(() => {
+  if (props.candidate.calculationMode === 'EQUIVALENT' || props.candidate.productThermalResistanceScope === 'PRODUCT_EQUIVALENT_TOTAL')
+    return '当量'
+  if (props.candidate.calculationMode === 'LAYERED' || props.candidate.productThermalResistanceScope === 'PRODUCT_LAYER_ROWS_ONLY')
+    return '分层'
+  return ''
+})
 </script>
 
 <template>
@@ -31,6 +39,15 @@ const sourceLabel = computed(() => ({ REFERENCE: '参考方案', CALCULATED: '�
       </text>
       <text v-if="recommended" class="candidate__tag candidate__tag--recommend">
         推荐
+      </text>
+      <text v-if="modeLabel" class="candidate__tag">
+        {{ modeLabel }}
+      </text>
+      <text v-if="candidate.recommendPriority != null" class="candidate__tag">
+        优先级 {{ candidate.recommendPriority }}
+      </text>
+      <text v-if="candidate.minThicknessStatus !== 'VERIFIED'" class="candidate__tag">
+        最低厚度待核验
       </text>
       <text v-if="candidate.final" class="candidate__tag candidate__tag--final">
         最终方案
@@ -43,7 +60,7 @@ const sourceLabel = computed(() => ({ REFERENCE: '参考方案', CALCULATED: '�
       </text>
     </view>
     <view class="mt-2 text-3.5 font-semibold">
-      {{ candidate.constructionCode || candidate.title }}
+      {{ customerCandidateName(candidate) }}
     </view>
     <view v-if="candidate.systemName" class="app-muted mt-1 text-3">
       {{ candidate.systemName }}
@@ -73,16 +90,16 @@ const sourceLabel = computed(() => ({ REFERENCE: '参考方案', CALCULATED: '�
     </view>
     <view v-if="candidate.conflict" class="candidate__conflict">
       <view class="font-semibold">
-        与当前条件冲突
+        条件已变，需要重新确认
       </view>
       <view v-for="(message, index) in candidate.conflictMessages" :key="index" class="mt-1">
-        {{ message }}
+        {{ customerEntityText(message, [candidate]) }}
       </view>
       <view v-if="keptForComparison" class="mt-1">
-        已保留用于比较，仍不满足当前条件
+        先留着作对比（不符合现在的条件）
       </view>
       <view v-else class="mt-1">
-        请移除，或明确保留用于比较
+        要换掉，还是留着作对比？
       </view>
     </view>
     <view class="candidate__source app-muted text-2.5">

@@ -20,7 +20,6 @@ declare global {
   const EPHEMERAL_WECHAT_CODE_FIELDS: typeof import('./utils/wechatPhoneLogin')['EPHEMERAL_WECHAT_CODE_FIELDS']
   const EffectScope: typeof import('vue')['EffectScope']
   const MEMORY_TYPE_LABELS: typeof import('./utils/aiAgentUi')['MEMORY_TYPE_LABELS']
-  const NO_DEPARTMENT_HINT: typeof import('./utils/projectVisibility')['NO_DEPARTMENT_HINT']
   const PASSWORD_NOT_SET_MESSAGE: typeof import('./utils/wechatPhoneLogin')['PASSWORD_NOT_SET_MESSAGE']
   const PROJECT_WRITE_VISIBILITIES: typeof import('./utils/projectVisibility')['PROJECT_WRITE_VISIBILITIES']
   const REPORT_COMPLETED_MESSAGE: typeof import('./utils/aiReportTask')['REPORT_COMPLETED_MESSAGE']
@@ -57,6 +56,7 @@ declare global {
   const canConfirmSelection: typeof import('./utils/aiUserSelection')['canConfirmSelection']
   const canOpenOriginal: typeof import('./utils/aiSource')['canOpenOriginal']
   const canSelectDepartmentVisibility: typeof import('./utils/projectVisibility')['canSelectDepartmentVisibility']
+  const candidateConstructions: typeof import('./utils/candidateConstructions')['candidateConstructions']
   const clearLoginRedirect: typeof import('./utils/authRedirect')['clearLoginRedirect']
   const clearQuickPromptCache: typeof import('./composables/useQuickPrompts')['clearQuickPromptCache']
   const compactQuery: typeof import('./utils/aiSource')['compactQuery']
@@ -86,7 +86,15 @@ declare global {
   const createTemplatePromise: typeof import('@vueuse/core')['createTemplatePromise']
   const createUnrefFn: typeof import('@vueuse/core')['createUnrefFn']
   const createdReportTask: typeof import('./utils/aiReportTask')['createdReportTask']
+  const currentSelectionAsk: typeof import('./utils/selectionDialogue')['currentSelectionAsk']
   const customRef: typeof import('vue')['customRef']
+  const customerCandidateName: typeof import('./utils/customerDisplay')['customerCandidateName']
+  const customerConditionLabel: typeof import('./utils/customerDisplay')['customerConditionLabel']
+  const customerDateTime: typeof import('./utils/customerDisplay')['customerDateTime']
+  const customerEntityText: typeof import('./utils/customerDisplay')['customerEntityText']
+  const customerName: typeof import('./utils/customerDisplay')['customerName']
+  const customerPageWarnings: typeof import('./utils/referenceAnnotations')['customerPageWarnings']
+  const customerText: typeof import('./utils/customerDisplay')['customerText']
   const debouncedRef: typeof import('@vueuse/core')['debouncedRef']
   const debouncedWatch: typeof import('@vueuse/core')['debouncedWatch']
   const dedupeAiSources: typeof import('./utils/aiAgentUi')['dedupeAiSources']
@@ -107,6 +115,7 @@ declare global {
   const formatComparisonCell: typeof import('./utils/aiComparison')['formatComparisonCell']
   const formatConfirmedCount: typeof import('./utils/aiComparison')['formatConfirmedCount']
   const formatDepartmentVisibilityDetails: typeof import('./utils/projectVisibility')['formatDepartmentVisibilityDetails']
+  const formatProjectVisibilitySummary: typeof import('./utils/projectVisibility')['formatProjectVisibilitySummary']
   const formatReferenceNumber: typeof import('./utils/referencePage')['formatReferenceNumber']
   const formatRelativeTime: typeof import('./utils/index')['formatRelativeTime']
   const formatReportCompletedMessage: typeof import('./utils/aiAnswerUx')['formatReportCompletedMessage']
@@ -128,6 +137,7 @@ declare global {
   const isForbiddenCompareDimensionKey: typeof import('./utils/aiComparison')['isForbiddenCompareDimensionKey']
   const isInProgressReportStatus: typeof import('./utils/aiReportTask')['isInProgressReportStatus']
   const isLegacyPublicVisibility: typeof import('./utils/projectVisibility')['isLegacyPublicVisibility']
+  const isOpaqueIdentifier: typeof import('./utils/customerDisplay')['isOpaqueIdentifier']
   const isProductSelection: typeof import('./utils/aiAgentUi')['isProductSelection']
   const isProxy: typeof import('vue')['isProxy']
   const isReactive: typeof import('vue')['isReactive']
@@ -162,6 +172,7 @@ declare global {
   const nextTick: typeof import('vue')['nextTick']
   const normalizeAiSource: typeof import('./utils/aiSource')['normalizeAiSource']
   const normalizeAiSources: typeof import('./utils/aiSource')['normalizeAiSources']
+  const normalizeConstructionCode: typeof import('./utils/selectionIntent')['normalizeConstructionCode']
   const normalizeReferencePages: typeof import('./utils/referencePage')['normalizeReferencePages']
   const onActivated: typeof import('vue')['onActivated']
   const onAddToFavorites: typeof import('@dcloudio/uni-app')['onAddToFavorites']
@@ -206,12 +217,16 @@ declare global {
   const onUpdated: typeof import('vue')['onUpdated']
   const optionMetaLines: typeof import('./utils/aiUserSelection')['optionMetaLines']
   const parseConfirmAction: typeof import('./utils/aiUserSelection')['parseConfirmAction']
+  const parseMaterialComparison: typeof import('./utils/materialComparison')['parseMaterialComparison']
   const parseNeedUserInput: typeof import('./utils/aiAgentUi')['parseNeedUserInput']
   const parseProductCards: typeof import('./utils/aiComparison')['parseProductCards']
   const parseProductComparison: typeof import('./utils/aiComparison')['parseProductComparison']
   const parseRedirectTarget: typeof import('./utils/authRedirect')['parseRedirectTarget']
   const parseReferenceCandidates: typeof import('./utils/aiSolution')['parseReferenceCandidates']
+  const parseSelectionIntent: typeof import('./utils/selectionIntent')['parseSelectionIntent']
   const parseSelectionOptions: typeof import('./utils/aiUserSelection')['parseSelectionOptions']
+  const parseSelectionReply: typeof import('./utils/selectionDialogue')['parseSelectionReply']
+  const parseSelectionTask: typeof import('./utils/selectionTask')['parseSelectionTask']
   const parseSolutionUpdate: typeof import('./utils/aiSolution')['parseSolutionUpdate']
   const parseStreamEvent: typeof import('./utils/aiStream')['parseStreamEvent']
   const parseThermalRows: typeof import('./utils/aiComparison')['parseThermalRows']
@@ -228,6 +243,8 @@ declare global {
   const profileApi: typeof import('./api/index')['profileApi']
   const projectApi: typeof import('./api/index')['projectApi']
   const projectListApiName: typeof import('./utils/projectVisibility')['projectListApiName']
+  const projectListEmptyTitle: typeof import('./utils/projectVisibility')['projectListEmptyTitle']
+  const projectListScopeOf: typeof import('./utils/projectVisibility')['projectListScopeOf']
   const projectVisibilityLabel: typeof import('./utils/projectVisibility')['projectVisibilityLabel']
   const projectVisibilityTone: typeof import('./utils/projectVisibility')['projectVisibilityTone']
   const provide: typeof import('vue')['provide']
@@ -238,6 +255,7 @@ declare global {
   const reactiveComputed: typeof import('@vueuse/core')['reactiveComputed']
   const reactiveOmit: typeof import('@vueuse/core')['reactiveOmit']
   const reactivePick: typeof import('@vueuse/core')['reactivePick']
+  const readKeyboardHeight: typeof import('./composables/useKeyboardVisibility')['readKeyboardHeight']
   const readPersistedAuthUserId: typeof import('./store/user-scoped-state')['readPersistedAuthUserId']
   const readReportListStatus: typeof import('./utils/aiReportTask')['readReportListStatus']
   const readableReferenceAnnotations: typeof import('./utils/referenceAnnotations')['readableReferenceAnnotations']
@@ -250,6 +268,7 @@ declare global {
   const refWithControl: typeof import('@vueuse/core')['refWithControl']
   const referenceAnswerContent: typeof import('./utils/aiReferenceAnswer')['referenceAnswerContent']
   const referenceAnswerPageContent: typeof import('./utils/aiReferenceAnswer')['referenceAnswerPageContent']
+  const referencePageCitation: typeof import('./utils/referencePage')['referencePageCitation']
   const referencePageHeading: typeof import('./utils/referencePage')['referencePageHeading']
   const referencePageImageTitle: typeof import('./utils/referencePage')['referencePageImageTitle']
   const referencePageInitialView: typeof import('./utils/referencePage')['referencePageInitialView']
@@ -260,8 +279,10 @@ declare global {
   const renderMarkdown: typeof import('./utils/markdown')['renderMarkdown']
   const reportAccessDenied: typeof import('./utils/aiReportTask')['reportAccessDenied']
   const reportApi: typeof import('./api/index')['reportApi']
+  const reportCompletedMessage: typeof import('./utils/aiReportTask')['reportCompletedMessage']
   const reportDetailPresentation: typeof import('./utils/aiReportTask')['reportDetailPresentation']
   const reportErrorMessage: typeof import('./utils/aiReportTask')['reportErrorMessage']
+  const reportKeyboardHeight: typeof import('./composables/useKeyboardVisibility')['reportKeyboardHeight']
   const reportTaskPresentation: typeof import('./utils/aiReportTask')['reportTaskPresentation']
   const reportTaskTitle: typeof import('./utils/aiReportTask')['reportTaskTitle']
   const reportTitleFromUnknown: typeof import('./utils/aiAgentUi')['reportTitleFromUnknown']
@@ -274,13 +295,19 @@ declare global {
   const resolveProjectListKind: typeof import('./utils/projectVisibility')['resolveProjectListKind']
   const resolveRef: typeof import('@vueuse/core')['resolveRef']
   const resolveReferenceTablePage: typeof import('./utils/referenceTable')['resolveReferenceTablePage']
+  const resolveSelectionCandidateIds: typeof import('./utils/selectionIntent')['resolveSelectionCandidateIds']
   const resolveUnref: typeof import('@vueuse/core')['resolveUnref']
   const restoreAssistantContent: typeof import('./utils/aiAnswerUx')['restoreAssistantContent']
   const restoreMessageReferences: typeof import('./utils/referencePage')['restoreMessageReferences']
   const sameProductCards: typeof import('./utils/aiAnswerUx')['sameProductCards']
   const sanitizeRedirect: typeof import('./utils/authRedirect')['sanitizeRedirect']
   const selectedProductNames: typeof import('./utils/aiComparison')['selectedProductNames']
+  const selectionDialoguePartName: typeof import('./utils/selectionDialogue')['selectionDialoguePartName']
+  const selectionKnownLine: typeof import('./utils/selectionDialogue')['selectionKnownLine']
+  const selectionPartLabel: typeof import('./utils/selectionTask')['selectionPartLabel']
+  const selectionQuestion: typeof import('./utils/selectionDialogue')['selectionQuestion']
   const selectionResumeAction: typeof import('./utils/aiUserSelection')['selectionResumeAction']
+  const selectionStepLabels: typeof import('./utils/selectionTask')['selectionStepLabels']
   const sessionStoresWechatCodes: typeof import('./utils/wechatPhoneLogin')['sessionStoresWechatCodes']
   const setActivePinia: typeof import('pinia')['setActivePinia']
   const setMapStoreSuffix: typeof import('pinia')['setMapStoreSuffix']
@@ -458,6 +485,7 @@ declare global {
   const usePagination: typeof import('alova/client')['usePagination']
   const useParallax: typeof import('@vueuse/core')['useParallax']
   const useParentElement: typeof import('@vueuse/core')['useParentElement']
+  const usePdfPages: typeof import('./composables/usePdfPages')['usePdfPages']
   const usePerformanceObserver: typeof import('@vueuse/core')['usePerformanceObserver']
   const usePermission: typeof import('@vueuse/core')['usePermission']
   const usePointer: typeof import('@vueuse/core')['usePointer']
@@ -488,6 +516,7 @@ declare global {
   const useScroll: typeof import('@vueuse/core')['useScroll']
   const useScrollLock: typeof import('@vueuse/core')['useScrollLock']
   const useSelectableDepartments: typeof import('./composables/useSelectableDepartments')['useSelectableDepartments']
+  const useSelectionTaskStore: typeof import('./store/selectionTask')['useSelectionTaskStore']
   const useSessionStorage: typeof import('@vueuse/core')['useSessionStorage']
   const useShare: typeof import('@vueuse/core')['useShare']
   const useSlots: typeof import('vue')['useSlots']
@@ -537,6 +566,9 @@ declare global {
   const useWindowFocus: typeof import('@vueuse/core')['useWindowFocus']
   const useWindowScroll: typeof import('@vueuse/core')['useWindowScroll']
   const useWindowSize: typeof import('@vueuse/core')['useWindowSize']
+  const visibilityFromSelection: typeof import('./utils/projectVisibility')['visibilityFromSelection']
+  const visibilityModeOf: typeof import('./utils/projectVisibility')['visibilityModeOf']
+  const visibilityScopeOf: typeof import('./utils/projectVisibility')['visibilityScopeOf']
   const visibleSolutionPool: typeof import('./utils/aiSolution')['visibleSolutionPool']
   const visionFailureMessage: typeof import('./utils/aiVision')['visionFailureMessage']
   const watch: typeof import('vue')['watch']
@@ -585,7 +617,6 @@ declare module 'vue' {
     readonly EPHEMERAL_WECHAT_CODE_FIELDS: UnwrapRef<typeof import('./utils/wechatPhoneLogin')['EPHEMERAL_WECHAT_CODE_FIELDS']>
     readonly EffectScope: UnwrapRef<typeof import('vue')['EffectScope']>
     readonly MEMORY_TYPE_LABELS: UnwrapRef<typeof import('./utils/aiAgentUi')['MEMORY_TYPE_LABELS']>
-    readonly NO_DEPARTMENT_HINT: UnwrapRef<typeof import('./utils/projectVisibility')['NO_DEPARTMENT_HINT']>
     readonly PASSWORD_NOT_SET_MESSAGE: UnwrapRef<typeof import('./utils/wechatPhoneLogin')['PASSWORD_NOT_SET_MESSAGE']>
     readonly PROJECT_WRITE_VISIBILITIES: UnwrapRef<typeof import('./utils/projectVisibility')['PROJECT_WRITE_VISIBILITIES']>
     readonly REPORT_COMPLETED_MESSAGE: UnwrapRef<typeof import('./utils/aiReportTask')['REPORT_COMPLETED_MESSAGE']>
@@ -622,6 +653,7 @@ declare module 'vue' {
     readonly canConfirmSelection: UnwrapRef<typeof import('./utils/aiUserSelection')['canConfirmSelection']>
     readonly canOpenOriginal: UnwrapRef<typeof import('./utils/aiSource')['canOpenOriginal']>
     readonly canSelectDepartmentVisibility: UnwrapRef<typeof import('./utils/projectVisibility')['canSelectDepartmentVisibility']>
+    readonly candidateConstructions: UnwrapRef<typeof import('./utils/candidateConstructions')['candidateConstructions']>
     readonly clearLoginRedirect: UnwrapRef<typeof import('./utils/authRedirect')['clearLoginRedirect']>
     readonly clearQuickPromptCache: UnwrapRef<typeof import('./composables/useQuickPrompts')['clearQuickPromptCache']>
     readonly compactQuery: UnwrapRef<typeof import('./utils/aiSource')['compactQuery']>
@@ -651,7 +683,15 @@ declare module 'vue' {
     readonly createTemplatePromise: UnwrapRef<typeof import('@vueuse/core')['createTemplatePromise']>
     readonly createUnrefFn: UnwrapRef<typeof import('@vueuse/core')['createUnrefFn']>
     readonly createdReportTask: UnwrapRef<typeof import('./utils/aiReportTask')['createdReportTask']>
+    readonly currentSelectionAsk: UnwrapRef<typeof import('./utils/selectionDialogue')['currentSelectionAsk']>
     readonly customRef: UnwrapRef<typeof import('vue')['customRef']>
+    readonly customerCandidateName: UnwrapRef<typeof import('./utils/customerDisplay')['customerCandidateName']>
+    readonly customerConditionLabel: UnwrapRef<typeof import('./utils/customerDisplay')['customerConditionLabel']>
+    readonly customerDateTime: UnwrapRef<typeof import('./utils/customerDisplay')['customerDateTime']>
+    readonly customerEntityText: UnwrapRef<typeof import('./utils/customerDisplay')['customerEntityText']>
+    readonly customerName: UnwrapRef<typeof import('./utils/customerDisplay')['customerName']>
+    readonly customerPageWarnings: UnwrapRef<typeof import('./utils/referenceAnnotations')['customerPageWarnings']>
+    readonly customerText: UnwrapRef<typeof import('./utils/customerDisplay')['customerText']>
     readonly debouncedRef: UnwrapRef<typeof import('@vueuse/core')['debouncedRef']>
     readonly debouncedWatch: UnwrapRef<typeof import('@vueuse/core')['debouncedWatch']>
     readonly dedupeAiSources: UnwrapRef<typeof import('./utils/aiAgentUi')['dedupeAiSources']>
@@ -672,6 +712,7 @@ declare module 'vue' {
     readonly formatComparisonCell: UnwrapRef<typeof import('./utils/aiComparison')['formatComparisonCell']>
     readonly formatConfirmedCount: UnwrapRef<typeof import('./utils/aiComparison')['formatConfirmedCount']>
     readonly formatDepartmentVisibilityDetails: UnwrapRef<typeof import('./utils/projectVisibility')['formatDepartmentVisibilityDetails']>
+    readonly formatProjectVisibilitySummary: UnwrapRef<typeof import('./utils/projectVisibility')['formatProjectVisibilitySummary']>
     readonly formatReferenceNumber: UnwrapRef<typeof import('./utils/referencePage')['formatReferenceNumber']>
     readonly formatRelativeTime: UnwrapRef<typeof import('./utils/index')['formatRelativeTime']>
     readonly formatReportCompletedMessage: UnwrapRef<typeof import('./utils/aiAnswerUx')['formatReportCompletedMessage']>
@@ -693,6 +734,7 @@ declare module 'vue' {
     readonly isForbiddenCompareDimensionKey: UnwrapRef<typeof import('./utils/aiComparison')['isForbiddenCompareDimensionKey']>
     readonly isInProgressReportStatus: UnwrapRef<typeof import('./utils/aiReportTask')['isInProgressReportStatus']>
     readonly isLegacyPublicVisibility: UnwrapRef<typeof import('./utils/projectVisibility')['isLegacyPublicVisibility']>
+    readonly isOpaqueIdentifier: UnwrapRef<typeof import('./utils/customerDisplay')['isOpaqueIdentifier']>
     readonly isProductSelection: UnwrapRef<typeof import('./utils/aiAgentUi')['isProductSelection']>
     readonly isProxy: UnwrapRef<typeof import('vue')['isProxy']>
     readonly isReactive: UnwrapRef<typeof import('vue')['isReactive']>
@@ -727,6 +769,7 @@ declare module 'vue' {
     readonly nextTick: UnwrapRef<typeof import('vue')['nextTick']>
     readonly normalizeAiSource: UnwrapRef<typeof import('./utils/aiSource')['normalizeAiSource']>
     readonly normalizeAiSources: UnwrapRef<typeof import('./utils/aiSource')['normalizeAiSources']>
+    readonly normalizeConstructionCode: UnwrapRef<typeof import('./utils/selectionIntent')['normalizeConstructionCode']>
     readonly normalizeReferencePages: UnwrapRef<typeof import('./utils/referencePage')['normalizeReferencePages']>
     readonly onActivated: UnwrapRef<typeof import('vue')['onActivated']>
     readonly onAddToFavorites: UnwrapRef<typeof import('@dcloudio/uni-app')['onAddToFavorites']>
@@ -771,12 +814,16 @@ declare module 'vue' {
     readonly onUpdated: UnwrapRef<typeof import('vue')['onUpdated']>
     readonly optionMetaLines: UnwrapRef<typeof import('./utils/aiUserSelection')['optionMetaLines']>
     readonly parseConfirmAction: UnwrapRef<typeof import('./utils/aiUserSelection')['parseConfirmAction']>
+    readonly parseMaterialComparison: UnwrapRef<typeof import('./utils/materialComparison')['parseMaterialComparison']>
     readonly parseNeedUserInput: UnwrapRef<typeof import('./utils/aiAgentUi')['parseNeedUserInput']>
     readonly parseProductCards: UnwrapRef<typeof import('./utils/aiComparison')['parseProductCards']>
     readonly parseProductComparison: UnwrapRef<typeof import('./utils/aiComparison')['parseProductComparison']>
     readonly parseRedirectTarget: UnwrapRef<typeof import('./utils/authRedirect')['parseRedirectTarget']>
     readonly parseReferenceCandidates: UnwrapRef<typeof import('./utils/aiSolution')['parseReferenceCandidates']>
+    readonly parseSelectionIntent: UnwrapRef<typeof import('./utils/selectionIntent')['parseSelectionIntent']>
     readonly parseSelectionOptions: UnwrapRef<typeof import('./utils/aiUserSelection')['parseSelectionOptions']>
+    readonly parseSelectionReply: UnwrapRef<typeof import('./utils/selectionDialogue')['parseSelectionReply']>
+    readonly parseSelectionTask: UnwrapRef<typeof import('./utils/selectionTask')['parseSelectionTask']>
     readonly parseSolutionUpdate: UnwrapRef<typeof import('./utils/aiSolution')['parseSolutionUpdate']>
     readonly parseStreamEvent: UnwrapRef<typeof import('./utils/aiStream')['parseStreamEvent']>
     readonly parseThermalRows: UnwrapRef<typeof import('./utils/aiComparison')['parseThermalRows']>
@@ -793,6 +840,8 @@ declare module 'vue' {
     readonly profileApi: UnwrapRef<typeof import('./api/index')['profileApi']>
     readonly projectApi: UnwrapRef<typeof import('./api/index')['projectApi']>
     readonly projectListApiName: UnwrapRef<typeof import('./utils/projectVisibility')['projectListApiName']>
+    readonly projectListEmptyTitle: UnwrapRef<typeof import('./utils/projectVisibility')['projectListEmptyTitle']>
+    readonly projectListScopeOf: UnwrapRef<typeof import('./utils/projectVisibility')['projectListScopeOf']>
     readonly projectVisibilityLabel: UnwrapRef<typeof import('./utils/projectVisibility')['projectVisibilityLabel']>
     readonly projectVisibilityTone: UnwrapRef<typeof import('./utils/projectVisibility')['projectVisibilityTone']>
     readonly provide: UnwrapRef<typeof import('vue')['provide']>
@@ -803,6 +852,7 @@ declare module 'vue' {
     readonly reactiveComputed: UnwrapRef<typeof import('@vueuse/core')['reactiveComputed']>
     readonly reactiveOmit: UnwrapRef<typeof import('@vueuse/core')['reactiveOmit']>
     readonly reactivePick: UnwrapRef<typeof import('@vueuse/core')['reactivePick']>
+    readonly readKeyboardHeight: UnwrapRef<typeof import('./composables/useKeyboardVisibility')['readKeyboardHeight']>
     readonly readPersistedAuthUserId: UnwrapRef<typeof import('./store/user-scoped-state')['readPersistedAuthUserId']>
     readonly readReportListStatus: UnwrapRef<typeof import('./utils/aiReportTask')['readReportListStatus']>
     readonly readableReferenceAnnotations: UnwrapRef<typeof import('./utils/referenceAnnotations')['readableReferenceAnnotations']>
@@ -815,6 +865,7 @@ declare module 'vue' {
     readonly refWithControl: UnwrapRef<typeof import('@vueuse/core')['refWithControl']>
     readonly referenceAnswerContent: UnwrapRef<typeof import('./utils/aiReferenceAnswer')['referenceAnswerContent']>
     readonly referenceAnswerPageContent: UnwrapRef<typeof import('./utils/aiReferenceAnswer')['referenceAnswerPageContent']>
+    readonly referencePageCitation: UnwrapRef<typeof import('./utils/referencePage')['referencePageCitation']>
     readonly referencePageHeading: UnwrapRef<typeof import('./utils/referencePage')['referencePageHeading']>
     readonly referencePageImageTitle: UnwrapRef<typeof import('./utils/referencePage')['referencePageImageTitle']>
     readonly referencePageInitialView: UnwrapRef<typeof import('./utils/referencePage')['referencePageInitialView']>
@@ -825,8 +876,10 @@ declare module 'vue' {
     readonly renderMarkdown: UnwrapRef<typeof import('./utils/markdown')['renderMarkdown']>
     readonly reportAccessDenied: UnwrapRef<typeof import('./utils/aiReportTask')['reportAccessDenied']>
     readonly reportApi: UnwrapRef<typeof import('./api/index')['reportApi']>
+    readonly reportCompletedMessage: UnwrapRef<typeof import('./utils/aiReportTask')['reportCompletedMessage']>
     readonly reportDetailPresentation: UnwrapRef<typeof import('./utils/aiReportTask')['reportDetailPresentation']>
     readonly reportErrorMessage: UnwrapRef<typeof import('./utils/aiReportTask')['reportErrorMessage']>
+    readonly reportKeyboardHeight: UnwrapRef<typeof import('./composables/useKeyboardVisibility')['reportKeyboardHeight']>
     readonly reportTaskPresentation: UnwrapRef<typeof import('./utils/aiReportTask')['reportTaskPresentation']>
     readonly reportTaskTitle: UnwrapRef<typeof import('./utils/aiReportTask')['reportTaskTitle']>
     readonly reportTitleFromUnknown: UnwrapRef<typeof import('./utils/aiAgentUi')['reportTitleFromUnknown']>
@@ -839,13 +892,19 @@ declare module 'vue' {
     readonly resolveProjectListKind: UnwrapRef<typeof import('./utils/projectVisibility')['resolveProjectListKind']>
     readonly resolveRef: UnwrapRef<typeof import('@vueuse/core')['resolveRef']>
     readonly resolveReferenceTablePage: UnwrapRef<typeof import('./utils/referenceTable')['resolveReferenceTablePage']>
+    readonly resolveSelectionCandidateIds: UnwrapRef<typeof import('./utils/selectionIntent')['resolveSelectionCandidateIds']>
     readonly resolveUnref: UnwrapRef<typeof import('@vueuse/core')['resolveUnref']>
     readonly restoreAssistantContent: UnwrapRef<typeof import('./utils/aiAnswerUx')['restoreAssistantContent']>
     readonly restoreMessageReferences: UnwrapRef<typeof import('./utils/referencePage')['restoreMessageReferences']>
     readonly sameProductCards: UnwrapRef<typeof import('./utils/aiAnswerUx')['sameProductCards']>
     readonly sanitizeRedirect: UnwrapRef<typeof import('./utils/authRedirect')['sanitizeRedirect']>
     readonly selectedProductNames: UnwrapRef<typeof import('./utils/aiComparison')['selectedProductNames']>
+    readonly selectionDialoguePartName: UnwrapRef<typeof import('./utils/selectionDialogue')['selectionDialoguePartName']>
+    readonly selectionKnownLine: UnwrapRef<typeof import('./utils/selectionDialogue')['selectionKnownLine']>
+    readonly selectionPartLabel: UnwrapRef<typeof import('./utils/selectionTask')['selectionPartLabel']>
+    readonly selectionQuestion: UnwrapRef<typeof import('./utils/selectionDialogue')['selectionQuestion']>
     readonly selectionResumeAction: UnwrapRef<typeof import('./utils/aiUserSelection')['selectionResumeAction']>
+    readonly selectionStepLabels: UnwrapRef<typeof import('./utils/selectionTask')['selectionStepLabels']>
     readonly sessionStoresWechatCodes: UnwrapRef<typeof import('./utils/wechatPhoneLogin')['sessionStoresWechatCodes']>
     readonly setActivePinia: UnwrapRef<typeof import('pinia')['setActivePinia']>
     readonly setMapStoreSuffix: UnwrapRef<typeof import('pinia')['setMapStoreSuffix']>
@@ -1023,6 +1082,7 @@ declare module 'vue' {
     readonly usePagination: UnwrapRef<typeof import('alova/client')['usePagination']>
     readonly useParallax: UnwrapRef<typeof import('@vueuse/core')['useParallax']>
     readonly useParentElement: UnwrapRef<typeof import('@vueuse/core')['useParentElement']>
+    readonly usePdfPages: UnwrapRef<typeof import('./composables/usePdfPages')['usePdfPages']>
     readonly usePerformanceObserver: UnwrapRef<typeof import('@vueuse/core')['usePerformanceObserver']>
     readonly usePermission: UnwrapRef<typeof import('@vueuse/core')['usePermission']>
     readonly usePointer: UnwrapRef<typeof import('@vueuse/core')['usePointer']>
@@ -1041,7 +1101,6 @@ declare module 'vue' {
     readonly useReferencePageImage: UnwrapRef<typeof import('./composables/useReferencePageImage')['useReferencePageImage']>
     readonly useReferencePageResource: UnwrapRef<typeof import('./composables/useReferencePageResource')['useReferencePageResource']>
     readonly useReportDetail: UnwrapRef<typeof import('./composables/useReportDetail')['useReportDetail']>
-    readonly useReportPdfPages: UnwrapRef<typeof import('./composables/useReportPdfPages')['useReportPdfPages']>
     readonly useReportTypeStore: UnwrapRef<typeof import('./store/reportTypes')['useReportTypeStore']>
     readonly useRequest: UnwrapRef<typeof import('alova/client')['useRequest']>
     readonly useResizeObserver: UnwrapRef<typeof import('@vueuse/core')['useResizeObserver']>
@@ -1053,6 +1112,7 @@ declare module 'vue' {
     readonly useScroll: UnwrapRef<typeof import('@vueuse/core')['useScroll']>
     readonly useScrollLock: UnwrapRef<typeof import('@vueuse/core')['useScrollLock']>
     readonly useSelectableDepartments: UnwrapRef<typeof import('./composables/useSelectableDepartments')['useSelectableDepartments']>
+    readonly useSelectionTaskStore: UnwrapRef<typeof import('./store/selectionTask')['useSelectionTaskStore']>
     readonly useSessionStorage: UnwrapRef<typeof import('@vueuse/core')['useSessionStorage']>
     readonly useShare: UnwrapRef<typeof import('@vueuse/core')['useShare']>
     readonly useSlots: UnwrapRef<typeof import('vue')['useSlots']>
@@ -1102,6 +1162,9 @@ declare module 'vue' {
     readonly useWindowFocus: UnwrapRef<typeof import('@vueuse/core')['useWindowFocus']>
     readonly useWindowScroll: UnwrapRef<typeof import('@vueuse/core')['useWindowScroll']>
     readonly useWindowSize: UnwrapRef<typeof import('@vueuse/core')['useWindowSize']>
+    readonly visibilityFromSelection: UnwrapRef<typeof import('./utils/projectVisibility')['visibilityFromSelection']>
+    readonly visibilityModeOf: UnwrapRef<typeof import('./utils/projectVisibility')['visibilityModeOf']>
+    readonly visibilityScopeOf: UnwrapRef<typeof import('./utils/projectVisibility')['visibilityScopeOf']>
     readonly visibleSolutionPool: UnwrapRef<typeof import('./utils/aiSolution')['visibleSolutionPool']>
     readonly visionFailureMessage: UnwrapRef<typeof import('./utils/aiVision')['visionFailureMessage']>
     readonly watch: UnwrapRef<typeof import('vue')['watch']>

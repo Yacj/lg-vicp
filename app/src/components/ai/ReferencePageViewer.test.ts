@@ -6,6 +6,7 @@ import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { complexAtlasFixture } from '../../test/fixtures/complexAtlas'
 import { referenceFixture } from '../../test/fixtures/referencePage'
+import { referencePageCitation } from '../../utils/referencePage'
 import AiAnswerReferencePage from './AiAnswerReferencePage.vue'
 import AiReferenceAnswer from './AiReferenceAnswer.vue'
 import AiThermalSolutionCard from './AiThermalSolutionCard.vue'
@@ -65,7 +66,7 @@ test('方案卡默认只强调厚度和 K，来源是引用区域，双 R 可展
 test('默认同页一张完整表格，公共层和所有厚度保留，命中四字段突出且原图互斥', async () => {
   const page = referenceFixture()
   const html = await render(ReferencePageViewer, { page })
-  for (const text of ['A1-3', 'A1-4', '保温板', '0.005', '1.25', '2.880', '3.297', '0.303', '砂浆', '>15<', '>20<', '>25<', '原页备注', '查看原始页面', '全屏看表格', '部分表头尚未与原页核对']) assert.ok(html.includes(text), text)
+  for (const text of ['A1-3', 'A1-4', '保温板', '0.005', '1.25', '2.880', '3.297', '0.303', '砂浆', '>15<', '>20<', '>25<', '原页备注', '查看原始页面', '全屏看表格', '资料没有提供完整、一致的表头']) assert.ok(html.includes(text), text)
   assert.ok(!html.includes('R₀'))
   assert.ok(html.includes('reference-construction-0-option-1'))
   assert.equal((html.match(/class="thermal-table__header"/g) || []).length, 1)
@@ -109,7 +110,7 @@ test('单列原表热阻为主锚点时仍定位并高亮该格；其他资料�
   assert.equal((html.match(/class="thermal-table__field--hit"/g) || []).length, 1)
   const other = await render(ThermalPageTable, { constructions: referenceFixture().renderModel!.constructions, matches: [] })
   assert.ok(other.includes('档位热阻'))
-  assert.ok(other.includes('部分表头尚未与原页核对'))
+  assert.ok(other.includes('资料没有提供完整、一致的表头'))
 })
 
 test('历史表格的识别字段说明不出现在对话或参考页，也不触发虚假告警', async () => {
@@ -146,12 +147,48 @@ test('原页业务备注和具体缺失提示保留，缺省备注可正常展�
   model.warnings = ['50mm档总热阻不清晰，请核对原图。']
   model.constructions[0]!.options[1]!.warnings = ['传热系数不清晰，请核对原图。']
   const html = await render(ReferencePageViewer, { page, inline: true })
-  for (const text of [...model.paragraphs, ...model.notes, ...model.constructions[0]!.notes, ...model.warnings, '需核对']) assert.ok(html.includes(text), text)
+  for (const text of [...model.paragraphs, ...model.notes, ...model.constructions[0]!.notes, ...model.warnings, '传热系数不清晰，请核对原图。', '资料说明']) assert.ok(html.includes(text), text)
+  assert.ok(!html.includes('需核对'))
   assert.ok(!html.includes('识别参数可能存在异常'))
   delete model.paragraphs
   delete model.notes
   delete model.warnings
   assert.ok((await render(ReferencePageViewer, { page })).includes('thermal-table__header'))
+})
+test('来源页码缺失与未确认不混作印刷页码，卡片和原图说明清楚且不修改来源', async () => {
+  assert.equal(referencePageCitation({ pageLabel: '26', pageLabelVerified: true }), '印刷页码 26')
+  assert.equal(referencePageCitation({ pageLabel: '5', pageLabelSource: 'FALLBACK' }), '印刷页码暂无法确定，可查看原页')
+  for (const pageLabel of [null, '5']) {
+    const page = referenceFixture()
+    page.page.pageLabel = pageLabel
+    page.page.pageLabelVerified = false
+    const before = JSON.stringify(page)
+    for (const html of [await render(AiAnswerReferencePage, { page, anchorPrefix: 'citation' }), await render(ReferencePageViewer, { page, initialView: '原始页面' })]) {
+      assert.ok(html.includes('印刷页码暂无法确定，可查看原页'))
+      assert.ok(!html.includes('待核'))
+      assert.ok(!html.includes('印刷页码 5'))
+      assert.ok(!html.includes('坐标证据'))
+    }
+    assert.equal(JSON.stringify(page), before)
+  }
+  assert.equal(referencePageCitation(undefined), '未提供印刷页码，可查看原页')
+})
+test('档位和构造的具体问题在卡片、全屏表外展示，缺值和身份不变', async () => {
+  const page = referenceFixture(), group = page.renderModel!.constructions[0]!
+  group.warnings = ['原表没有说明该构造的防水等级。']
+  group.options[1]!.warnings = ['该档传热系数模糊，请查看原图。']
+  group.options[1]!.kValue = null
+  page.renderModel!.warnings = ['原表标为190mm，尚无修订资料，请先作资料参考。', 'layers原始字段说明不属于原表正文']
+  const before = JSON.stringify(page)
+  for (const viewportHeight of [undefined, 520]) {
+    const html = await render(ThermalPageTable, { constructions: page.renderModel!.constructions, matches: page.matches, viewportHeight, pageNotes: page.renderModel!.warnings })
+    for (const text of ['原表没有说明该构造的防水等级。', '该档传热系数模糊，请查看原图。', '资料说明', '—']) assert.ok(html.includes(text), text)
+    assert.ok(html.indexOf('该档传热系数模糊') < html.indexOf('thermal-table__header'))
+    assert.ok(html.includes(page.renderModel!.warnings[0]!))
+    assert.ok(!html.includes(page.renderModel!.warnings[1]!))
+    for (const removed of ['需核对', '来源区域尚未核对', '语义待核', '源文待核']) assert.ok(!html.includes(removed), removed)
+  }
+  assert.equal(JSON.stringify(page), before)
 })
 test('无 renderModel 老消息默认完整 contain 原图及全屏入口，图片错误可重试', async () => {
   const page: AiReferencePage = { ...referenceFixture(), renderModel: null, matches: [] }

@@ -5,12 +5,14 @@ import type { LocalMessage } from '@/store/assistant'
 import { fileApi } from '@/api/modules/files'
 import AiAgentStatus from '@/components/ai/AiAgentStatus.vue'
 import AiComparisonCard from '@/components/ai/AiComparisonCard.vue'
+import AiMaterialComparisonCard from '@/components/ai/AiMaterialComparisonCard.vue'
 import AiKnowledgeCompare from '@/components/ai/AiKnowledgeCompare.vue'
 import AiProductCard from '@/components/ai/AiProductCard.vue'
 import AiReferenceAnswer from '@/components/ai/AiReferenceAnswer.vue'
 import AiSourceCard from '@/components/ai/AiSourceCard.vue'
 import { CHAT_IMAGE_ONLY_CONTENT, VISION_FAILURE_MESSAGE } from '@/constants/chatImage'
 import MpHtml from '@/uni_modules/mp-html/components/mp-html/mp-html.vue'
+import { useSelectionTaskStore } from '@/store/selectionTask'
 import { isSourceInquiry, previousUserText, splitAnswerLayers } from '@/utils/aiAnswerUx'
 import { markdownTagStyle, markdownToPlainText, renderMarkdown } from '@/utils/markdown'
 
@@ -24,6 +26,9 @@ const props = defineProps<{
   selectedIds?: string[]
 }>()
 
+/** 重新生成开关：等每条消息都带 selectionSnapshot 后再打开 */
+const REGENERATE_ENABLED = false
+
 const emit = defineEmits<{
   regenerate: [messageId: string]
   resend: [messageId: string]
@@ -36,6 +41,31 @@ const emit = defineEmits<{
 }>()
 
 const { info: toastInfo } = useGlobalToast()
+const selectionTask = useSelectionTaskStore()
+/**
+ * 推荐语的城市必须按「这条回答生成时的条件」来。
+ * 以前读的是全局选型状态，切换会话时它可能还停在上一个项目，
+ * 于是出现「系统说芜湖，推荐却写成另一个城市」。
+ */
+function recommendationLeadFor(message: LocalMessage) {
+  const snapshot = message.selectionSnapshot
+  const task = selectionTask.task
+  // 没有快照的历史消息：只有「当前选型状态确实属于这条消息所在会话」时才敢用，否则宁可只说系统不说城市
+  const sameConversation = Boolean(task && message.conversationId && task.conversationId === message.conversationId)
+  const city = snapshot
+    ? (snapshot.regionName ?? '')
+    : (sameConversation && task!.regionResolution === 'RESOLVED' ? task!.regionName ?? '' : '')
+  const hasSystem = snapshot
+    ? (snapshot.systemNames?.length ?? 0) > 0
+    : Boolean(sameConversation && task?.parts.some(part => part.systemScope.length > 0))
+  if (city && hasSystem)
+    return `按你前面提供的${city}和系统，有下面这些推荐。`
+  if (city)
+    return `按你前面提供的${city}，有下面这些推荐。`
+  if (hasSystem)
+    return '按你前面选定的系统，有下面这些推荐。'
+  return ''
+}
 
 /** AI 消息渲染缓存：messageId → html（流式消息除外，完成态只解析一次） */
 const htmlCache = reactive<Record<string, string>>({})
@@ -44,7 +74,20 @@ const streamingHtml = ref('')
 const streamingReferenceText = ref('')
 let streamingTimer: ReturnType<typeof setTimeout> | null = null
 
-const visibleMessages = computed(() => props.messages.filter(item => item.role !== 'SYSTEM'))
+/**
+ * 同一毫秒内用户消息和助手回复的时间戳完全相同，后端按 createdAt 排序时顺序不确定，
+ * 会出现「回复排在自己对应的问题前面」。这里补一个稳定次序：时刻相同则用户在前。
+ */
+const visibleMessages = computed(() => props.messages
+  .filter(item => item.role !== 'SYSTEM')
+  .slice()
+  .sort((a, b) => {
+    const timeA = new Date(a.createdAt).getTime()
+    const timeB = new Date(b.createdAt).getTime()
+    if (timeA !== timeB) return timeA - timeB
+    if (a.role === b.role) return 0
+    return a.role === 'USER' ? -1 : 1
+  }))
 const expandedDetails = reactive<Record<string, boolean>>({})
 
 const streamingContent = computed(() => {
@@ -111,10 +154,8 @@ function messageLayers(message: LocalMessage) {
   if (props.isStreaming && message.id === props.streamingMessageId) {
     return { summary: message.content, details: '', collapsible: false }
   }
-  const index = visibleMessages.value.findIndex(item => item.id === message.id)
-  return splitAnswerLayers(message.content || '', {
-    forceExpand: isSourceInquiry(previousUserText(visibleMessages.value, index)),
-  })
+  // 客户不需要折叠：长回答直接整段显示，不再出现「查看详细说明」
+  return splitAnswerLayers(message.content || '', { forceExpand: true })
 }
 
 function expandDetails(messageId: string) {
@@ -122,7 +163,7 @@ function expandDetails(messageId: string) {
 }
 
 function hasStructuredContent(message: LocalMessage) {
-  return Boolean(message.comparison || message.products?.length || message.referencePages?.length)
+  return Boolean(message.comparison || message.materialComparison || message.products?.length || message.referencePages?.length)
 }
 
 /** 思考中且尚无正文时不渲染空气泡，只保留下方「正在思考」 */
@@ -323,9 +364,14 @@ function openMessageSource(message: LocalMessage, source: AiSourceRef) {
               :comparison="message.comparison"
               :explanation="message.content"
             />
+            <AiMaterialComparisonCard
+              v-if="message.materialComparison"
+              :comparison="message.materialComparison"
+            />
             <AiReferenceAnswer
-              v-else-if="message.referencePages?.length"
+              v-if="message.referencePages?.length"
               :answer="isStreaming && message.id === streamingMessageId ? streamingReferenceText : message.content"
+              :lead="recommendationLeadFor(message)"
               :pages="message.referencePages"
               @open="(page, match) => emit('openReference', page, message.id, match)"
               @open-table="(page, match, enabled) => emit('openTable', page, message.id, match, enabled)"
@@ -388,7 +434,8 @@ function openMessageSource(message: LocalMessage, source: AiSourceRef) {
             v-if="!selectionMode && (message.status === 'COMPLETED' || message.status === 'STOPPED')"
             class="app-muted mt-1 flex items-center"
           >
-            <view class="ai-action" @click="emit('regenerate', message.id)">
+            <!-- 重新生成暂时关闭：历史消息没有当轮条件快照，回退不可靠，先不对外提供 -->
+            <view v-if="REGENERATE_ENABLED" class="ai-action" @click="emit('regenerate', message.id)">
               <wd-icon name="refresh" size="32rpx" />
             </view>
             <view class="ai-action" @click="copyMessage(message)">

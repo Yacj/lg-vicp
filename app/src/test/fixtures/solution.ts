@@ -1,7 +1,7 @@
 import type { SolutionCandidateCard, SolutionSnapshotDto, SolutionStateDto } from '@/api/solution-types'
 
 export function solutionCandidate(id: string, position: number | null, overrides: Partial<SolutionCandidateCard> = {}): SolutionCandidateCard {
-  return { candidateId: id, sourceType: 'REFERENCE', title: `构造${id}`, position, status: 'AVAILABLE', selected: false, final: false, conflict: false, conflictMessages: [], constructionCode: `构造${id}`, systemName: 'I型 VICP 薄抹灰', thicknessMm: 18, productThermalResistance: 2.880, totalThermalResistance: 3.297, kValue: 0.303, sourceDocumentId: 'document', sourcePageId: 'page', sourcePageLabel: '22', optionId: `${id}-18`, ...overrides }
+  return { candidateId: id, sourceType: 'REFERENCE', referenceKind: 'KNOWLEDGE_PAGE', title: `构造${id}`, position, status: 'AVAILABLE', selected: false, final: false, conflict: false, conflictMessages: [], constructionCode: `构造${id}`, systemName: 'I型 VICP 薄抹灰', thicknessMm: 18, productThermalResistance: 2.880, totalThermalResistance: 3.297, kValue: 0.303, sourceDocumentId: 'document', sourcePageId: 'page', sourcePageLabel: '22', optionId: `${id}-18`, ...overrides }
 }
 
 export function solutionFixture(overrides: Partial<SolutionStateDto> = {}): SolutionStateDto {

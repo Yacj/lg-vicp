@@ -9,6 +9,8 @@ export const HISTORICAL_REPORT_TYPE_LABELS: Record<string, string> = {
   project_brief: '项目方案简报',
   material_compare: '材料对比报告',
   ai_conversation: 'AI对话整理报告',
+  reference_scheme: '参考方案报告',
+  vicp_selection: '智能选型综合报告',
 }
 
 /**

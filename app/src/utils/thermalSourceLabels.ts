@@ -59,7 +59,7 @@ export function sourceHeaderNotice(constructions: KnowledgeRenderConstruction[])
     const first = constructions[0] && displayColumns(constructions[0])?.find(column => column.fieldKey === field)
     return columns?.length === 1 && columns[0]?.label === first?.label && columns[0]?.symbol === first?.symbol && columns[0]?.unit === first?.unit && columns[0]?.scope === first?.scope
   }))
-  return constructions.length && (!complete || !thermalGroupHeader(constructions)) ? '部分表头尚未与原页核对，当前按字段名称展示，请结合原始页面查看。' : ''
+  return constructions.length && (!complete || !thermalGroupHeader(constructions)) ? '这份资料没有提供完整、一致的表头，以下按参数名称列出；原表名称和含义请查看原页。' : ''
 }
 
 export function constructionLabel(construction: KnowledgeRenderConstruction): string {
@@ -67,5 +67,5 @@ export function constructionLabel(construction: KnowledgeRenderConstruction): st
 }
 
 export function constructionAttributes(construction: KnowledgeRenderConstruction): string[] {
-  return [construction.specClass ? `${construction.specClass} 型 VICP` : null, construction.applicationPart === 'EXTERNAL_WALL' ? '外墙' : construction.applicationPart === 'ROOF' ? '屋面' : null, construction.roofForm === 'SLOPED' ? '坡屋面' : construction.roofForm === 'FLAT' ? '平屋面' : null, construction.placement === 'UPRIGHT' ? '正置' : construction.placement === 'INVERTED' ? '倒置' : null, construction.waterproofGrade ? `防水等级：${construction.waterproofGrade}` : construction.applicationPart === 'ROOF' ? '防水等级待核对' : null, construction.baseMaterial ? `${construction.baseMaterial}${construction.baseThicknessMm != null ? ` ${construction.baseThicknessMm}mm` : '（厚度待核）'}` : null].filter((value): value is string => !!value)
+  return [construction.specClass ? `${construction.specClass} 型 VICP` : null, construction.applicationPart === 'EXTERNAL_WALL' ? '外墙' : construction.applicationPart === 'ROOF' ? '屋面' : null, construction.roofForm === 'SLOPED' ? '坡屋面' : construction.roofForm === 'FLAT' ? '平屋面' : null, construction.placement === 'UPRIGHT' ? '正置' : construction.placement === 'INVERTED' ? '倒置' : null, construction.waterproofGrade ? `防水等级：${construction.waterproofGrade}` : construction.applicationPart === 'ROOF' ? '资料未注明防水等级' : null, construction.baseMaterial ? `${construction.baseMaterial}${construction.baseThicknessMm != null ? ` ${construction.baseThicknessMm}mm` : '（资料未注明厚度）'}` : null].filter((value): value is string => !!value)
 }

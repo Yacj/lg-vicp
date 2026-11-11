@@ -87,21 +87,20 @@ function open() {
 
 <template>
   <view v-if="choices.length >= 2">
-    <wd-button size="small" variant="text" @click="open">
-      只读比较（不产生候选）
-    </wd-button>
+    <!-- <wd-button size="small" variant="text" @click="open" custom-class="!p-0">
+      产品比较（不产生候选）
+    </wd-button> -->
     <wd-popup v-model="visible" position="bottom" :z-index="2100" :close-on-click-modal="true" custom-class="ai-knowledge-compare">
       <view class="px-4 pb-6 pt-4">
         <view class="mb-2 flex items-center justify-between">
           <text class="text-3 font-600">
-            只读比较
+            产品比较
           </text>
           <wd-icon name="close" size="32rpx" color="var(--app-text-tertiary)" @click="visible = false" />
         </view>
-        <text class="app-muted text-2.5">
+        <!-- <text class="app-muted text-2.5">
           仅比较已确认、已发布、你有权访问的图集档位；不会生成正式候选，不能据此确认方案或出报告。
-        </text>
-
+        </text> -->
         <view v-if="!result" class="mt-3 max-h-60 overflow-auto">
           <view
             v-for="item in choices" :key="item.key"
@@ -109,7 +108,7 @@ function open() {
             :class="selected.includes(item.key) ? 'bg-[var(--app-primary-soft)]' : 'bg-[var(--app-surface-2)]'"
             @click="toggle(item.key)"
           >
-            <wd-icon :name="selected.includes(item.key) ? 'check-circle-filled' : 'circle'" size="32rpx" :color="selected.includes(item.key) ? 'var(--app-primary)' : 'var(--app-text-tertiary)'" />
+            <wd-icon :name="selected.includes(item.key) ? 'check-circle-fill' : 'check-circle'" size="32rpx" :color="selected.includes(item.key) ? 'var(--app-primary)' : 'var(--app-text-tertiary)'" />
             <text class="ml-2 text-2.5">
               {{ item.label }}
             </text>

@@ -27,7 +27,7 @@ test('三页全部 38 档、12 行基线和同值双身份均保留，层热阻�
       if (pageNumber !== 75) {
         assert.equal(group.constructionCode, null)
         assert.match(constructionLabel(group), /屋面/)
-        assert.ok(constructionAttributes(group).includes('防水等级待核对'))
+        assert.ok(constructionAttributes(group).includes('资料未注明防水等级'))
       }
     })
     assert.notEqual(groups[0]!.constructionId, groups[1]!.constructionId)

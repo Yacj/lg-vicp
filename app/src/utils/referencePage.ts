@@ -38,6 +38,13 @@ export function formatReferenceNumber(value: RenderNumber | undefined, decimals?
   return Number(value.toFixed(decimals)) === value ? value.toFixed(decimals) : String(value)
 }
 
+/** 不把自动页序或未确认的标注当作印刷页码，也不向客户显示审核状态缩写。 */
+export function referencePageCitation(page: { pageLabel?: string | null, pageLabelVerified?: boolean | null, pageLabelSource?: string | null } | undefined): string {
+  if (page?.pageLabelVerified === false || page?.pageLabelSource === 'FALLBACK')
+    return '印刷页码暂无法确定，可查看原页'
+  return page?.pageLabel?.trim() ? `印刷页码 ${page.pageLabel.trim()}` : '未提供印刷页码，可查看原页'
+}
+
 /** 仅对 Backend 页面标题做视觉分层，不从回答识别系统或参数。 */
 export function referencePageHeading(model: KnowledgePageRenderModel | null | undefined): { title: string, subtitle: string } {
   const title = model?.pageTitle?.trim() || ''

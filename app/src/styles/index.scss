@@ -18,7 +18,7 @@
   --app-bg-soft: #F1F5FF;
   --app-home-page-gradient: linear-gradient(180deg, #EDF4FF 0%, #F5F6FA 38%, #F5F6FA 100%);
   --app-project-page-gradient: linear-gradient(180deg, #EEF4FF 0%, #F5F6FA 46%, #F5F6FA 100%);
-  --app-profile-page-gradient: linear-gradient(180deg, #F0EBFA 0%, #EDF6F5 30%, #F5F6FA 64%, #F5F6FA 100%);
+  --app-profile-page-gradient: linear-gradient(180deg, #EAF1FF 0%, #F1F6FF 32%, #F5F6FA 64%, #F5F6FA 100%);
   --app-profile-account-gradient: linear-gradient(135deg, #EFE8FA 0%, #E9F4F7 54%, #EEF7F1 100%);
   --app-home-header-bg: #EAF1FA;
   --app-home-header-border: #DCE5F0;
@@ -52,10 +52,10 @@
   --app-gradient-ai: linear-gradient(135deg, #2F6BFF 0%, #47C4FF 100%);
   --app-gradient-login: linear-gradient(145deg, rgba(238, 243, 255, 0.92) 0%, rgba(245, 246, 250, 0.98) 52%, rgba(234, 247, 240, 0.78) 100%);
   --app-login-input-bg: #fff;
-  --app-radius-xs: 12rpx;
-  --app-radius-sm: 20rpx;
-  --app-radius-md: 32rpx;
-  --app-radius-lg: 44rpx;
+  --app-radius-xs: 6rpx;
+  --app-radius-sm: 12rpx;
+  --app-radius-md: 20rpx;
+  --app-radius-lg: 32rpx;
   --app-radius-pill: 999rpx;
   --app-shadow-card: 0 16rpx 48rpx rgba(20, 43, 69, 0.06);
   --app-shadow-dock: 0 12rpx 32rpx rgba(20, 43, 69, 0.1);
@@ -130,7 +130,7 @@
   --app-bg-soft: #22262F;
   --app-home-page-gradient: linear-gradient(180deg, #17202B 0%, #101114 38%, #101114 100%);
   --app-project-page-gradient: linear-gradient(180deg, #18212D 0%, #101114 46%, #101114 100%);
-  --app-profile-page-gradient: linear-gradient(180deg, #201B2A 0%, #172324 30%, #101114 64%, #101114 100%);
+  --app-profile-page-gradient: linear-gradient(180deg, #16202E 0%, #141B26 32%, #101114 64%, #101114 100%);
   --app-profile-account-gradient: linear-gradient(135deg, #241E30 0%, #1B2A30 54%, #1D3028 100%);
   --app-home-header-bg: #17202B;
   --app-home-header-border: #283443;
@@ -198,6 +198,15 @@
   font-size: var(--app-font-size-md);
   line-height: var(--app-line-height-normal);
   transition: background-color var(--app-transition-base) ease, color var(--app-transition-base) ease;
+}
+
+/* 页面底色：H5 兜底铺满视口，避免内容不足一屏时下半部露出浏览器默认白色。
+   小程序端由 pages.json 页面 style 的 backgroundColor 负责。 */
+page,
+body,
+#app {
+  min-height: 100%;
+  background: var(--app-bg-canvas);
 }
 
 .page-wraper text,

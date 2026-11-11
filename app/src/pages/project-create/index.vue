@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import type { ApiEnvelope, ApiPage, CreateProjectBody, ProjectRecord, ProjectVisibility, UpdateProjectBody } from '@/api/types'
 import { aiApi } from '@/api/modules/ai'
+import type { SelectionRegionOption } from '@/api/selection-types'
 import { projectApi } from '@/api/modules/projects'
+import SelectionBuildingTypePicker from '@/components/selection/SelectionBuildingTypePicker.vue'
+import SelectionCityPicker from '@/components/selection/SelectionCityPicker.vue'
 import { reportApi } from '@/api/modules/reports'
 import ProjectVisibilityFields from '@/components/project/ProjectVisibilityFields.vue'
 import { useAuthGate } from '@/composables/useAuthGate'
 import { useBackNavigation } from '@/composables/useBackNavigation'
 import { useSelectableDepartments } from '@/composables/useSelectableDepartments'
-import { buildProjectVisibilityPayload, isLegacyPublicVisibility, isWriteVisibility } from '@/utils/projectVisibility'
+import { buildProjectVisibilityPayload, isWriteVisibility } from '@/utils/projectVisibility'
 
 definePage({
   name: 'project-create',
@@ -24,7 +27,9 @@ interface ProjectFormRef {
 interface ProjectForm {
   name: string
   region: string
+  regionCode: string
   buildingType: string
+  buildingTypeCode: '' | 'RESIDENTIAL' | 'PUBLIC'
   description: string
   visibility: ProjectVisibility | ''
   visibleDepartmentId: string
@@ -53,6 +58,8 @@ const pageTitle = computed(() => isEditing.value ? '编辑项目' : '新建项�
 const formRef = ref<ProjectFormRef>()
 const isSubmitting = ref(false)
 const isLoading = ref(false)
+/** 下拉框里展示的城市名（选中时只有城市名，历史记录回退到原始文本） */
+const selectedCityLabel = ref('')
 const loadError = ref(false)
 const hasBoundAssets = ref(false)
 const storedVisibility = ref('')
@@ -61,14 +68,15 @@ const originalIncludeChildDepartments = ref(true)
 const form = reactive<ProjectForm>({
   name: '',
   region: '',
+  regionCode: '',
   buildingType: '',
+  buildingTypeCode: '',
   description: '',
   visibility: 'PRIVATE',
   visibleDepartmentId: '',
   includeChildDepartments: true,
 })
 
-const isLegacyPublic = computed(() => isLegacyPublicVisibility(storedVisibility.value))
 const visibilityChanged = computed(() => {
   if (!isWriteVisibility(form.visibility)) {
     return false
@@ -158,13 +166,16 @@ async function loadProject() {
 
     form.name = project.name
     form.region = project.region || ''
+    form.regionCode = project.regionCode || ''
     form.buildingType = project.buildingType || ''
+    form.buildingTypeCode = project.buildingTypeCode || ''
     form.description = project.description || ''
     storedVisibility.value = project.visibility
     originalVisibleDepartmentId.value = project.visibleDepartmentId || ''
     originalIncludeChildDepartments.value = project.includeChildDepartments !== false
+    // PUBLIC 现已可写，编辑既有公开项目时正确回填而不是清空选择。
     form.visibility = isWriteVisibility(project.visibility) ? project.visibility : ''
-    form.visibleDepartmentId = project.visibleDepartmentId || ''
+    form.visibleDepartmentId = project.visibility === 'DEPARTMENT' ? (project.visibleDepartmentId || '') : ''
     form.includeChildDepartments = project.includeChildDepartments !== false
     hasBoundAssets.value = await loadBoundAssetFlag(project.id)
   }
@@ -216,6 +227,18 @@ function resolveVisibilityPayload(required: boolean) {
   return { ok: true as const, data: payload.data }
 }
 
+function chooseProjectCity(region: SelectionRegionOption) {
+  form.regionCode = region.code
+  form.region = `${region.provinceName ?? ''}${region.name}`
+  // 下拉框里只显示城市名，省名在列表里已经出现过，不必重复。
+  selectedCityLabel.value = region.name
+}
+
+function chooseProjectBuildingType(value: 'RESIDENTIAL' | 'PUBLIC') {
+  form.buildingTypeCode = value
+  form.buildingType = value === 'RESIDENTIAL' ? '居住建筑' : '公共建筑'
+}
+
 async function submit() {
   if (!requireLogin() || isSubmitting.value) {
     return
@@ -231,7 +254,7 @@ async function submit() {
     return
   }
   if (!isEditing.value && !visibilityPayload.data) {
-    showError('请选择仅自己或部门可见')
+    showError('请选择私有或公开')
     return
   }
 
@@ -242,7 +265,9 @@ async function submit() {
       const payload: UpdateProjectBody = {
         name: form.name.trim(),
         region: form.region.trim() || undefined,
+        regionCode: form.regionCode || null,
         buildingType: form.buildingType.trim() || undefined,
+        buildingTypeCode: form.buildingTypeCode || null,
         description: form.description.trim() || undefined,
       }
       await projectApi.update(projectId.value, payload).send()
@@ -257,7 +282,9 @@ async function submit() {
     const payload: CreateProjectBody = {
       name: form.name.trim(),
       region: form.region.trim() || undefined,
+      regionCode: form.regionCode || null,
       buildingType: form.buildingType.trim() || undefined,
+      buildingTypeCode: form.buildingTypeCode || null,
       description: form.description.trim() || undefined,
       ...visibilityPayload.data,
     }
@@ -338,26 +365,14 @@ async function submit() {
               />
             </wd-form-item>
 
-            <wd-form-item prop="region" title="项目地区">
-              <wd-input
-                v-model="form.region"
-                :compact="false"
-                :custom-style="inputStyle"
-                clearable
-                :maxlength="80"
-                placeholder="例如：浙江省 · 杭州市"
-              />
+            <wd-form-item prop="regionCode" title="项目城市">
+              <SelectionCityPicker :region-code="form.regionCode" :region-name="selectedCityLabel || form.region" @select="chooseProjectCity" />
+              <text v-if="form.region && !form.regionCode" class="app-muted mt-1 block text-2.5">原记录：{{ form.region }}</text>
             </wd-form-item>
 
-            <wd-form-item prop="buildingType" title="建筑类型">
-              <wd-input
-                v-model="form.buildingType"
-                :compact="false"
-                :custom-style="inputStyle"
-                clearable
-                :maxlength="80"
-                placeholder="例如：居住建筑、公共建筑"
-              />
+            <wd-form-item prop="buildingTypeCode" title="建筑类型">
+              <SelectionBuildingTypePicker :value="form.buildingTypeCode || null" @select="chooseProjectBuildingType" />
+              <text v-if="form.buildingType && !form.buildingTypeCode" class="app-muted mt-1 block text-2.5">原记录：{{ form.buildingType }}</text>
             </wd-form-item>
 
             <wd-form-item prop="description" title="项目说明">
@@ -380,7 +395,6 @@ async function submit() {
                 v-model:include-child-departments="form.includeChildDepartments"
                 :departments="departments"
                 :departments-loading="departmentsLoading"
-                :legacy-public="isLegacyPublic"
               />
             </wd-form-item>
           </wd-form>

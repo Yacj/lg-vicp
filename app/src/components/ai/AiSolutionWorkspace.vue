@@ -4,6 +4,7 @@ import type { SolutionAction, SolutionCandidate, SolutionComparisonResult, Solut
 import { computed, ref, watch } from 'vue'
 import { confirmedReportBody } from '@/utils/aiReportTask'
 import { snapshotCandidateCard, solutionPool, solutionSelected, solutionStageLabels, visibleSolutionPool } from '@/utils/aiSolution'
+import { customerDateTime, customerEntityText } from '@/utils/customerDisplay'
 import { snapshotReferencePages } from '@/utils/referenceTable'
 import AiSolutionCandidateCard from './AiSolutionCandidateCard.vue'
 import AiSolutionComparisonCard from './AiSolutionComparisonCard.vue'
@@ -128,7 +129,7 @@ function viewSnapshot() {
           已确认方案摘要
         </view>
         <view class="app-muted mt-1 text-2.5">
-          {{ snapshot.confirmedAt }} · 冻结参数
+          {{ customerDateTime(snapshot.confirmedAt) }} · 已确认参数
         </view>
         <view class="workspace__subheading">
           最终方案（{{ snapshot.payload.candidates.length }}）
@@ -139,7 +140,7 @@ function viewSnapshot() {
         </view>
         <AiSolutionCandidateCard v-for="candidate in snapshot.payload.alternatives" :key="candidate.candidateId" :candidate="snapshotCandidateCard(candidate, false)" read-only @source="emit('source', $event)" />
         <view v-for="(warning, index) in snapshot.payload.warnings" :key="index" class="workspace__notice">
-          {{ warning }}
+          {{ customerEntityText(warning, [...snapshot.payload.candidates, ...snapshot.payload.alternatives]) }}
         </view>
         <view v-for="page in snapshotPages" :key="page.page.pageId" class="workspace__section">
           <view class="app-muted mb-2 text-2.5">
@@ -150,18 +151,7 @@ function viewSnapshot() {
       </view>
     </template>
     <template v-else>
-      <view class="workspace__section">
-        <view class="workspace__subheading">
-          本轮候选（{{ pool.length }}）
-        </view>
-        <view v-if="!pool.length" class="app-muted text-3">
-          继续输入方案条件，筑小格会为你查询候选方案。
-        </view>
-        <AiSolutionCandidateCard v-for="candidate in visiblePool" :key="candidate.candidateId" :candidate="candidate" :recommended="state.recommendedCandidateIds.includes(candidate.candidateId)" :disabled="loading" :loading="loadingCandidate(candidate.candidateId)" :kept-for-comparison="kept(candidate.candidateId)" @action="(action, ids) => emit('action', action, ids)" @source="emit('source', $event)" />
-        <wd-button v-if="pool.length > 4" size="small" variant="text" @click="expanded = !expanded">
-          {{ expanded ? '收起候选' : `查看全部候选（${pool.length}）` }}
-        </wd-button>
-      </view>
+      <!-- 本轮候选卡片已下线：客户直接说构造编号或「全都」来选，不再逐张点「加入方案」 -->
       <view class="workspace__section">
         <view class="workspace__subheading">
           已选方案（{{ selected.length }}）

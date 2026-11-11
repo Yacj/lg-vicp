@@ -53,7 +53,7 @@ export default {
 </script>
 
 <template>
-  <view class="tabbar-layout" :style="layoutStyle">
+  <view class="tabbar-layout" :class="{ 'tabbar-layout--surface': route.name === 'assistant' }" :style="layoutStyle">
     <slot />
     <wd-gap v-if="!isKeyboardVisible" safe-area-bottom height="var(--wot-tabbar-height, 50px)" />
     <wd-tabbar
@@ -92,6 +92,10 @@ export default {
   --app-current-tabbar-offset: calc(var(--wot-tabbar-height, 50px) + env(safe-area-inset-bottom));
   min-height: var(--app-viewport-height);
   background: var(--app-bg-canvas);
+}
+
+.tabbar-layout--surface {
+  background: var(--app-bg-surface);
 }
 
 .tabbar-item__icon {

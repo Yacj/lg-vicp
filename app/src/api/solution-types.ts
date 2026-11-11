@@ -6,6 +6,7 @@ export type SolutionAction = 'SELECT' | 'ADD' | 'REMOVE' | 'REMOVE_CONFLICT' | '
 export interface SolutionCandidate {
   candidateId: string
   sourceType: 'REFERENCE' | 'CALCULATED' | 'PRODUCT'
+  referenceKind?: 'THERMAL_ROW' | 'KNOWLEDGE_PAGE'
   systemId?: string
   systemName?: string
   schemeId?: string
@@ -22,6 +23,9 @@ export interface SolutionCandidate {
   productThermalResistance?: number
   totalThermalResistance?: number
   kValue?: number
+  calculationMode?: 'EQUIVALENT' | 'LAYERED' | null
+  recommendPriority?: number | null
+  minThicknessStatus?: 'VERIFIED' | 'UNVERIFIED' | null
   sourceDocumentId?: string | null
   sourcePageId?: string | null
   sourcePageLabel?: string | null

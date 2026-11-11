@@ -43,6 +43,8 @@ export interface ClientUser {
   channelType: ChannelType
   clientType: AuthClient
   status?: 'ACTIVE' | 'DISABLED'
+  businessIdentity?: 'GENERAL' | 'DESIGNER' | null
+  companyName?: string | null
 }
 
 export interface PasswordLoginBody {
@@ -56,6 +58,8 @@ export interface PasswordRegisterBody {
   clientType: AuthClient
   phone: string
   password: string
+  businessIdentity?: 'GENERAL' | 'DESIGNER'
+  companyName?: string
 }
 
 export interface SmsSendBody {
@@ -135,9 +139,10 @@ export interface ProfileSummary {
   }
 }
 
-/** 新建/修改可见范围只允许这两种；PUBLIC 仅为历史数据展示兼容。 */
-export type ProjectVisibility = 'PRIVATE' | 'DEPARTMENT'
-export type StoredProjectVisibility = ProjectVisibility | 'PUBLIC'
+/** 可写入的可见范围：私有 / 公开给全部已登录用户 / 按部门公开。 */
+export type ProjectVisibility = 'PRIVATE' | 'PUBLIC' | 'DEPARTMENT'
+/** 历史数据兼容别名；PUBLIC 现已是一等可写值。 */
+export type StoredProjectVisibility = ProjectVisibility
 
 export interface ClientSelectableDepartment {
   id: string
@@ -146,9 +151,20 @@ export interface ClientSelectableDepartment {
   hasChildren: boolean
 }
 
+/** 列表视图过滤：ALL 是视图，不是存储权限类型。 */
+export type ProjectListScope = 'ALL' | 'PUBLIC' | 'PRIVATE'
+
 export interface ProjectListQuery extends PageQuery {
+  scope?: ProjectListScope
   visibility?: StoredProjectVisibility
   keyword?: string
+}
+
+/** 授权范围内项目计数，与列表使用同一套后端过滤。 */
+export interface ProjectScopeCounts {
+  all: number
+  public: number
+  private: number
 }
 
 export interface CreateProjectBody {
@@ -156,6 +172,8 @@ export interface CreateProjectBody {
   description?: string
   region?: string
   buildingType?: string
+  regionCode?: string | null
+  buildingTypeCode?: 'RESIDENTIAL' | 'PUBLIC' | null
   visibility?: ProjectVisibility
   visibleDepartmentId?: string
   includeChildDepartments?: boolean
@@ -166,6 +184,8 @@ export interface UpdateProjectBody {
   description?: string
   region?: string
   buildingType?: string
+  regionCode?: string | null
+  buildingTypeCode?: 'RESIDENTIAL' | 'PUBLIC' | null
 }
 
 export interface UpdateProjectVisibilityBody {
@@ -179,7 +199,9 @@ export interface ProjectRecord {
   name: string
   description: string | null
   region: string | null
+  regionCode?: string | null
   buildingType: string | null
+  buildingTypeCode?: 'RESIDENTIAL' | 'PUBLIC' | null
   visibility: StoredProjectVisibility
   visibilityPolicy: 'LOGGED_IN_USERS'
   visibleDepartmentId?: string | null
@@ -519,11 +541,18 @@ export type AiStreamEventPayload
   }
   | {
     event: 'solution_state'
-    data: import('./solution-types').SolutionUpdate
+    data: Partial<import('./solution-types').SolutionUpdate> & {
+      selectionTask?: import('./selection-types').SelectionTaskView
+      selectionFollowUp?: string
+    }
   }
   | {
     event: 'reference_candidates'
     data: import('./solution-types').ReferenceCandidateResult
+  }
+  | {
+    event: 'material_comparison'
+    data: import('./material-comparison-types').MaterialComparisonPayload
   }
   | {
     event: 'progress'
@@ -601,6 +630,7 @@ export type AiStreamEventPayload
     event: 'report_queued'
     data: {
       reportId: string
+      reportType?: string
       taskId?: string
       status?: string
       selectedProductIds?: string[]
@@ -882,6 +912,8 @@ export interface CreateReportBody {
   reportType: ReportType
   contentJson?: Record<string, unknown>
   sourceMessageIds?: string[]
+  /** 报告名称：客户可改；不传由后端按规则生成 */
+  title?: string
 }
 
 export interface ReportProjectRef {
@@ -919,11 +951,14 @@ export interface ReportRecord {
 
 export interface ReportDetail {
   report: ReportRecord
+  displayContent?: Record<string, unknown> | null
   project?: ReportProjectRef | null
   sources: unknown[]
   availableFormats: ReportArtifactType[]
   solutionSnapshotId?: string | null
   task?: ReportTaskSummary | null
+  /** 只含本人创建的分享链接元数据，不含快照内容。 */
+  shareLinks?: AiShareLinkRecord[]
 }
 
 /** Backend async_tasks 的状态，与报告生成/审核状态分开。 */
@@ -994,6 +1029,13 @@ export interface SharePublicPayload {
   conversationId?: string
   scene?: string | null
   messages?: ShareMessageSnapshot[]
+  /** REPORT_ARTIFACT：匿名可取的文件信息，下载地址每次访问重新签发。 */
+  reportId?: string
+  artifactId?: string
+  artifactType?: ReportArtifactType
+  fileName?: string
+  downloadUrl?: string
+  expiresIn?: number
 }
 
 export interface CreateShareResult {

@@ -8,7 +8,7 @@ import { thermalConstructionRows, thermalLayerValue, thermalSourceResistance } f
 import { constructionAttributes, constructionDiagramNotes, constructionLabel, hasSharedSourceResistance, sourceHeaderNotice, sourceTableHeader, thermalColumnHeader, thermalGroupHeader } from '@/utils/thermalSourceLabels'
 
 defineOptions({ options: { virtualHost: true } })
-const props = withDefaults(defineProps<{ constructions: KnowledgeRenderConstruction[], matches: ReferenceHighlight[], active?: ReferenceHighlight, highlightEnabled?: boolean, anchorPrefix?: string, viewportHeight?: number }>(), { highlightEnabled: true, anchorPrefix: 'reference' })
+const props = withDefaults(defineProps<{ constructions: KnowledgeRenderConstruction[], matches: ReferenceHighlight[], active?: ReferenceHighlight, highlightEnabled?: boolean, anchorPrefix?: string, viewportHeight?: number, pageNotes?: string[] }>(), { highlightEnabled: true, anchorPrefix: 'reference' })
 const instance = getCurrentInstance()
 const headerHeight = ref(0)
 async function measureHeader() {
@@ -31,6 +31,16 @@ const groups = computed(() => props.constructions.map((construction, index) => {
 const column = (field: Parameters<typeof thermalColumnHeader>[1]) => thermalColumnHeader(props.constructions, field)
 const groupHeader = computed(() => thermalGroupHeader(props.constructions))
 const headerNotice = computed(() => sourceHeaderNotice(props.constructions))
+// 说明跟随具体构造/档位，放在表外；不能用一个“需核对”遮住实际问题。
+const sourceNotes = computed(() => groups.value.flatMap(group => [
+  ...readableReferenceAnnotations(group.construction.warnings).map(text => ({ key: `${group.index}:${text}`, label: group.label, text })),
+  ...group.construction.options.flatMap((option, index) => readableReferenceAnnotations(option.warnings).map(text => ({
+    key: `${group.index}:${index}:${text}`,
+    label: `${group.label}${option.thicknessMm != null ? ` · ${formatReferenceNumber(option.thicknessMm)}mm` : ` · 第${index + 1}个档位`}`,
+    text,
+  }))),
+]))
+const pageNotes = computed(() => readableReferenceAnnotations(props.pageNotes))
 const sharedResistance = computed(() => hasSharedSourceResistance(props.constructions))
 const bodyHeight = computed(() => props.viewportHeight
   ? `${Math.max(1, props.viewportHeight - headerHeight.value)}px`
@@ -86,9 +96,6 @@ const value = (row: ThermalTableRow, field: ThermalFieldKey) => formatReferenceN
 <template>
   <view class="thermal-table-scroll" :style="[tableStyle, viewportHeight ? { height: `${viewportHeight}px` } : {}]" role="table" aria-label="完整构造热工表，可左右滑动">
     <view v-if="!viewportHeight" class="thermal-table__attributes">
-      <view v-if="constructions.some(item => item.layers.some(layer => !layer.sourceRegion || layer.sourceRegion === 'UNKNOWN'))" class="mb-2">
-        部分材料行的来源区域尚未核对，请结合原图查看。
-      </view>
       <text class="app-primary-text" @click="showAttributes = !showAttributes">
         {{ showAttributes ? '收起构造属性' : '查看构造属性（型号、基层及屋面做法）' }}
       </text>
@@ -99,6 +106,15 @@ const value = (row: ThermalTableRow, field: ThermalFieldKey) => formatReferenceN
     <scroll-view scroll-x :scroll-left="scrollLeft" class="thermal-table__scroll thermal-table__head-scroll" @scroll="syncScroll">
       <view v-if="headerNotice" class="thermal-table__attributes">
         {{ headerNotice }}
+      </view>
+      <view v-if="sourceNotes.length || pageNotes.length" class="thermal-table__attributes">
+        <view class="font-semibold">资料说明</view>
+        <view v-for="(note, index) in pageNotes" :key="`page-${index}`" class="mt-1">
+          {{ note }}
+        </view>
+        <view v-for="note in sourceNotes" :key="note.key" class="mt-1">
+          {{ note.label }}：{{ note.text }}
+        </view>
       </view>
       <view v-if="hasDiagramNotes" class="thermal-table__attributes">
         <text class="app-primary-text" @click="showDiagram = !showDiagram">
@@ -180,9 +196,6 @@ const value = (row: ThermalTableRow, field: ThermalFieldKey) => formatReferenceN
           <view v-for="field in fields" :id="row.option && field === anchorField ? anchor(group.index, row.optionIndex) : undefined" :key="field" class="thermal-table__cell" :class="{ 'thermal-table__wall': field === 'totalThermalResistance' || field === 'kValue', 'thermal-table__last': rowIndex === group.rows.length - 1 }" :style="cellPosition(layout[field], rowIndex)">
             <text :class="{ 'thermal-table__field--hit': fieldHit(group.construction, row, field) }">
               {{ row.option || field === 'thicknessMm' ? value(row, field) : '' }}
-            </text>
-            <text v-if="field === 'kValue' && readableReferenceAnnotations(row.option?.warnings).length" class="app-warning text-2.5">
-              需核对
             </text>
           </view>
         </template>

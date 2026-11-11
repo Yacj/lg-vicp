@@ -42,9 +42,6 @@ const toneClass = computed(() => {
         <view v-if="presentation.taskLabel" class="app-muted mt-1 text-2.5">
           {{ presentation.taskLabel }}{{ presentation.progress != null ? ` · ${presentation.progress}%` : '' }}
         </view>
-        <view v-if="presentation.reviewLabel || presentation.publicationLabel" class="app-muted mt-1 text-2.5">
-          {{ [presentation.reviewLabel, presentation.publicationLabel].filter(Boolean).join(' · ') }}
-        </view>
         <view v-if="presentation.errorMessage" class="app-danger-text mt-1 text-2.5">
           {{ presentation.errorMessage }}
         </view>
@@ -67,7 +64,7 @@ const toneClass = computed(() => {
 
 <style lang="scss" scoped>
 .ai-report-task {
-  border: 1px solid var(--app-border-default);
+  border: none;
 }
 
 .ai-report-task--busy {

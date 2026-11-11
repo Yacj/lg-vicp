@@ -83,11 +83,11 @@ importers:
         specifier: ^11.0.3
         version: 11.0.3(vue@3.4.38(typescript@5.5.4))
       '@wot-ui/router':
-        specifier: ^1.1.2
-        version: 1.1.2(vue@3.4.38(typescript@5.5.4))
+        specifier: ^1.2.0
+        version: 1.2.0(vue@3.4.38(typescript@5.5.4))
       '@wot-ui/ui':
-        specifier: ^2.3.2
-        version: 2.3.2(vue@3.4.38(typescript@5.5.4))
+        specifier: ^2.4.0
+        version: 2.4.0(vue@3.4.38(typescript@5.5.4))
       '@wot-ui/unocss-preset':
         specifier: 1.0.0
         version: 1.0.0(unocss@66.0.0(postcss@8.5.10)(vite@5.2.8(@types/node@26.4.1)(sass@1.99.0)(terser@5.31.6))(vue@3.4.38(typescript@5.5.4)))
@@ -2943,13 +2943,13 @@ packages:
   '@vueuse/shared@11.0.3':
     resolution: {integrity: sha512-0rY2m6HS5t27n/Vp5cTDsKTlNnimCqsbh/fmT2LgE+aaU42EMfXo8+bNX91W9I7DDmxfuACXMmrd7d79JxkqWA==}
 
-  '@wot-ui/router@1.1.2':
-    resolution: {integrity: sha512-z0+XJgeMl4DRoKQBRwSsYeoDDkyuXSNQ+jpMyxZpisp5db73+ffsP9Ac5imjjlUKfb2t9XZzpMq2kuUIaq3V/w==}
+  '@wot-ui/router@1.2.0':
+    resolution: {integrity: sha512-rXgNvk3pf6X6vQa+3zul6Z6uhNcZjc+jdwTc1oBgrHOnNE/o24DmqeA83dNKKqopzUFNGIQFHaapmxfVm/mmCg==}
     peerDependencies:
       vue: ~3.4.38
 
-  '@wot-ui/ui@2.3.2':
-    resolution: {integrity: sha512-voPLlAsSh9mWASqYXXiYMSp8Rc9aZ3HBEYh7kAuxrADtbwtL+D+gbofUL5hd2SnSIbRVaweVD5Bb+MicZ6jIlw==}
+  '@wot-ui/ui@2.4.0':
+    resolution: {integrity: sha512-0FRM/VBs0L4V0o7VaNjUrmfEM9n5yPLMSeED1aXWHLN/MffzRryV8JTVTIAE1SRafzRiaxpbeVTOeaQKEhFr1g==}
     engines: {HBuilderX: ^3.8.7}
     peerDependencies:
       vue: '>=3.2.47'
@@ -11244,11 +11244,11 @@ snapshots:
       - '@vue/composition-api'
       - vue
 
-  '@wot-ui/router@1.1.2(vue@3.4.38(typescript@5.5.4))':
+  '@wot-ui/router@1.2.0(vue@3.4.38(typescript@5.5.4))':
     dependencies:
       vue: 3.4.38(typescript@5.5.4)
 
-  '@wot-ui/ui@2.3.2(vue@3.4.38(typescript@5.5.4))':
+  '@wot-ui/ui@2.4.0(vue@3.4.38(typescript@5.5.4))':
     dependencies:
       vue: 3.4.38(typescript@5.5.4)
 

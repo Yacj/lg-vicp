@@ -62,6 +62,7 @@ export interface ParsedNeedInput {
 
 export interface SessionReport {
   id: string
+  reportType?: string
   projectId: string | null
   title: string
   status?: ReportTaskStatus
@@ -88,7 +89,7 @@ export const MEMORY_TYPE_LABELS: Record<ProjectMemoryType, string> = {
   CONSTRAINT: '约束',
   PREFERENCE: '偏好',
   TODO: '待办',
-  ASSUMPTION: '待核实',
+  ASSUMPTION: '需要确认的信息',
 }
 
 export const CONFIRMED_MEMORY_ORDER: ProjectMemoryType[] = [

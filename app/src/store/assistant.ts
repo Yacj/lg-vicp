@@ -19,8 +19,10 @@ import type {
 import type { AiStreamEvent } from '@/services/platform'
 import type { AgentToolStep, ParsedNeedInput, SessionReport } from '@/utils/aiAgentUi'
 import type { ProductCardItem, ProductComparisonView } from '@/utils/aiComparison'
+import type { MaterialComparisonPayload } from '@/api/material-comparison-types'
 import type { ProcessingClock, ProcessingStep } from '@/utils/aiProcessing'
 import { defineStore } from 'pinia'
+import { useSelectionTaskStore } from '@/store/selectionTask'
 import { getApiErrorCode } from '@/api/core/handlers'
 import { aiApi } from '@/api/modules/ai'
 import { fileApi } from '@/api/modules/files'
@@ -28,6 +30,7 @@ import { reportApi } from '@/api/modules/reports'
 import { FALLBACK_SCENE, markSceneUnavailable, resolveScene } from '@/constants/aiScene'
 import { VISION_FAILURE_MESSAGE } from '@/constants/chatImage'
 import { createAiStreamRequest } from '@/services/platform'
+import { parseSelectionIntent, resolveSelectionCandidateIds } from '@/utils/selectionIntent'
 import { useAuthStore } from '@/store/auth'
 import {
   agentActiveLabel,
@@ -56,8 +59,8 @@ import {
   isInProgressReportStatus,
   isTerminalReportStatus,
   mapReportTaskStatus,
-  REPORT_COMPLETED_MESSAGE,
   reportAccessDenied,
+  reportCompletedMessage,
   reportErrorMessage,
   reportTaskPresentation,
   reportTaskTitle,
@@ -90,11 +93,22 @@ export interface AssistantNavContext {
 }
 
 /** 会话消息的本地扩展字段（来源、过程状态不落库） */
+/** 这条回答生成时的选型条件快照：推荐语的城市要按它来，不能用全局状态（切会话会串） */
+export interface SelectionSnapshot {
+  regionName?: string | null
+  regionCode?: string | null
+  buildingType?: string | null
+  systemNames?: string[]
+}
+
 export interface LocalMessage extends ConversationMessage, ProcessingClock {
+  selectionSnapshot?: SelectionSnapshot
   processingSteps?: ProcessingStep[]
   sources?: AiSourceRef[]
   products?: ProductCardItem[]
   comparison?: ProductComparisonView
+  /** 与传统保温材料的厚度对比（推荐之后单独一张表） */
+  materialComparison?: MaterialComparisonPayload
   errorMessage?: string | null
 }
 
@@ -201,6 +215,9 @@ function attachSourcesFromRetrievals(messages: ConversationMessage[], retrievals
         ...message,
         content,
         referencePages: normalizeReferencePages(message.referencePages),
+        ...((message as { selectionSnapshot?: SelectionSnapshot }).selectionSnapshot
+          ? { selectionSnapshot: (message as { selectionSnapshot?: SelectionSnapshot }).selectionSnapshot }
+          : {}),
         ...(sources?.length ? { sources: normalizeAiSources(sources) } : {}),
       }
     })
@@ -213,6 +230,7 @@ function toSessionReport(report: ReportItem | undefined | null): SessionReport |
   const status = mapReportTaskStatus(report.status)
   return {
     id: report.id,
+    reportType: report.reportType,
     projectId: report.projectId,
     title: reportTitleFromUnknown(report, reportTaskTitle(status)),
     status,
@@ -404,10 +422,17 @@ export const useAssistantStore = defineStore('assistant', {
         this.messages = attachSourcesFromRetrievals(restoreMessageReferences(response.data.messages, previousMessages), response.data.retrievals || [])
           .map((message) => {
             const previous = previousMessages.find(previous => previous.id === message.id)
-            const steps = previous?.processingSteps
+            // 服务端已把思考链与对比表落进 metadata，历史回看优先用它们，
+            // 内存里的 previous 只在同一次会话内有效，刷新后就没了。
+            const persisted = message as typeof message & { processingSteps?: ProcessingStep[], materialComparison?: MaterialComparisonPayload }
+            const steps = (persisted.processingSteps?.length ? persisted.processingSteps : undefined) ?? previous?.processingSteps
+            const materialComparison = persisted.materialComparison ?? previous?.materialComparison
+            const base = materialComparison && message.materialComparison == null
+              ? { ...message, materialComparison }
+              : message
             if (!steps)
-              return message
-            return { ...message, processingStartedAt: previous?.processingStartedAt, processingFinishedAt: previous?.processingFinishedAt, processingSteps: message.status === 'COMPLETED'
+              return base
+            return { ...base, processingStartedAt: previous?.processingStartedAt, processingFinishedAt: previous?.processingFinishedAt, processingSteps: message.status === 'COMPLETED'
               ? finishProcessing(steps, 'done')
               : message.status === 'STOPPED' ? finishProcessing(steps, 'stopped') : message.status === 'FAILED' ? finishProcessing(steps, 'error') : steps }
           })
@@ -524,7 +549,7 @@ export const useAssistantStore = defineStore('assistant', {
       }
     },
 
-    attachArtifactsToLatestAssistant(payload: { products?: ProductCardItem[], comparison?: ProductComparisonView }) {
+    attachArtifactsToLatestAssistant(payload: { products?: ProductCardItem[], comparison?: ProductComparisonView, materialComparison?: MaterialComparisonPayload }) {
       const target = this.messages.find(item => item.id === this.streamingMessageId)
         || [...this.messages].reverse().find(item => item.role === 'ASSISTANT')
       if (!target) {
@@ -536,6 +561,9 @@ export const useAssistantStore = defineStore('assistant', {
       }
       if (payload.comparison) {
         this.applyComparisonArtifact(payload.comparison, target)
+      }
+      if (payload.materialComparison) {
+        target.materialComparison = payload.materialComparison
       }
     },
 
@@ -780,6 +808,22 @@ export const useAssistantStore = defineStore('assistant', {
           ...options,
           projectId: options.projectId ?? this.pendingProjectId ?? undefined,
         })
+
+        // 客户用一句话点方案（「外墙A3-4」「全都」）时直接落成选择，不再走一轮对话。
+        // 拿不准的说法一律返回 null，交给原来的对话流程处理。
+        const selectionIntent = this.referenceCandidates
+          ? parseSelectionIntent(content, this.referenceCandidates.candidates)
+          : null
+        if (selectionIntent) {
+          const ids = resolveSelectionCandidateIds(selectionIntent, this.referenceCandidates!.candidates)
+          if (selectionIntent.kind === 'CLEAR' || ids.length) {
+            const activate = (this as unknown as { activateReferenceCandidates?: (ids: string[]) => Promise<boolean> }).activateReferenceCandidates
+            if (ids.length && activate)
+              await activate.call(this, ids)
+            this.sendLock = false
+            return true
+          }
+        }
         if (loadRevision !== this.loadRevision || this.conversation?.id !== conversation.id) {
           return false
         }
@@ -1094,6 +1138,11 @@ export const useAssistantStore = defineStore('assistant', {
         return false
       }
 
+      // 未收到服务端 message 事件的本地占位没有可重生成的消息身份，按原用户输入重发。
+      if (messageId.startsWith('local-assistant-')) {
+        return this.resendFromAssistant(messageId)
+      }
+
       this.sendLock = true
       try {
         const index = this.messages.findIndex(message => message.id === messageId && message.role === 'ASSISTANT')
@@ -1104,6 +1153,12 @@ export const useAssistantStore = defineStore('assistant', {
         const conversationId = this.conversation.id
         const original = this.messages[index]
         const placeholder = createPlaceholderMessage(conversationId, `local-regen-${Date.now()}`)
+        /**
+         * 重新生成 = 从这条回答处重来：这条之后的问题和回答都不再成立，
+         * 服务端已把它们隐藏，本地也要一起截断，否则当前页面还会显示旧的下文。
+         */
+        if (index < this.messages.length - 1)
+          this.messages.splice(index + 1)
         this.messages.splice(index, 1, placeholder)
         const streamRevision = this.startStreaming(placeholder.id)
 
@@ -1179,8 +1234,19 @@ export const useAssistantStore = defineStore('assistant', {
             this.referenceCandidates = payload.data
           break
         }
+        case 'material_comparison': {
+          // 推荐之后到达的对比表：挂到本轮回答上，不改动已有候选与选择状态
+          const target = this.messages.find(item => item.id === this.streamingMessageId)
+            || [...this.messages].reverse().find(item => item.role === 'ASSISTANT')
+          if (target)
+            target.materialComparison = payload.data
+          break
+        }
         case 'solution_state': {
-          this.applySolutionState(payload.data)
+          if (payload.data.selectionTask)
+            useSelectionTaskStore().apply(payload.data.selectionTask, undefined, conversationId)
+          if (payload.data.solutionState)
+            this.applySolutionState({ solutionState: payload.data.solutionState, comparison: payload.data.comparison, snapshot: payload.data.snapshot })
           break
         }
         case 'message': {
@@ -1311,6 +1377,7 @@ export const useAssistantStore = defineStore('assistant', {
             : (this.sessionReport?.basedOn || [])
           this.applyReportTask({
             id: payload.data.reportId,
+            reportType: payload.data.reportType,
             projectId: this.conversation?.projectId ?? null,
             status: mapReportTaskStatus(payload.data.status || 'QUEUED'),
             reportStatus: payload.data.status || 'QUEUED',
@@ -1376,7 +1443,7 @@ export const useAssistantStore = defineStore('assistant', {
           const message = this.messages.find(item => item.id === payload.data.messageId)
           if (message) {
             if (this.sessionReport?.status === 'READY' && this.sessionReport.messageId === message.id) {
-              message.content = REPORT_COMPLETED_MESSAGE
+              message.content = reportCompletedMessage(this.sessionReport?.reportType)
             }
             message.status = 'COMPLETED'
             message.finishedAt = new Date().toISOString()
@@ -1504,7 +1571,7 @@ export const useAssistantStore = defineStore('assistant', {
       this.sessionReport = {
         ...previous,
         ...payload,
-        title: reportTaskTitle(status),
+        title: reportTaskTitle(status, payload.reportType ?? previous?.reportType),
         status,
       }
     },
@@ -1514,7 +1581,7 @@ export const useAssistantStore = defineStore('assistant', {
       if (!reportMessage) {
         return
       }
-      reportMessage.content = REPORT_COMPLETED_MESSAGE
+      reportMessage.content = reportCompletedMessage(this.sessionReport?.reportType)
       reportMessage.status = 'COMPLETED'
       reportMessage.comparison = undefined
       reportMessage.products = undefined
@@ -1524,6 +1591,8 @@ export const useAssistantStore = defineStore('assistant', {
       const message = this.messages.find(item => item.id === this.streamingMessageId)
         || [...this.messages].reverse().find(item => item.role === 'ASSISTANT')
       if (message && (message.status === 'STREAMING' || message.status === 'PENDING')) {
+        if (this.sessionReport?.reportType === 'reference_scheme')
+          message.content = '正在按刚才查到的资料生成参考方案 PDF，会保留原值、来源和需要核对的问题。'
         if (!message.content.trim()) {
           message.content = ''
         }
@@ -1604,6 +1673,7 @@ export const useAssistantStore = defineStore('assistant', {
           const mapped = mapReportTaskStatus(response.data.report.status)
           this.applyReportTask({
             id: reportId,
+            reportType: response.data.report.reportType,
             projectId: response.data.report.projectId,
             status: mapped,
             basedOn: this.sessionReport?.basedOn,

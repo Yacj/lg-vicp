@@ -2,8 +2,8 @@
 import type { AiReferencePage, ReferenceHighlight } from '@/api/reference-page'
 import { computed, watch } from 'vue'
 import { useReferencePageHighlight } from '@/composables/useReferencePageHighlight'
-import { readableReferenceAnnotations } from '@/utils/referenceAnnotations'
-import { formatReferenceNumber, hasPageRenderModel, referencePageHeading } from '@/utils/referencePage'
+import { customerPageWarnings, readableReferenceAnnotations } from '@/utils/referenceAnnotations'
+import { formatReferenceNumber, hasPageRenderModel, referencePageCitation, referencePageHeading } from '@/utils/referencePage'
 import { constructionLabel, thermalColumnHeader, thermalGroupHeader } from '@/utils/thermalSourceLabels'
 import ThermalPageTable from './ThermalPageTable.vue'
 
@@ -13,7 +13,7 @@ const model = computed(() => hasPageRenderModel(props.page.renderModel) ? props.
 const heading = computed(() => referencePageHeading(model.value))
 const paragraphs = computed(() => readableReferenceAnnotations(model.value?.paragraphs))
 const notes = computed(() => readableReferenceAnnotations(model.value?.notes))
-const warnings = computed(() => readableReferenceAnnotations(model.value?.warnings))
+const warnings = computed(() => customerPageWarnings(model.value))
 const highlight = useReferencePageHighlight(() => ({ model: model.value, pageId: props.page.page.pageId, matches: props.page.matches, preferred: props.preferred, anchorPrefix: props.anchorPrefix, initialView: props.initialView }), (id) => {
   if (!props.inline)
     emit('locate', id)
@@ -119,7 +119,7 @@ watch(model, (value, previous) => {
       <view v-if="page.page.imageUrl && !imageFailed" class="mt-4">
         <image :key="imageRevision" class="reference-page-viewer__image" :src="page.page.imageUrl" mode="aspectFit" @click="emit('previewImage')" @error="emit('imageError')" @load="emit('imageLoad')" />
         <view class="app-muted mt-2 text-2.5">
-          印刷页码 {{ page.page.pageLabel || '待核' }} · 完整原页包含构造简图，点击可全屏查看。缺少坐标证据时仅展示整页。
+          {{ referencePageCitation(page.page) }} · 点击可全屏查看完整原页。
         </view>
         <wd-button size="small" variant="plain" custom-class="mt-3!" @click="emit('previewImage')">
           全屏查看

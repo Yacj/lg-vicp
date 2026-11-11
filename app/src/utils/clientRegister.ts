@@ -7,6 +7,8 @@ export interface ClientRegisterForm {
   password: string
   confirmPassword: string
   agreementChecked: boolean
+  businessIdentity?: 'GENERAL' | 'DESIGNER'
+  companyName?: string
 }
 
 export function buildRegisterPasswordBody(form: ClientRegisterForm): { ok: true, data: PasswordRegisterBody } | { ok: false, error: string } {
@@ -23,6 +25,10 @@ export function buildRegisterPasswordBody(form: ClientRegisterForm): { ok: true,
   if (!form.agreementChecked) {
     return { ok: false, error: '请先阅读并同意用户协议和隐私政策' }
   }
+  const companyName = form.companyName?.trim()
+  if (form.businessIdentity === 'DESIGNER' && !companyName) {
+    return { ok: false, error: '设计师必须填写单位名称' }
+  }
 
   return {
     ok: true,
@@ -30,6 +36,8 @@ export function buildRegisterPasswordBody(form: ClientRegisterForm): { ok: true,
       clientType: 'C_APP',
       phone,
       password: form.password,
+      ...(form.businessIdentity ? { businessIdentity: form.businessIdentity } : {}),
+      ...(companyName ? { companyName } : {}),
     },
   }
 }

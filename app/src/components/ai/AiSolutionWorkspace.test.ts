@@ -38,6 +38,20 @@ function workspaceProps(state = solutionFixture()) {
   return { state, comparison: null as SolutionComparisonResult | null, snapshot: null as SolutionSnapshotDto | null, loading: false, actionCandidateIds: [] as string[], pendingAction: null as SolutionAction | null, snapshotLoading: false, notice: '' }
 }
 
+nodeTest('客户卡片和比较不显示内部模型码；真实身份保留用于操作，原图编号仍可核对', async () => {
+  const id = 'c100b31b-22b3-410a-9624-0ac3b3fe2778'
+  const candidate = solutionCandidate(id, 1, { sourcePageId: null, sourceType: 'CALCULATED', constructionCode: 'NEW-MODEL-2027', schemeName: '整体当量法参考做法', conflictMessages: ['NEW-MODEL-2027需重新核对。'], conflict: true })
+  const html = await render(AiSolutionCandidateCard, { candidate })
+  assert.ok(html.includes('整体当量法参考做法'))
+  assert.ok(!html.includes('NEW-MODEL-2027'))
+  assert.ok(!html.includes(id))
+  assert.equal(candidate.candidateId, id)
+  const comparison = await render(AiSolutionComparisonCard, { comparison: { scope: 'SELECTED_CANDIDATES', recommendedCandidateIds: [], candidates: [{ ...candidate, conflicts: [] }] } })
+  assert.ok(!comparison.includes('NEW-MODEL-2027'))
+  const original = await render(AiSolutionCandidateCard, { candidate: solutionCandidate('row', 1, { constructionCode: 'A3-1' }) })
+  assert.ok(original.includes('A3-1'))
+})
+
 nodeTest('工作区显示候选、历史已选、推荐和中文 Stage，推荐不自动成为 Final', async () => {
   const state = solutionFixture({ recommendedCandidateIds: ['A'], selectedCandidateIds: ['C'], candidateCards: [solutionCandidate('A', 1), solutionCandidate('C', null, { selected: true })] })
   const html = await render(AiSolutionWorkspace, workspaceProps(state))
