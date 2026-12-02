@@ -29,6 +29,7 @@ it("天翼云签名使用 HTTPS，预览 inline 与下载 attachment 分开，PU
   expect(preview.searchParams.get("response-content-disposition")).toBe("inline");
   expect(download.searchParams.get("response-content-disposition")).toContain("attachment");
   expect(uploadUrl.searchParams.get("X-Amz-SignedHeaders")?.split(";") ?? []).toContain("content-type");
+  expect(uploadUrl.searchParams.get("x-amz-content-sha256")).toBe("UNSIGNED-PAYLOAD");
   expect(upload.headers["content-type"]).toBe("application/pdf");
 });
 

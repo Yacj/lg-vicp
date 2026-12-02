@@ -84,7 +84,7 @@ export class CtyunObsStorage implements ObjectStorage {
       hostname: this.host,
       method,
       path: `/${encodeObjectKey(objectKey)}`,
-      headers: { host: this.host, ...headers },
+      headers: { host: this.host, "x-amz-content-sha256": "UNSIGNED-PAYLOAD", ...headers },
       query
     }), { expiresIn: expiresSeconds });
     return formatUrl(signed);
