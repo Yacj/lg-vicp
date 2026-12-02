@@ -51,6 +51,8 @@ const envSchema = z.object({
     "必须恰好为 32 字节"
   ),
   STORAGE_PROVIDER: z.enum(["minio", "oss"]).default("oss"),
+  /** 对象存储实际读写目标。aliyun 使用下方 OSS_* 与 STORAGE_ACCESS_KEY；ctyun 使用 CTYUN_OBS_*。只改这一项即可切回。 */
+  STORAGE_ACTIVE: z.enum(["aliyun", "ctyun"]).default("aliyun"),
   STORAGE_BUCKET: z.string().min(3).default("lg-vicp"),
   STORAGE_ENDPOINT: z.string().default("localhost"),
   STORAGE_PORT: z.coerce.number().int().positive().default(9000),
@@ -63,6 +65,12 @@ const envSchema = z.object({
   OSS_REGION: z.string().default("oss-cn-hangzhou"),
   OSS_ENDPOINT: optionalString,
   OSS_INTERNAL: z.stringbool().default(false),
+  /** 天翼云 OBS 区域 endpoint，例如 https://obs.cn-ahwh1.ctyun.cn */
+  CTYUN_OBS_ENDPOINT: optionalString,
+  CTYUN_OBS_REGION: z.string().default("cn-ahwh1"),
+  CTYUN_OBS_BUCKET: optionalString,
+  CTYUN_OBS_ACCESS_KEY: optionalString,
+  CTYUN_OBS_SECRET_KEY: optionalString,
   STORAGE_PRESIGN_EXPIRES_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
   // 单文件上传上限：默认 1GB（甲方图纸/规范文件可达数百 MB），对象存储直传本身无此限制
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
@@ -98,6 +106,11 @@ const envSchema = z.object({
   WECHAT_MINI_APP_ID: optionalString,
   /** 微信小程序 AppSecret，仅服务端使用，禁止返回前端 */
   WECHAT_MINI_APP_SECRET: optionalString
+}).superRefine((value, context) => {
+  if (value.STORAGE_ACTIVE !== "ctyun") return;
+  for (const key of ["CTYUN_OBS_ENDPOINT", "CTYUN_OBS_BUCKET", "CTYUN_OBS_ACCESS_KEY", "CTYUN_OBS_SECRET_KEY"] as const) {
+    if (!value[key]) context.addIssue({ code: "custom", path: [key], message: "STORAGE_ACTIVE=ctyun 时必填" });
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;
