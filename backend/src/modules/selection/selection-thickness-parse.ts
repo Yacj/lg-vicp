@@ -63,6 +63,7 @@ const RANGE_BETWEEN = String.raw`(?:在)?\s*(\d{1,4}(?:\.\d+)?)\s*(?:mm|毫米)?
  */
 const MIN_OP = String.raw`(?:大于等于|不小于|不低于|至少|(?<!不)大于|(?<!不)超过|(?<!不)高于|≥|>=|(?<!不)>|＞)`;
 const MAX_OP = String.raw`(?:小于等于|不大于|不超过|不高于|至多|(?<!不)小于|(?<!不)低于|≤|<=|(?<!不)<|＜)`;
+const EXACT_OP = String.raw`(?:等于|恰好为|刚好是|正好是|(?<![<>≤≥=])=(?!=)|＝)`;
 const NUM = String.raw`(\d{1,4}(?:\.\d+)?)\s*(?:mm|毫米)?`;
 const STRICT_MIN = String.raw`^(?:大于|超过|高于|>|＞)$`;
 const STRICT_MAX = String.raw`^(?:小于|低于|<|＜)$`;
@@ -113,6 +114,7 @@ export function parseThicknessBound(message: string): ParsedThicknessBound | nul
 
       collectMin(window, target);
       collectMax(window, target);
+      collectExact(window, target);
       collectRange(window, target);
       collectSuffixBound(window, target);
     }
@@ -172,6 +174,18 @@ function collectRange(window: string, result: ParsedThicknessBound) {
   }
 }
 
+function collectExact(window: string, result: ParsedThicknessBound) {
+  const pattern = new RegExp(String.raw`${EXACT_OP}\s*${FILLER}\s*${NUM}`, "gi");
+  for (const match of window.matchAll(pattern)) {
+    const value = Number(match[1]);
+    if (!plausible(value)) continue;
+    result.minMm = value;
+    result.minExclusive = false;
+    result.maxMm = value;
+    result.maxExclusive = false;
+  }
+}
+
 function collectMin(window: string, result: ParsedThicknessBound) {
   const pattern = new RegExp(String.raw`${MIN_OP}\s*${FILLER}\s*${NUM}`, "gi");
   for (const match of window.matchAll(pattern)) {
@@ -228,8 +242,12 @@ export function withinOneBound(
 export function describeThicknessBound(bound: ParsedThicknessBound | null | undefined): string {
   if (!bound) return "";
   const parts: string[] = [];
-  if (bound.minMm != null) parts.push(`厚度 ${bound.minExclusive ? ">" : "≥"} ${bound.minMm}mm`);
-  if (bound.maxMm != null) parts.push(`厚度 ${bound.maxExclusive ? "<" : "≤"} ${bound.maxMm}mm`);
+  if (bound.minMm != null && bound.maxMm != null && bound.minMm === bound.maxMm && !bound.minExclusive && !bound.maxExclusive) {
+    parts.push(`厚度 = ${bound.minMm}mm`);
+  } else {
+    if (bound.minMm != null) parts.push(`厚度 ${bound.minExclusive ? ">" : "≥"} ${bound.minMm}mm`);
+    if (bound.maxMm != null) parts.push(`厚度 ${bound.maxExclusive ? "<" : "≤"} ${bound.maxMm}mm`);
+  }
   if (bound.core?.minMm != null) parts.push(`真空绝热板 ${bound.core.minExclusive ? ">" : "≥"} ${bound.core.minMm}mm`);
   if (bound.core?.maxMm != null) parts.push(`真空绝热板 ${bound.core.maxExclusive ? "<" : "≤"} ${bound.core.maxMm}mm`);
   return parts.join("，");

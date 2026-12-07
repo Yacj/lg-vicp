@@ -213,7 +213,7 @@ export function computeTaskProgress(input: SelectionTaskProgressInput): Selectio
          * 不然客户只说「按当量算」「出个报告」就会被同一句追问压住，感觉系统在打转。
          */
         reason: part.targetK != null
-          ? `${partName(part)} K=${part.targetK} 我记下了。${part.applicationPart === "ROOF" ? "屋面" : "外墙"}这边想用哪种系统？不同系统的厚度差很多，先定系统才算得准；不确定的话说「你推荐」，我按默认薄抹灰 I 型先算一版。`
+          ? `${partName(part)} K=${part.targetK} 我记下了。${part.applicationPart === "ROOF" ? "屋面" : "外墙"}这边想用哪种系统？请选择一种就行。`
           : `${part.applicationPart === "ROOF" ? "屋面" : "外墙"}这边想用哪种系统？请选择一种就行。`
       });
     }

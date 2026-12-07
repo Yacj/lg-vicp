@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPlateThickness, plateThicknessFor } from "./insulation-plate.js";
+import { displayThickness, formatPlateThickness, plateThicknessFor } from "./insulation-plate.js";
 
 /**
  * 基准：客户《热工计算汇总表中按标准当量计算和分层计算系统说明》H 列
@@ -65,5 +65,13 @@ describe("保温板成品厚度换算", () => {
   it("展示文案同时给出板厚与芯材", () => {
     expect(formatPlateThickness("I型VICP复合外模板保温系统", 15)).toBe("40mm（芯材 15mm）");
     expect(formatPlateThickness("某种未登记的保温系统", 30)).toBe("30mm");
+  });
+
+  it("复合外模板（CB/Y/G/超低能耗Y/G）当量行存的是可变芯材，displayThickness 也按成品板厚换算", () => {
+    expect(displayThickness("超低能耗用Y型VICP复合外模板保温系统", 40, "EQUIVALENT")).toBe(93);
+    expect(displayThickness("超低能耗用G型VICP复合外模板保温系统", 40, "EQUIVALENT")).toBe(90);
+    expect(displayThickness("CB型VICP复合外模板保温系统", 40, "EQUIVALENT")).toBe(93);
+    expect(displayThickness("I型VICP复合外模板保温系统", 25, "EQUIVALENT")).toBe(25);
+    expect(displayThickness("I型VICP薄抹灰外保温系统", 15, "EQUIVALENT")).toBe(15);
   });
 });

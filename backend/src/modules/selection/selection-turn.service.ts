@@ -24,7 +24,13 @@ import {
 
 export async function applySelectionDeltaTurn(ctx: SelectionTaskContext, message: string, raw: unknown) {
   const parsed = selectionDeltaSchema.safeParse(raw);
-  const delta = parsed.success && selectionDeltaIsGrounded(message, parsed.data) ? parsed.data : null;
+  const activeForGrounding = parsed.success
+    ? await getSelectionTask(ctx).catch(() => null)
+    : null;
+  const implicitPart = activeForGrounding && activeForGrounding.parts.length === 1
+    ? activeForGrounding.parts[0]!.applicationPart
+    : null;
+  const delta = parsed.success && selectionDeltaIsGrounded(message, parsed.data, { implicitPart }) ? parsed.data : null;
   /**
    * 确定性兜底：客户说「外墙 K 不超过 0.30」时，模型是否抽出 targetK 不稳定，
    * 而旧的澄清规则又把 K 当成未知数字去反问，流程会卡死在第三步。
@@ -674,10 +680,10 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
    * 说法要放宽：实测客户说过「对比」「和岩棉板比一下」两种，
    * 前者不带材料词、后者说的是「比一下」而不是「对比」，两种都被当成系统名去匹配了。
    */
-  const bareComparison = /^(对比|比较|对比一下|比较一下|比一下|比一比)\s*[。！!]?$/.test(message.trim());
+  const bareComparison = /^(对比|比较|对比一下|比较一下|比一下|比一比|材料对比|做个对比|做材料对比|加入材料对比)\s*[。！!]?$/.test(message.trim());
   const wantsMaterialComparison = (bareComparison
     || (/对比|比较|比一下|比一比/.test(message)
-      && /岩棉|岩棉板|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料|材料/.test(message)))
+      && /岩棉|岩棉板|热固|石墨|GEPS|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料|材料/.test(message)))
     /**
      * 只在「这句话纯粹是在要对比」时放行。
      * 「当量，顺便和岩棉板对比一下」这种夹带了口径的句子必须照常吸收，
@@ -686,8 +692,11 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
     && !/当量|分层|K\s*值|传热系数|厚度|外墙|屋面|部位/.test(message)
     && !matchFamilyByText(message);
   if (wantsMaterialComparison) { console.log("[ABS_R1] materialCompare"); return null; }
+  const looksLikeProductIntro = /基础性能|基本性能|性能介绍|产品介绍|介绍一下|讲讲|有哪些特点|什么特点|什么材质|是什么材料/.test(message)
+    && !/选型|推荐方案|计算|算一下|当量|分层|传热系数|[Kk]\s*值|厚度|外墙|屋面|对比|报告/.test(message);
   const looksLikeSelection = (text => /外墙|屋面|传热|要做保温|做保温|当量|分层|保温|方案|项目/.test(text))(normalizeDomainText(message));
   const existing = await loadActiveTask(ctx.app.db, ctx.user.id, ctx.conversation.id).catch(() => null);
+  if (!existing && looksLikeProductIntro) return null;
   const published = await ctx.app.db.select({
     code: regions.code, name: regions.name, shortName: regions.shortName, provinceName: regions.provinceName,
     aliases: regions.aliases, climateZoneCode: regions.climateZoneCode, nationalCode: regions.nationalCode,
@@ -807,7 +816,7 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
    * 「按Ⅲ型出报告」里的「Ⅲ型」不是要换系统，是在指定报告对象。
    * 这里先放行，别让系统匹配把「出报告」这句吃掉。
    */
-  const wantsReportNow = /(生成|出|做|整理成|弄)(一?份|个)?(正式|方案)?报告|报告吧|报告发我/.test(message);
+  const wantsReportNow = /(生成|生产|出|做|整理成|弄|给我|来)(一?份|个)?(正式|方案|设计|推荐|设计推荐|选型|热工|技术)?报告|报告(吧|发我|给我|出来)|加入报告/.test(message);
   /**
    * 多选卡片提交的是「系统A、系统B」。以前整串丢给 matchPublishedSystems，
    * 只有名字更长的那套能命中，客户勾了两套、最后只算一套。
@@ -1374,11 +1383,12 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
    * 反问里把两个可能值都列出来，客户点一下或说「是的」都能继续。
    */
   if (waitingK && bareCoefficient != null && (bareCoefficient > 1 || bareCoefficient < 0.05) && !confirmed) {
+    const partLabel = (missingK as { applicationPart?: string } | null)?.applicationPart === "ROOF" ? "屋面" : "外墙";
     const guess = bareCoefficient > 1 ? (bareCoefficient / 10).toFixed(2) : null;
     return {
       hold: guess
-        ? `您说的是 ${bareCoefficient}，还是 ${guess}？常规外墙在 0.2~0.6 这个量级。说「是的」我就按 ${bareCoefficient} 算。`
-        : `您说的 ${bareCoefficient} 偏小，外墙常规在 0.2~0.6。说「是的」我就按这个值算。`,
+        ? `您说的是 ${bareCoefficient}，还是 ${guess}？常规${partLabel}在 0.2~0.6 这个量级。说「是的」我就按 ${bareCoefficient} 算。`
+        : `您说的 ${bareCoefficient} 偏小，${partLabel}常规在 0.2~0.6。说「是的」我就按这个值算。`,
       recommendNow: false,
       dto: current
     };

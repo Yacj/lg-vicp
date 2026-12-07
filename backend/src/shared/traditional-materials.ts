@@ -75,3 +75,28 @@ export const VICP_BASELINE = {
   codeH05: "H05",
   codeH08: "H08"
 }
+
+const MATERIAL_PATTERNS: Array<{ id: string; pattern: RegExp }> = [
+  { id: "trad-rock-wool", pattern: /岩棉/ },
+  { id: "trad-g-phenolic", pattern: /热固/ },
+  { id: "trad-geps", pattern: /石墨|GEPS/i },
+  { id: "trad-xps", pattern: /挤塑|XPS/i },
+  { id: "trad-pu", pattern: /聚氨酯|PU/i }
+];
+
+/**
+ * 客户点名对比某种或某几种材料时（如「和岩棉对比下」「看看岩棉 热固对比数据」），
+ * 只保留被点名的材料；未点名具体材料（如「材料对比」「和传统材料对比」）时返回全部 5 种。
+ */
+export function filterTraditionalMaterialsByMessage<T extends { id: string; name: string }>(
+  materials: readonly T[],
+  message: string
+): T[] {
+  const text = String(message ?? "");
+  const matchedIds = new Set(
+    MATERIAL_PATTERNS.filter(item => item.pattern.test(text)).map(item => item.id)
+  );
+  if (!matchedIds.size) return [...materials];
+  const filtered = materials.filter(item => matchedIds.has(item.id));
+  return filtered.length ? filtered : [...materials];
+}

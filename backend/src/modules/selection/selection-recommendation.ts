@@ -173,8 +173,7 @@ export function keepThinnestCompliant(rows: readonly CandidateResult[], input: S
    * 当量档本身就是成品厚度，不动。
    */
   const picked = [...thinnest.values()].map(row => {
-    if (input.mode !== "LAYERED") return row;
-    const shown = displayThickness(String(row.system.name ?? ""), row.result.thicknessMm, "LAYERED");
+    const shown = displayThickness(String(row.system.name ?? ""), row.result.thicknessMm, input.mode);
     if (shown === row.result.thicknessMm) return row;
     /**
      * 展示用厚度换成成品板厚，但**原始芯材厚度必须留着**：

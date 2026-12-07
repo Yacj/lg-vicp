@@ -48,9 +48,34 @@ export function createThicknessRule(systemId: string, input: {
   return api.post<ThicknessRule>(`${CONSTRUCTION_PREFIX}/thickness-rules/systems/${systemId}/thickness-rules`, input)
 }
 
+export function updateThicknessRule(id: string, input: {
+  calculationMode?: 'EQUIVALENT' | 'LAYERED' | null
+  applicationPart?: 'EXTERNAL_WALL' | 'ROOF' | null
+  minThicknessMm?: number
+  maxThicknessMm?: number | null
+  note?: string | null
+}) {
+  return api.patch<ThicknessRule>(`${CONSTRUCTION_PREFIX}/thickness-rules/thickness-rules/${encodeURIComponent(id)}`, input)
+}
+
+export function publishThicknessRule(id: string) {
+  return api.post<ThicknessRule>(`${CONSTRUCTION_PREFIX}/thickness-rules/thickness-rules/${encodeURIComponent(id)}/publish`)
+}
+
+export function deleteThicknessRule(id: string) {
+  return api.delete<{ id: string }>(`${CONSTRUCTION_PREFIX}/thickness-rules/thickness-rules/${encodeURIComponent(id)}`)
+}
+
+export function annotateConstructionScheme(id: string, input: {
+  isDefault?: boolean
+  atlasPage?: string | null
+}) {
+  return api.patch<ConstructionScheme>(`${CONSTRUCTION_PREFIX}/construction-schemes/${encodeURIComponent(id)}/annotation`, input)
+}
+
 /** 已发布构造方案：热工计算的可选范围，只读 */
 export function fetchPublishedConstructionSchemes(
-  query: { systemId?: string; schemeCode?: string; keyword?: string },
+  query: { systemId?: string; schemeCode?: string; keyword?: string; page?: number; pageSize?: number },
   signal?: AbortSignal
 ): Promise<PageResult<ConstructionScheme>> {
   return api.get<PageResult<ConstructionScheme>>(

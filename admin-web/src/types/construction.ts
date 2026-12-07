@@ -13,6 +13,7 @@ export interface ConstructionScheme {
   id: string
   systemId: string
   schemeCode: string
+  isDefault?: boolean
   name: string
   substrateMaterial: string
   substrateThickness: number | null

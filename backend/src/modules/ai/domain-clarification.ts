@@ -119,7 +119,7 @@ export function customerDomainClarification(semantic: DomainTurnSemantic, messag
     case "PRODUCT_DISCOVERY": case "PRODUCT_DETAIL":
       return "想了解哪款产品？说个名字或者大概用途都行，我先按现有资料介绍。";
     case "MATERIAL_COMPARE":
-      return "想跟哪种材料比？岩棉、XPS、聚氨酯这些我都能算，说个名字就行。";
+      return "请先完成产品选型推荐（说明城市、建筑类型、部位和传热系数要求），拿到推荐方案后我再为你对比传统材料。";
     case "SOLUTION_ADVICE":
       return semantic.adviceFocus === "PROS_CONS" ? "想了解哪种做法的优劣？说说用在外墙还是屋面，我给你对比厚度、防火和施工这些实际差别。"
         : "想看哪类做法？薄抹灰、复合外模板、装饰板这些都行，说个方向我帮你查。";

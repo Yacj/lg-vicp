@@ -878,7 +878,7 @@ onShareAppMessage(() => {
           之前按「让客户直接说构造编号」下线过，但文案没同步改，反而更糟——先恢复展示。
         -->
         <AiQueryCandidates
-          v-if="assistantStore.referenceCandidates && !loadingConversation && !failedConversationId"
+          v-if="assistantStore.referenceCandidates && !assistantStore.sessionReport && !loadingConversation && !failedConversationId"
           :result="assistantStore.referenceCandidates"
           :selected-ids="[]"
           :disabled="!assistantStore.canSend"
