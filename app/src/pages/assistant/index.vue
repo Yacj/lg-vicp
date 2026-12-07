@@ -18,7 +18,6 @@ import AiSelectionCard from '@/components/ai/AiSelectionCard.vue'
 import AiSharePanel from '@/components/ai/AiSharePanel.vue'
 import AiShareSelectBar from '@/components/ai/AiShareSelectBar.vue'
 import AiSolutionWorkspace from '@/components/ai/AiSolutionWorkspace.vue'
-import AiQueryCandidates from '@/components/ai/AiQueryCandidates.vue'
 import AiWelcomeHero from '@/components/ai/AiWelcomeHero.vue'
 import { useChatImageUpload } from '@/composables/useChatImageUpload'
 import { useKeyboardInset } from '@/composables/useKeyboardVisibility'
@@ -872,19 +871,7 @@ onShareAppMessage(() => {
           @open-table="openReferenceTable"
           @pick-system="pickSystem"
         />
-        <!--
-          候选参考表：回答里写着「具体数值见上方表格」，表格必须挂出来，否则客户点进来只看到
-          一句「见上方表格」却什么都没有（2026-12-01 客户两个分层对话都卡在这）。
-          之前按「让客户直接说构造编号」下线过，但文案没同步改，反而更糟——先恢复展示。
-        -->
-        <AiQueryCandidates
-          v-if="assistantStore.referenceCandidates && !assistantStore.sessionReport && !loadingConversation && !failedConversationId"
-          :result="assistantStore.referenceCandidates"
-          :selected-ids="[]"
-          :disabled="!assistantStore.canSend"
-          :notice="''"
-          class="mx-1 mb-3"
-        />
+        <!-- 已按用户要求去掉「本次可选参考方案」卡片面板；上方表格已通过消息内嵌参考表展示 -->
         <AiSolutionWorkspace
           v-if="assistantStore.solutionState && !loadingConversation && !failedConversationId"
           :state="assistantStore.solutionState"
