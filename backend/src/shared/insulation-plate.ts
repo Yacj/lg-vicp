@@ -37,14 +37,16 @@ type FixedLayerRule = {
   fixedMm: number;
   /** 固定层的构成，写进报告里供客户核对 */
   composition: string;
+  /** 当量页原表/库里存的也是可变芯材厚度（复合外模板 CB/Y/G/超低能耗Y/G） */
+  equivalentStoresCore?: boolean;
 };
 
 const FIXED_LAYER_RULES: FixedLayerRule[] = [
-  { match: /超低能耗.*Y型.*外模板/, fixedMm: 53, composition: "VICP复合外模板 40mm + 抗裂与粘结砂浆 13mm" },
-  { match: /超低能耗.*G型.*外模板/, fixedMm: 50, composition: "VICP复合外模板 40mm + 抗裂与粘结砂浆 10mm" },
-  { match: /CB型.*外模板/, fixedMm: 53, composition: "VICP复合外模板 50mm + 抗裂砂浆 3mm" },
-  { match: /Y型.*外模板/, fixedMm: 28, composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 13mm" },
-  { match: /G型.*外模板/, fixedMm: 25, composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 10mm" },
+  { match: /超低能耗.*Y型.*外模板/, fixedMm: 53, composition: "VICP复合外模板 40mm + 抗裂与粘结砂浆 13mm", equivalentStoresCore: true },
+  { match: /超低能耗.*G型.*外模板/, fixedMm: 50, composition: "VICP复合外模板 40mm + 抗裂与粘结砂浆 10mm", equivalentStoresCore: true },
+  { match: /CB型.*外模板/, fixedMm: 53, composition: "VICP复合外模板 50mm + 抗裂砂浆 3mm", equivalentStoresCore: true },
+  { match: /Y型.*外模板/, fixedMm: 28, composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 13mm", equivalentStoresCore: true },
+  { match: /G型.*外模板/, fixedMm: 25, composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 10mm", equivalentStoresCore: true },
   { match: /Ⅲ型.*外模板/, fixedMm: 35, composition: "包覆浆料 17.5mm×2" },
   { match: /Ⅱ型.*外模板/, fixedMm: 30, composition: "包覆浆料 15mm×2" },
   { match: /[IⅠ]型.*外模板/, fixedMm: 25, composition: "包覆浆料 12.5mm×2" },
@@ -130,7 +132,8 @@ export function displayThickness(
   thicknessMm: number,
   mode: string | null | undefined
 ): number {
-  if (mode !== "LAYERED") return thicknessMm;
+  const rule = FIXED_LAYER_RULES.find(item => item.match.test(String(systemName ?? "")));
+  if (mode !== "LAYERED" && !rule?.equivalentStoresCore) return thicknessMm;
   const plate = plateThicknessFor(systemName, thicknessMm);
   return plate.verified ? plate.plateMm : thicknessMm;
 }

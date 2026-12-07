@@ -7,6 +7,7 @@ import { ForbiddenError } from "../../shared/errors.js";
 import { ok } from "../../shared/response.js";
 import {
   createConstructionLayer,
+  annotateConstructionScheme,
   createConstructionScheme,
   createInsulationSystem,
   createSchemeDocument,
@@ -48,6 +49,7 @@ import {
   constructionLayerListQuerySchema,
   constructionLayerUpdateSchema,
   constructionOptionListQuerySchema,
+  constructionSchemeAnnotationSchema,
   constructionSchemeCreateSchema,
   constructionSchemeDto,
   constructionSchemeListQuerySchema,
@@ -221,6 +223,18 @@ export async function constructionRoutes(app: FastifyInstance) {
   }, async (request) => {
     const actor = requirePermission(request, SCHEME_PERMS.update);
     return ok(request, await updateConstructionScheme(app, request, actor, request.params.id, request.body));
+  });
+
+  route.patch("/construction-schemes/:id/annotation", {
+    preHandler: [app.authenticate],
+    schema: {
+      tags: [CONSTRUCTION_TAG], summary: "维护构造方案默认标记与图集页次",
+      params: uuidParams, body: constructionSchemeAnnotationSchema,
+      response: { 200: CONSTRUCTION_RESPONSES.schemeSingle }
+    }
+  }, async (request) => {
+    const actor = requirePermission(request, SCHEME_PERMS.update);
+    return ok(request, await annotateConstructionScheme(app, request, actor, request.params.id, request.body));
   });
 
   route.delete("/construction-schemes/:id", {

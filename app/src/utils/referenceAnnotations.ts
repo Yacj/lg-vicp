@@ -6,7 +6,8 @@ export function readableReferenceAnnotations(values: readonly string[] | undefin
     .map(value => value.trim())
     .filter(value => value
       && !/\b(?:layers|options|null|renderModel|constructionId|optionId|thicknessMm|rValue|productThermalResistance|totalThermalResistance|kValue)\b/i.test(value)
-      && !/按构造编号.*(?:分为|划分|拆分)/.test(value))
+      && !/按构造编号.*(?:分为|划分|拆分)/.test(value)
+      && !/仅有材料层\/芯层热阻，产品整体热阻未核验，不作自动热工同步/.test(value))
 }
 import type { KnowledgePageRenderModel } from '@/api/reference-page'
 import { constructionLabel } from '@/utils/thermalSourceLabels'

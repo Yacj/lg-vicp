@@ -47,7 +47,18 @@ const sourceNotes = computed(() => groups.value.flatMap(group => [
     text,
   }))),
 ]))
-const pageNotes = computed(() => readableReferenceAnnotations(props.pageNotes))
+const pageNotes = computed(() => {
+  const raw = readableReferenceAnnotations(props.pageNotes)
+  const seen = new Set<string>()
+  const deduped: string[] = []
+  for (const item of raw) {
+    const normalized = item.replace(/^第\d+组构造第\d+档/, '部分档位')
+    if (seen.has(normalized)) continue
+    seen.add(normalized)
+    deduped.push(normalized === item ? item : normalized)
+  }
+  return deduped
+})
 const sharedResistance = computed(() => hasSharedSourceResistance(props.constructions))
 const bodyHeight = computed(() => props.viewportHeight
   ? `${Math.max(1, props.viewportHeight - headerHeight.value)}px`

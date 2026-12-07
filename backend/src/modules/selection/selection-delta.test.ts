@@ -85,4 +85,28 @@ describe("选型语义增量", () => {
       expect.objectContaining({ applicationPart: "ROOF", targetK: 0.25, targetKComparator: "LTE" })
     ]);
   });
+
+  it("单部位追问改条件允许省略部位词，且兼容 .3 / 0.30 数值写法", () => {
+    const followUp = "K 改成 .30";
+    const delta = selectionDeltaSchema.parse({
+      cityText: null,
+      buildingTypeText: null,
+      comparisonRequested: null,
+      parts: [{ applicationPart: "EXTERNAL_WALL", systemText: null, targetK: 0.3, comparator: "LTE", calculationMode: null, evidence: "K 改成 .30" }],
+      evidence: "K 改成 .30"
+    });
+    expect(selectionDeltaIsGrounded(followUp, delta)).toBe(false);
+    expect(selectionDeltaIsGrounded(followUp, delta, { implicitPart: "EXTERNAL_WALL" })).toBe(true);
+    expect(selectionDeltaIsGrounded(followUp, delta, { implicitPart: "ROOF" })).toBe(false);
+
+    const wrongPartMsg = "屋面 K 改成 0.25";
+    const wrongPartDelta = selectionDeltaSchema.parse({
+      cityText: null,
+      buildingTypeText: null,
+      comparisonRequested: null,
+      parts: [{ applicationPart: "EXTERNAL_WALL", systemText: null, targetK: 0.25, comparator: "LTE", calculationMode: null, evidence: "屋面 K 改成 0.25" }],
+      evidence: "屋面 K 改成 0.25"
+    });
+    expect(selectionDeltaIsGrounded(wrongPartMsg, wrongPartDelta, { implicitPart: "EXTERNAL_WALL" })).toBe(false);
+  });
 });

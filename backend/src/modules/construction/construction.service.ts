@@ -295,6 +295,41 @@ export async function updateConstructionScheme(
   });
 }
 
+export async function annotateConstructionScheme(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  actor: AuthUser,
+  id: string,
+  input: { isDefault?: boolean; atlasPage?: string | null }
+) {
+  const meta = SCHEME_META();
+  const [existing] = await app.db.select().from(constructionSchemes).where(eq(constructionSchemes.id, id)).limit(1);
+  if (!existing) throw new ConstructionError("CONSTRUCTION_ENTITY_NOT_FOUND", "构造方案不存在");
+  if (existing.status === "DISABLED") {
+    throw new ConstructionError("CONSTRUCTION_STATUS_CONFLICT", "已停用的构造方案不能修改标注");
+  }
+  return app.db.transaction(async (tx) => {
+    if (input.isDefault === true) {
+      await tx.update(constructionSchemes)
+        .set({ isDefault: false, updatedById: actor.id, updatedAt: new Date() })
+        .where(eq(constructionSchemes.systemId, existing.systemId));
+    }
+    const [updated] = await tx.update(constructionSchemes).set({
+      isDefault: input.isDefault === undefined ? existing.isDefault : input.isDefault,
+      atlasPage: input.atlasPage === undefined ? existing.atlasPage : (input.atlasPage?.trim() || null),
+      updatedById: actor.id,
+      updatedAt: new Date()
+    }).where(eq(constructionSchemes.id, id)).returning();
+    await writeAuditLog({
+      db: tx, request, actor,
+      action: AUDIT_ACTIONS.MD_ENTITY_UPDATED, targetType: meta.kind, targetId: id,
+      beforeJson: { isDefault: existing.isDefault, atlasPage: existing.atlasPage },
+      afterJson: { isDefault: updated!.isDefault, atlasPage: updated!.atlasPage }
+    });
+    return updated!;
+  });
+}
+
 export async function deleteConstructionScheme(
   app: FastifyInstance, request: FastifyRequest, actor: AuthUser, id: string
 ) {

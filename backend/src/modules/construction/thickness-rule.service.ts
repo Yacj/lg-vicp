@@ -116,8 +116,8 @@ export async function updateThicknessRule(
 ) {
   const [existing] = await app.db.select().from(systemThicknessRules).where(eq(systemThicknessRules.id, id)).limit(1);
   if (!existing) throw new NotFoundError("厚度规则不存在");
-  if (existing.status === "PUBLISHED") {
-    ruleError("THICKNESS_RULE_PUBLISHED_IMMUTABLE", "已发布规则不能直接修改，请先新增一条并停用旧规则");
+  if (existing.status === "DISABLED") {
+    ruleError("THICKNESS_RULE_DISABLED_IMMUTABLE", "已停用规则不能修改");
   }
   const nextMin = input.minThicknessMm ?? existing.minThicknessMm ?? 0;
   const nextMax = input.maxThicknessMm === undefined ? existing.maxThicknessMm : input.maxThicknessMm;
@@ -175,7 +175,6 @@ export async function deleteThicknessRule(
 ) {
   const [existing] = await app.db.select().from(systemThicknessRules).where(eq(systemThicknessRules.id, id)).limit(1);
   if (!existing) throw new NotFoundError("厚度规则不存在");
-  if (existing.status !== "DRAFT") ruleError("THICKNESS_RULE_DELETE_FORBIDDEN", "只有草稿规则可以删除，已发布的请停用");
   await app.db.delete(systemThicknessRules).where(eq(systemThicknessRules.id, id));
   await writeAuditLog({
     db: app.db, request, actor,

@@ -107,10 +107,16 @@ export const constructionSchemeCreateSchema = z.object({
 });
 export const constructionSchemeUpdateSchema = constructionSchemeCreateSchema.partial();
 
+export const constructionSchemeAnnotationSchema = z.object({
+  isDefault: z.boolean().optional(),
+  atlasPage: z.string().trim().max(40).nullable().optional()
+});
+
 export const constructionSchemeDto = z.object({
   id: z.uuid(),
   systemId: z.uuid(),
   schemeCode: z.string(),
+  isDefault: z.boolean().optional(),
   version: z.number(),
   name: z.string(),
   substrateMaterial: z.string(),

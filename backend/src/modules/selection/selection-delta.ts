@@ -6,6 +6,17 @@ function hasVerbatimEvidence(message: string, evidence: string) {
   return evidence.trim().length > 0 && message.includes(evidence);
 }
 
+/** 数值核验兼容尾零与省略前导零（如 0.30 / .3 与 0.3 等价）。 */
+function hasNumericEvidence(evidence: string, target: number) {
+  if (evidence.includes(String(target))) return true;
+  const matches = evidence.match(/(?:\d+(?:\.\d+)?|\.\d+)/g);
+  if (!matches) return false;
+  return matches.some(token => {
+    const parsed = Number(token);
+    return Number.isFinite(parsed) && Math.abs(parsed - target) < 1e-9;
+  });
+}
+
 /**
  * 语义层只允许提交本轮条件增量。
  * 体系、城市、产品的正式 ID 不在这里出现，由后端对照已发布主数据绑定。
@@ -48,16 +59,28 @@ export function groundComparator(evidence: string, proposed: "LT" | "LTE" | null
   return proposed ?? "LTE";
 }
 
-export function selectionDeltaIsGrounded(message: string, delta: SelectionDelta): boolean {
+export function selectionDeltaIsGrounded(
+  message: string,
+  delta: SelectionDelta,
+  options?: { implicitPart?: SelectionApplicationPart | null }
+): boolean {
   if (!hasVerbatimEvidence(message, delta.evidence)) return false;
   if (delta.cityText && !hasVerbatimEvidence(message, delta.cityText)) return false;
   if (delta.buildingTypeText && !hasVerbatimEvidence(message, delta.buildingTypeText)) return false;
   if (delta.comparisonRequested === true && !delta.evidence.includes("对比") && !delta.evidence.includes("比较")) return false;
+  const allowImplicitPart = Boolean(options?.implicitPart && delta.parts.length === 1);
   return delta.parts.every(part => {
     if (!hasVerbatimEvidence(message, part.evidence)) return false;
-    if (!PART_WORDS[part.applicationPart].some(word => part.evidence.includes(word))) return false;
+    const hasOwnPartWord = PART_WORDS[part.applicationPart].some(word => part.evidence.includes(word));
+    const otherPart: SelectionApplicationPart = part.applicationPart === "EXTERNAL_WALL" ? "ROOF" : "EXTERNAL_WALL";
+    const hasOtherPartWord = PART_WORDS[otherPart].some(word => part.evidence.includes(word));
+    if (!hasOwnPartWord) {
+      if (!(allowImplicitPart && part.applicationPart === options?.implicitPart && !hasOtherPartWord)) {
+        return false;
+      }
+    }
     if (part.systemText && !hasVerbatimEvidence(part.evidence, part.systemText) && !hasVerbatimEvidence(message, part.systemText)) return false;
-    if (part.targetK != null && !part.evidence.includes(String(part.targetK))) return false;
+    if (part.targetK != null && !hasNumericEvidence(part.evidence, part.targetK)) return false;
     return groundComparator(part.evidence, part.comparator) !== null || part.targetK == null;
   });
 }

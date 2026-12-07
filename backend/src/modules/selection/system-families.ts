@@ -227,6 +227,8 @@ export function explicitSpecClassIn(message: string): string | null {
     [/(?:II|Ⅱ)\s*型|二\s*型/, "II型"],
     [/(?:I|Ⅰ)\s*型|一\s*型/, "I型"],
     [/\bCB\s*型/i, "CB型"],
+    [/超低能耗用\s*Y\s*型/i, "超低能耗用Y型"],
+    [/超低能耗用\s*G\s*型/i, "超低能耗用G型"],
     [/超低能耗用\s*(?:Y|G)\s*型/i, "超低能耗用型号"],
     [/\bY\s*型/i, "Y型"],
     [/\bG\s*型/i, "G型"]
@@ -334,6 +336,8 @@ export function pickSystemInFamilyBySpec<T extends { id: string; name: string }>
     if (wanted === "Y型") return /Y型/.test(name) && !/超低能耗用/.test(name);
     if (wanted === "G型") return /G型/.test(name) && !/超低能耗用/.test(name);
     if (wanted === "CB型") return /CB型/i.test(name);
+    if (wanted === "超低能耗用Y型") return /超低能耗用.*Y型/i.test(name);
+    if (wanted === "超低能耗用G型") return /超低能耗用.*G型/i.test(name);
     if (wanted === "超低能耗用型号") return /超低能耗用/.test(name);
     return false;
   });

@@ -3,7 +3,7 @@ import { solutionSelectionSummary } from "./solution-selection-summary.js";
 import { reportNextStep } from "./report-next-step.js";
 import { renderReferenceDataConflict } from "../../shared/reference-data-conflict.js";
 import { displayThickness, plateThicknessFor } from "../../shared/insulation-plate.js";
-import { TRADITIONAL_MATERIALS } from "../../shared/traditional-materials.js";
+import { filterTraditionalMaterialsByMessage, TRADITIONAL_MATERIALS, VICP_BASELINE } from "../../shared/traditional-materials.js";
 import { parseThicknessRecalcIntent, parseThicknessRecalcLoose } from "../thermal/parse-thickness-recalc.js";
 import { resolveDomainTurn } from "./ai-domain-turn-decision.service.js";
 import { expandBusinessAliases } from "../selection/selection-turn.service.js";
@@ -59,7 +59,6 @@ import { isIdentityOrCapabilityQuestion } from "../../shared/identity-question.j
 import { productRecommendationAsk, shouldAppendRecommendationAsk } from "./product-recommendation-ask.js";
 import { groupCandidateBars } from "./comparison-bars.js";
 import { stripInternalReviewNotes } from "../../shared/customer-facing-notes.js";
-import { VICP_BASELINE } from "../../shared/traditional-materials.js";
 import { buildMaterialComparisonPayload, loadTraditionalMaterials, resolveFixedResistance, type MaterialComparisonPayload } from "../comparison/material-comparison.service.js";
 import { isAbortError, startSseStream, writeProgress, writeSse } from "./ai-sse.js";
 import { createProcessingProgress } from "./ai-processing-progress.js";
@@ -1154,7 +1153,7 @@ export async function streamConversationReply(options: {
    * 其实我们自己的对比表（岩棉/热固/GEPS/XPS/聚氨酯）就能算，不该绕开。
    */
   const wantsTraditionalCompare = /对比|比较|比一下|比一比|哪个厚|谁更厚/.test(content)
-    && /岩棉|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料/.test(content);
+    && /岩棉|热固|石墨|GEPS|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料/.test(content);
   const structuredRequest = !selectionHold && !recommendNow && domainDecision && !domainDecision.semantic?.pageQuery
     && !wantsTraditionalCompare
     && (domainDecision.mutation === "QUERY" || domainDecision.requiresCandidateQuery)
@@ -1251,10 +1250,10 @@ export async function streamConversationReply(options: {
    * 于是永远走不到对比表，只能由模型泛泛回一句「资料里没有岩棉板的参考档位」。
    * 这里让对比轮也进来：用任务里已确认的 K 和档位算出对比，不重复推送候选表。
    */
-  const bareCompareTurn = /^(对比|比较|对比一下|比较一下|比一下|比一比)\s*[。！!]?$/.test(content.trim());
+  const bareCompareTurn = /^(对比|比较|对比一下|比较一下|比一下|比一比|材料对比|做个对比|做材料对比|加入材料对比)\s*[。！!]?$/.test(content.trim());
   const wantsCompareTurn = bareCompareTurn
     || (/对比|比较|比一下|比一比|哪个厚|谁更厚/.test(content)
-      && /岩棉|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料/.test(content));
+      && /岩棉|热固|石墨|GEPS|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料/.test(content));
   if (recommendNow || wantsCompareTurn) {
     const active = await loadActiveTask(app.db, user.id, conversation.id).catch(() => null);
     const part = active?.parts.find(item => item.targetK != null) ?? active?.parts[0];
@@ -1300,35 +1299,25 @@ export async function streamConversationReply(options: {
         return undefined;
       })(),
     }) : null;
+    if (wantsCompareTurn && (!selectionRecommend || !selectionRecommend.candidates.length)) {
+      compareNarrative = "请先完成产品选型推荐（确认城市、建筑类型、保温体系与目标传热系数 K），拿到推荐方案后我再为你做材料对比。";
+    }
     if (selectionRecommend) {
       if (!wantsCompareTurn) await publishCandidateResult({ ...solutionContext, taskState: taskDecision.state, onEvent: onCandidateEvent }, {
         query: selectionRecommend.queryState,
         candidates: selectionRecommend.candidates,
         createdAt: new Date().toISOString()
       });
-      /**
-       * 推荐之后补一张「同样做到这个 K，传统材料要厚多少」的对比。
-       * 固定热阻取自真实推荐档位（总热阻 − 保温层热阻），不假设墙体；
-       * 对照材料只取产品管理里标记为「传统」的已发布产品，没有就整张表不出。
-       */
-      /**
-       * 对比基准要跟着客户选的档位走：客户定了 45mm，就拿 45mm 去比，
-       * 而不是固定用最薄档。前面已经加载过 activeSolution，这里直接复用。
-       */
       const selectedCandidateId = (activeSolution as { selectedCandidateIds?: string[] } | null)?.selectedCandidateIds?.[0];
       const candidateList = selectionRecommend.candidates;
       type Candidate = (typeof candidateList)[number];
-      /**
-       * 客户选了几套体系，就各有一套自己的对比基准。
-       * 以前只取 candidateList[0]：客户明明选了两套，表里却只有一套，
-       * 既没说用的是哪套、也没说另一套去哪了。
-       */
       // 每个体系出一个代表档位，客户选了两套就出两张表
       const bars = groupCandidateBars(candidateList, selectedCandidateId);
       // 客户开口要对比才出表；推荐那一轮只做邀请，不硬塞对比结果
-      const wantsCompare = /对比|比较|比一比|比一下|比比|哪个好|优势|差别|区别|差在哪|和.{1,8}比|跟.{1,8}比|比.{1,4}怎么样/.test(content);
+      const wantsCompare = wantsCompareTurn || /对比|比较|比一比|比一下|比比|哪个好|优势|差别|区别|差在哪|和.{1,8}比|跟.{1,8}比|比.{1,4}怎么样/.test(content);
       if (bars.length && effectiveTargetK != null && wantsCompare) {
-        const materials = await loadTraditionalMaterials(app.db).catch(() => []);
+        const allMaterials = await loadTraditionalMaterials(app.db).catch(() => []);
+        const materials = filterTraditionalMaterialsByMessage(allMaterials, content);
         const built: Array<{ candidate: Candidate; comparison: MaterialComparisonPayload }> = [];
         for (const candidate of bars) {
           // 线上存在「产品层热阻 = 总热阻」的档位，相减为 0，此时回落到表面换热阻 + 基层墙体
@@ -1786,23 +1775,19 @@ export async function streamConversationReply(options: {
                * 薄抹灰分层时只说 10mm 是错的，保温板实际是 10 + 5 + 5 = 20mm。
                * 以前这里限定了 isEquivalentMode，分层就退回报芯材，导致对话说 10mm、报告说 20mm。
                */
-              const shownThickness = thinnest.systemName
-                ? displayThickness(thinnest.systemName, Number(thinnest.thicknessMm),
-                  (recPart as { calculationMode?: string | null } | undefined)?.calculationMode ?? null)
-                : Number(thinnest.thicknessMm);
-              /**
-               * 成品厚度后面带上组成（芯材 X + 固定层 Y）。
-               *
-               * 客户要看成品板厚（下单用），但图集表格里那一列是芯材，
-               * 只报 70mm 会和表里的 45mm 对不上，客户会以为算错了
-               * （实测 2026-12-01：分层 >40mm 时表格 45、文案 70，K 都是 0.159）。
-               * 加上组成就能两头对上，也不用客户自己减。
-               */
+              const sourceCoreMm = (thinnest as { sourceThicknessMm?: number | null }).sourceThicknessMm;
+              const rawCoreMm = sourceCoreMm != null ? Number(sourceCoreMm) : Number(thinnest.thicknessMm);
+              const shownThickness = sourceCoreMm != null
+                ? Number(thinnest.thicknessMm)
+                : (thinnest.systemName
+                  ? displayThickness(thinnest.systemName, Number(thinnest.thicknessMm),
+                    (recPart as { calculationMode?: string | null } | undefined)?.calculationMode ?? null)
+                  : Number(thinnest.thicknessMm));
               const plate = thinnest.systemName
-                ? plateThicknessFor(String(thinnest.systemName), Number(thinnest.thicknessMm))
+                ? plateThicknessFor(String(thinnest.systemName), rawCoreMm)
                 : null;
-              const composition = plate?.verified && plate.fixedMm > 0 && plate.plateMm !== Number(thinnest.thicknessMm)
-                ? `，芯材 ${Number(thinnest.thicknessMm)} + 固定层 ${plate.fixedMm}`
+              const composition = plate?.verified && plate.fixedMm > 0 && shownThickness !== rawCoreMm
+                ? `，芯材 ${rawCoreMm} + 固定层 ${plate.fixedMm}`
                 : "";
               return `，最薄 **${shownThickness}mm**${composition}（K=${Number(thinnest.kValue).toFixed(3)}${scopeCount > 1 && thinnest.systemName ? `，${thinnest.systemName}` : ""}）`;
             })()
