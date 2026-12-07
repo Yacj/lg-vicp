@@ -290,7 +290,7 @@ async function removeFile(file: FileRecord) {
       </view>
 
       <view v-else-if="!files.length" class="app-panel-flat overflow-hidden px-4 py-8">
-        <wd-empty image="content" description="暂无补充资料，需要时再上传即可" />
+        <AppEmpty tip="暂无补充资料，需要时再上传即可" />
       </view>
 
       <view v-else class="app-panel-flat overflow-hidden">

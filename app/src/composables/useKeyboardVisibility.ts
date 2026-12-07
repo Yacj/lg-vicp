@@ -53,9 +53,14 @@ export function readKeyboardHeight(payload: unknown): number | null {
   return null
 }
 
-/** 供输入组件在 keyboardheightchange 事件里回补键盘高度，驱动 tabbar 隐藏与占位。 */
+/** 供输入组件在 keyboardheightchange 事件里回补键盘高度。 */
 export function reportKeyboardHeight(height: number) {
   setKeyboardHeight(height)
+}
+
+/** 只读共享键盘高度，不注册监听，避免组件卸载时把高度清零。 */
+export function useKeyboardInset() {
+  return computed(() => keyboardHeight.value)
 }
 
 function setViewportHeight(height: number) {

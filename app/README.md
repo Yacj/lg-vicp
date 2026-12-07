@@ -1,4 +1,4 @@
-接口环境（2026-10-24）：Vite 从 App 根目录读取 `.env.development`、`.env.staging` 和 `.env.production`，当前统一使用 `https://lgapi.zblack.cn`。H5 开发通过同源 `/api` 代理转发到该线上地址；生产 H5、小程序及 App 使用绝对地址，未配置时也默认线上地址。修改环境变量后须重启开发服务或重新构建。
+接口环境（2026-10-24）：Vite 从 App 根目录读取 `.env.development`、`.env.staging` 和 `.env.production`，当前统一使用 `https://api.lange.gf-cloud.cn`。H5 开发通过同源 `/api` 代理转发到该线上地址；生产 H5、小程序及 App 使用绝对地址，未配置时也默认线上地址。修改环境变量后须重启开发服务或重新构建。
 
 复杂图集表格（2026-10-17）：沿用后端来源列头、原层号和分组；简图说明可展开，完整表保留全部档位，产品整体R无值时不固定增列。B/App使用同一确认事实，旧资料不在客户端纠正。验证范围及不足见[三端修复记录](../backend/docs/ai/atlas-source-layout-and-a3-2026-10-17.md)。
 

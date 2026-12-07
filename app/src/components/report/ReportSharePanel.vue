@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { AiShareLinkRecord, ApiEnvelope, CreateShareResult } from '@/api/types'
+import type { AiShareLinkRecord, ApiEnvelope, CreateShareResult, DownloadUrlResult } from '@/api/types'
+import { reportApi } from '@/api/modules/reports'
 import { shareApi } from '@/api/modules/shares'
 import { formatReportDate } from '@/constants/reports'
 
@@ -24,23 +25,128 @@ const title = ref('')
 const creating = ref(false)
 const created = ref<CreateShareResult | null>(null)
 const disablingId = ref('')
+const filePath = ref('')
+const preparingFile = ref(false)
+const prepareFailed = ref(false)
+const prepareMessage = ref('')
+let prepareRevision = 0
+/** 小程序直接转发 PDF 文件，不创建分享页，也不展示历史链接 */
+const isMiniProgram = ref(false)
+// #ifdef MP-WEIXIN
+isMiniProgram.value = true
+// #endif
 
 const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value),
 })
 
+const fileShareHint = computed(() => {
+  if (prepareFailed.value)
+    return prepareMessage.value || '文件准备失败，请重试'
+  if (filePath.value)
+    return '将把 PDF 文件发给微信好友'
+  return '正在准备 PDF 文件'
+})
+
 watch(
   () => props.modelValue,
   (value) => {
-    if (value) {
-      title.value = props.defaultTitle
-      created.value = null
-      creating.value = false
-      disablingId.value = ''
+    if (!value) {
+      prepareRevision++
+      return
     }
+    title.value = props.defaultTitle
+    created.value = null
+    creating.value = false
+    disablingId.value = ''
+    filePath.value = ''
+    preparingFile.value = false
+    prepareFailed.value = false
+    prepareMessage.value = ''
+    if (isMiniProgram.value)
+      void preparePdfFile()
   },
 )
+
+function pdfFileName(value: string) {
+  const cleaned = value.replace(/[\\/:*?"<>|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+  const base = cleaned || '报告'
+  return base.toLowerCase().endsWith('.pdf') ? base : `${base}.pdf`
+}
+
+async function preparePdfFile() {
+  if (!props.reportId || !isMiniProgram.value)
+    return
+  const id = props.reportId
+  const revision = ++prepareRevision
+  const current = () => props.modelValue && revision === prepareRevision && props.reportId === id
+  filePath.value = ''
+  prepareFailed.value = false
+  prepareMessage.value = ''
+  preparingFile.value = true
+  try {
+    const response = await reportApi.getArtifactDownloadUrl(id, 'PDF').send(true) as ApiEnvelope<DownloadUrlResult>
+    if (!current())
+      return
+    const url = response.data?.url
+    if (!url)
+      throw new Error('报告文件地址为空，请稍后重试')
+    const tempFilePath = await new Promise<string>((resolve, reject) => {
+      uni.downloadFile({
+        url,
+        success: (result) => {
+          if (typeof result.statusCode === 'number' && result.statusCode !== 200) {
+            reject(new Error('文件下载失败，请重试'))
+            return
+          }
+          if (!result.tempFilePath) {
+            reject(new Error('文件下载失败，未获得临时文件'))
+            return
+          }
+          resolve(result.tempFilePath)
+        },
+        fail: () => reject(new Error('文件下载失败，请检查网络')),
+      })
+    })
+    if (!current())
+      return
+    filePath.value = tempFilePath
+  }
+  catch (error) {
+    if (!current())
+      return
+    prepareFailed.value = true
+    prepareMessage.value = error instanceof Error ? error.message : '文件准备失败，请重试'
+  }
+  finally {
+    if (current())
+      preparingFile.value = false
+  }
+}
+
+function sharePdfFile() {
+  const path = filePath.value
+  if (!path)
+    return
+  if (typeof uni.shareFileMessage !== 'function') {
+    toastInfo('当前微信版本不支持转发文件')
+    return
+  }
+  uni.shareFileMessage({
+    filePath: path,
+    fileName: pdfFileName(props.defaultTitle),
+    success: () => {
+      visible.value = false
+    },
+    fail: (error) => {
+      const message = (error as { errMsg?: string }).errMsg || ''
+      if (message.includes('cancel'))
+        return
+      toastInfo('分享失败，请重试')
+    },
+  })
+}
 
 function linkMeta(link: AiShareLinkRecord) {
   const views = `已访问 ${link.viewCount} 次`
@@ -141,6 +247,19 @@ function close() {
         </view>
       </view>
 
+      <!-- #ifdef MP-WEIXIN -->
+      <text class="report-share-panel__hint">
+        {{ fileShareHint }}
+      </text>
+      <button v-if="prepareFailed" class="report-share-panel__primary" @click="preparePdfFile">
+        重试
+      </button>
+      <button v-else class="report-share-panel__primary" :disabled="!filePath || preparingFile" @click="sharePdfFile">
+        分享给微信好友
+      </button>
+      <!-- #endif -->
+
+      <!-- #ifndef MP-WEIXIN -->
       <template v-if="!created">
         <view class="report-share-panel__field">
           <text class="report-share-panel__label">
@@ -171,18 +290,9 @@ function close() {
             {{ created.message }}
           </text>
         </view>
-
-        <!-- #ifdef MP-WEIXIN -->
-        <button class="report-share-panel__primary" open-type="share">
-          分享给微信好友
-        </button>
-        <!-- #endif -->
-
-        <!-- #ifdef H5 -->
         <button class="report-share-panel__primary" @click="copyLink(created.share.token)">
           复制链接
         </button>
-        <!-- #endif -->
       </template>
 
       <view v-if="links.length" class="report-share-panel__links">
@@ -209,6 +319,7 @@ function close() {
           </wd-button>
         </view>
       </view>
+      <!-- #endif -->
     </view>
   </wd-popup>
 </template>

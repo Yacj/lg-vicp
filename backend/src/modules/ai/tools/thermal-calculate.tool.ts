@@ -512,7 +512,68 @@ export async function emitReferencePages(
   if (rejectedPageIds.length > 0) {
     ctx.app.log.warn({ pageIds: rejectedPageIds }, "热工参考页当前不满足正式知识版本访问条件，已跳过签名输出");
   }
-  const pages = await Promise.all(validRows.map(async (row) => {
+  /**
+   * 页面块顺序要跟着候选顺序走（也就是客户勾选系统的顺序）。
+   * 这批行是 inArray 查出来的，没有 orderBy，数据库返回什么顺序就渲染什么顺序，
+   * 于是「先选薄抹灰、再选复合」被排成「复合 II → 薄抹灰 I → 薄抹灰 II → 复合 I」。
+   */
+  const pageOrder = new Map(pageIds.map((pageId, index) => [pageId, index]));
+  const orderedRows = [...validRows].sort((left, right) => (pageOrder.get(left.pageId) ?? Number.MAX_SAFE_INTEGER) - (pageOrder.get(right.pageId) ?? Number.MAX_SAFE_INTEGER));
+  /**
+   * 页面里必须真的有这个构造编号，才允许把候选挂上去。
+   *
+   * 线上出现过「外墙A1-3 的档位挂到了复合体系 C2 那一页」，
+   * 结果表格显示 C2-3、推荐写的却是 A1-4，顺序也跟着体系乱跳。
+   * 页内构造编号对不上就整条丢掉，宁可少一张表，也不给错的表。
+   */
+  candidates = candidates.filter((candidate) => {
+    const page = validRows.find(row => row.pageId === candidate.sourcePageId);
+    if (!page) return true;
+    const model = readableRenderModel(page.pageId, page.metadata, visiblePageLabel(page), page.versionId);
+    const codes = (model?.constructions ?? [])
+      .map((construction) => {
+        const raw = construction as { constructionCode?: string, code?: string, identifier?: string, title?: string };
+        return String(raw.constructionCode ?? raw.code ?? raw.identifier ?? raw.title ?? "").replace(/^外墙/, "").trim();
+      })
+      .filter(Boolean);
+    if (!codes.length || !candidate.schemeCode) return true;
+    const target = String(candidate.schemeCode).replace(/^外墙/, "").trim();
+    const hit = codes.includes(target);
+    if (!hit) ctx.app.log.warn({ schemeCode: target, pageId: page.pageId, codes }, "PAGE_CODE_MISMATCH");
+    return hit;
+  });
+  /**
+   * 表格只画客户这套体系实际在算的构造。
+   * 图集一页往往并排 A1-1~A1-4 四个构造，全画出来客户找不到重点，
+   * 而且默认只算 A1-1（其余构造基层导热系数低，容易被误选）。
+   */
+  const allowedConstructionCodes = new Set(
+    candidates
+      .map(candidate => String(
+        (candidate as { schemeCode?: string, constructionCode?: string }).schemeCode
+        ?? (candidate as { constructionCode?: string }).constructionCode
+        ?? ""
+      ).replace(/^(外墙|屋面)/, "").trim())
+      .filter(Boolean)
+  )
+  const filterRenderModel = <T,>(model: T): T => {
+    const renderModel = model as unknown as {
+      constructions?: Array<Record<string, unknown>>,
+      systems?: Array<Record<string, unknown>>
+    } | null
+    if (!renderModel || !allowedConstructionCodes.size) return model
+    // 不同页的渲染模型字段名不一样：结构化页是 constructions，图集页是 systems
+    const key = Array.isArray(renderModel.constructions) ? "constructions"
+      : Array.isArray(renderModel.systems) ? "systems" : null
+    if (!key) return model
+    const list = (renderModel[key] ?? []) as Array<Record<string, unknown>>
+    const kept = list.filter(item =>
+      allowedConstructionCodes.has(String(item.constructionCode ?? "").replace(/^(外墙|屋面)/, "").trim()))
+    return kept.length && kept.length < list.length
+      ? ({ ...renderModel, [key]: kept } as unknown as T)
+      : model
+  }
+  const pages = await Promise.all(orderedRows.map(async (row) => {
     const physicalPageNumber = row.physicalPageNumber ?? row.pageNumber;
     return {
       pageId: row.pageId,
@@ -523,7 +584,7 @@ export async function emitReferencePages(
       physicalPageNumber,
       pageLabel: visiblePageLabel(row),
       pageImageObjectKey: row.pageImageObjectKey,
-      renderModel: readableRenderModel(row.pageId, row.metadata, visiblePageLabel(row), row.versionId),
+      renderModel: filterRenderModel(readableRenderModel(row.pageId, row.metadata, visiblePageLabel(row), row.versionId)),
       imageUrl: row.pageImageObjectKey
         ? await ctx.app.storage.createDownloadUrl(row.pageImageObjectKey, `page-${physicalPageNumber}.png`, 3600).catch(() => null)
         : null

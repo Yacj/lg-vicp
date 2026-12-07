@@ -6,7 +6,7 @@ import {
   fetchInsulationSystems,
   fetchThicknessRules,
 } from '@/api/modules/construction'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard } from '@/components/layout/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -50,7 +50,6 @@ export default function ThicknessRulesPage() {
 
   return (
     <Page>
-      <PageHeader title='体系最低厚度' description='只展示已配置规则。没有规则就是待核验，不能用 0 代替。' />
       <PageCard>
         <div className='mb-4 flex flex-wrap items-end gap-3'>
           <Select items={(systems.data?.items ?? []).map((item) => ({ label: item.name, value: item.id }))} value={systemId} onValueChange={(value) => setSystemId(value ?? '')}>

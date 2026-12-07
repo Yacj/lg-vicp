@@ -139,7 +139,11 @@ export interface CandidateResult {
   system: { id: string; code: string | null; name: string | null; applicationPart?: string; type?: string; version?: number };
   productSpec: { id: string; specCode: string; specVersion: number; specClass: SpecClass | null };
   set: { id: string; code: string; version: number; priority: number; buildingTypes: string[] };
-  result: { thicknessMm: number; productThermalResistance: number; totalThermalResistance: number; kValue: number };
+  /**
+   * thicknessMm 用于展示（分层档已换算成成品板厚）；
+   * sourceThicknessMm 保留库里的原始值（芯材），历史恢复校验要用它比。
+   */
+  result: { thicknessMm: number; sourceThicknessMm?: number; productThermalResistance: number; totalThermalResistance: number; kValue: number };
   evidence: { source: string; ref: string };
   sourceDocumentId?: string | null;
   sourcePageId?: string | null;

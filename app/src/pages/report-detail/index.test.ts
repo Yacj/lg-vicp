@@ -36,6 +36,7 @@ async function render(detail: ReportDetail | null, options: { platform?: string,
   const compiled = compileScript(descriptor, { id: 'report-detail-test', inlineTemplate: true, templateOptions: { compilerOptions: { isCustomElement: tag => ['view', 'text'].includes(tag) } } }).content
   const exports: Record<string, any> = {}
   const modules: Record<string, any> = {
+    '@/components/FileKindIcon.vue': { default: vue.defineComponent({ render: () => null }) },
     '@/components/PdfPagesViewer.vue': { default: vue.defineComponent({ render: () => null }) },
     '@/components/report/ReportSharePanel.vue': { default: vue.defineComponent({ render: () => null }) },
     'vue': { ...vue, onMounted: (callback: () => void) => mounted.push(callback) },
@@ -148,7 +149,7 @@ nodeTest('旧 AI/历史技术 JSON 章节保持展示，权限失败只展示后
   assert.ok(!denied.html.includes('预览 PDF'))
 })
 
-nodeTest('H5主体内嵌预览，菜单只签发下载；App/微信正文打开预览、菜单保存并打开', async () => {
+nodeTest('H5主体内嵌预览，菜单只签发下载；App/微信正文打开预览、菜单下载 PDF', async () => {
   for (const platform of ['h5', 'app', 'mp-weixin']) {
     const page = await render(fixture(), { platform })
     page.show.forEach(callback => callback())
@@ -157,7 +158,7 @@ nodeTest('H5主体内嵌预览，菜单只签发下载；App/微信正文打开�
     }
     else {
       await page.buttons.find(button => button.label === '打开 PDF')!.click()
-      page.sheetButtons.find(button => button.label === '保存并打开 PDF')!.click()
+      page.sheetButtons.find(button => button.label === '下载 PDF')!.click()
     }
     await new Promise(resolve => setTimeout(resolve, 0))
     assert.deepEqual(page.signs, platform === 'h5' ? ['download'] : ['preview', 'download'])

@@ -115,7 +115,7 @@ onUnload(() => {
       </view>
     </template>
     <view v-else class="flex flex-1 flex-col items-center justify-center px-6">
-      <wd-empty icon="no-result" tip="表格暂不可用，请返回对话重新打开" />
+      <AppEmpty tip="表格暂不可用，请返回对话重新打开" />
       <wd-button size="small" custom-class="mt-4!" @click="goBack">
         返回
       </wd-button>

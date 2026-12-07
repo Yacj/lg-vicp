@@ -465,6 +465,8 @@ export async function aiRoutes(app: FastifyInstance) {
       referencePages: messageReferences.get(message.id) ?? [],
       // 对比表与思考链从 metadata 还原：历史回看要和当时看到的一致
       materialComparison: (message.metadata as { materialComparison?: unknown } | null)?.materialComparison ?? null,
+      /** 停在「选系统」那一轮的选项卡选项（历史回看也要能重新点选） */
+      systemChoices: (message.metadata as { systemChoices?: unknown } | null)?.systemChoices ?? null,
       processingSteps: (message.metadata as { processingSteps?: unknown[] } | null)?.processingSteps ?? [],
       reasoningMode: message.reasoningMode,
       model: message.model,

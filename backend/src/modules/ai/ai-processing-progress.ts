@@ -12,6 +12,7 @@ const steps = {
   comparison: ["checking", "正在读取产品对比依据…", "已读取产品对比依据"],
   calculation: ["checking", "正在按已确认参数计算…", "已完成本次计算处理"],
   calculation_read: ["checking", "正在核对上次的计算记录…", "已完成计算记录核对"],
+  thickness_recalc: ["checking", "正在按新厚度重算传热系数…", "已完成厚度重算"],
   composing: ["composing", "正在整理回答…", "回答整理完成"],
   criteria: ["analyzing", "正在核对你给的条件…", "已确认本次条件"],
   recommend: ["checking", "正在按条件筛选可做档位…", "已完成档位筛选"]

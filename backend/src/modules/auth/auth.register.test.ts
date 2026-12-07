@@ -34,13 +34,13 @@ describe("客户端手机号密码注册", () => {
     })).toMatchObject({ clientType: "PC_AI", phone: "+8613800138000" });
   });
 
-  it("设计师必须带单位，普通用户可以不填", () => {
+  it("单位名称选填：设计师不填单位也能注册，填了则原样保留", () => {
     expect(clientRegisterBodySchema.safeParse({
       clientType: "C_APP",
       phone: "13800138000",
       password: "correct-horse-123",
       businessIdentity: "DESIGNER"
-    }).success).toBe(false);
+    }).success).toBe(true);
     expect(clientRegisterBodySchema.parse({
       clientType: "C_APP",
       phone: "13800138000",

@@ -16,6 +16,8 @@ export const queryStateExtraFields = {
   thicknessMinExclusive: z.boolean().optional(), thicknessMaxExclusive: z.boolean().optional(),
   ...confirmedPageQueryFields,
   queryMode: z.enum(["NEW_QUERY", "CONTINUE_QUERY", "REFINE_QUERY", "COMPARE_SELECTED"]).optional(),
+  /** 屋面形式（平屋面正置…），按构造名中文匹配 */
+  schemeNameIncludes: z.string().optional(),
   semanticConfidence: z.number().min(0).max(1).optional(),
   parserSource: z.enum(["FAST_PATH", "LLM", "LEGACY_FALLBACK", "UNAVAILABLE"]).optional(),
   substrateMaterial: z.string().optional(), substrateThickness: z.number().positive().optional(),

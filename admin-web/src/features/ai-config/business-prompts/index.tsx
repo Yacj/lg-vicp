@@ -17,7 +17,7 @@ import {
   resolveErrorMessage,
 } from '@/features/ai-config/lib/format'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -85,22 +85,18 @@ export function AiBusinessPromptsPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='业务提示词'
-        actions={
-          <Button
-            disabled={listQuery.isFetching}
-            variant='outline'
-            onClick={() => void listQuery.refetch()}
-          >
-            <RotateCcw />
-            刷新
-          </Button>
-        }
-      />
-
       <div className='grid min-h-0 gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]'>
-        <PageCard className='flex min-h-0 flex-col overflow-hidden p-0'>
+        <PageCard className='flex min-h-0 flex-col gap-4 p-4'>
+          <PageToolbar>
+            <Button
+              disabled={listQuery.isFetching}
+              variant='outline'
+              onClick={() => void listQuery.refetch()}
+            >
+              <RotateCcw />
+              刷新
+            </Button>
+          </PageToolbar>
           <div className='border-b border-split px-4 py-3'>
             <p className='text-sm font-medium text-foreground'>提示词目录</p>
             <p className='text-xs text-muted-foreground'>共 {items.length} 项</p>

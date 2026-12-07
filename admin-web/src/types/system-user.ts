@@ -9,7 +9,13 @@ import type { PageQuery } from './api'
 
 export type SystemUserStatus = 'ACTIVE' | 'DISABLED'
 export type SystemUserGender = 'MALE' | 'FEMALE' | 'UNKNOWN'
+/** 可写入的账号角色（B 端只维护管理后台账号与普通用户） */
 export type SystemUserRole = 'SUPER_ADMIN' | 'NORMAL_USER'
+/**
+ * 账号角色读模型：后端 `users.role` 还可能是 `CHANNEL_USER`（渠道用户），
+ * 由 C 端或历史数据产生，B 端只读展示，不能用 SystemUserRole 收窄，否则文案会落到 undefined。
+ */
+export type SystemAccountRole = SystemUserRole | 'CHANNEL_USER'
 export type SystemChannelType = 'DEALER' | 'SALESPERSON'
 export type SystemAppCode = 'ADMIN' | 'CLIENT'
 
@@ -33,9 +39,12 @@ export interface SystemDepartmentMember extends SystemRecord {
   displayName: string
   businessIdentity?: 'GENERAL' | 'DESIGNER' | null
   companyName?: string | null
+  /** 头像对象 ID（后端 files.id）；展示用 avatarUrl 由后端按需签名 */
+  avatarFileId?: string | null
+  avatarUrl?: string | null
   gender: SystemUserGender
   remark: string | null
-  role: SystemUserRole
+  role: SystemAccountRole
   channelType: SystemChannelType | null
   /** 仅普通用户可能为 false，兼容字段；分端真源是 appAccess */
   adminLoginEnabled: boolean

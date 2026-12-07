@@ -77,6 +77,10 @@ function goLogin() {
   router.replace(buildAuthPageLocation('login', redirect))
 }
 
+function openLegal(type: 'agreement' | 'privacy') {
+  router.push({ name: 'legal', params: { type } })
+}
+
 function requestSubmit() {
   if (!agreementChecked.value) {
     confirmAgreement(() => void submitRegister())
@@ -188,7 +192,7 @@ async function submitRegister() {
               v-if="formModel.businessIdentity === 'DESIGNER' || formModel.companyName"
               v-model="formModel.companyName"
               label="单位"
-              :placeholder="formModel.businessIdentity === 'DESIGNER' ? '设计师必填单位名称' : '单位名称（可选）'"
+              placeholder="单位名称（选填）"
               clearable
               no-border
               custom-class="login-input"
@@ -216,11 +220,11 @@ async function submitRegister() {
       <view class="login-agreement__content">
         <wd-checkbox v-model="agreementChecked" shape="circle">
           我已阅读并同意
-          <text class="login-agreement__link">
+          <text class="login-agreement__link" @click.stop="openLegal('agreement')">
             《用户协议》
           </text>
           和
-          <text class="login-agreement__link">
+          <text class="login-agreement__link" @click.stop="openLegal('privacy')">
             《隐私政策》
           </text>
         </wd-checkbox>

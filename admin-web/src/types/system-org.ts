@@ -1,6 +1,6 @@
 /** 组织与角色：部门、角色、岗位契约（后端前缀 `/api/v1/platform`） */
 import type { PageQuery, PageResult } from './api'
-import type { SystemUserRole, SystemUserStatus } from './system-user'
+import type { SystemAccountRole, SystemUserStatus } from './system-user'
 
 export interface ItemListResult<T> {
   items: T[]
@@ -103,7 +103,8 @@ export interface DepartmentMemberItem {
   userId: string
   displayName: string
   phone: string | null
-  role: SystemUserRole
+  /** 后端原样下发，可能是渠道用户 */
+  role: SystemAccountRole
   status: SystemUserStatus
   isPrimary: boolean
   joinedAt: string

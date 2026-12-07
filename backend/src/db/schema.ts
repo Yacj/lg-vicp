@@ -489,9 +489,11 @@ export const users = pgTable(
     /** 是否允许登录 B 端管理后台。P0：普通用户注册默认 false；B 端登录只接受 SUPER_ADMIN。 */
     adminLoginEnabled: boolean("admin_login_enabled").notNull().default(false),
     status: userStatusEnum("status").notNull().default("ACTIVE"),
-    /** 业务身份，不参与 RBAC。设计师必须填写单位。 */
+    /** 业务身份，不参与 RBAC。单位名称可选。绑定后不允许 C 端修改。 */
     businessIdentity: varchar("business_identity", { length: 16 }).$type<"GENERAL" | "DESIGNER">(),
     companyName: varchar("company_name", { length: 160 }),
+    /** 头像对象：指向 files.id（JPG/PNG，本人上传）。展示地址由后端按需签名，不落库。 */
+    avatarFileId: uuid("avatar_file_id"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps
   },
@@ -2522,6 +2524,8 @@ export const constructionSchemes = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     systemId: uuid("system_id").notNull().references(() => insulationSystems.id, { onDelete: "cascade" }),
     schemeCode: varchar("scheme_code", { length: 40 }).notNull(),
+    /** 热工计算默认构造：推荐与节能计算默认只用这一份，客户点名其它编号才纳入 */
+    isDefault: boolean("is_default").notNull().default(false),
     version: integer("version").notNull().default(1),
     name: varchar("name", { length: 160 }).notNull(),
     substrateMaterial: varchar("substrate_material", { length: 120 }).notNull(),
@@ -2536,6 +2540,7 @@ export const constructionSchemes = pgTable(
   (table) => [
     uniqueIndex("construction_schemes_system_code_version_unique").on(table.systemId, table.schemeCode, table.version),
     index("construction_schemes_system_status_idx").on(table.systemId, table.status),
+    index("construction_schemes_system_default_idx").on(table.systemId, table.isDefault),
     index("construction_schemes_status_updated_idx").on(table.status, table.updatedAt)
   ]
 );
@@ -3982,6 +3987,16 @@ export const taskParts = pgTable(
     standardLimitIds: jsonb("standard_limit_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
     /** 部位选定的计算方法；同一体系两种方法并存时必须由用户明确选择，不由 AI 猜 */
     calculationMode: varchar("calculation_mode", { length: 16 }).$type<"EQUIVALENT" | "LAYERED">(),
+    /**
+     * 客户自己提的保温层厚度下限/上限（mm），与 targetK 是两个独立条件。
+     * 「传热系数达标」不代表厚度满足客户的安全余量要求，例如
+     * 「K≤0.2，且保温层厚度要大于 80mm」——只按 K 筛会给出 30mm 的方案。
+     * 存的是**芯材/板厚口径按题面原值**，展示时换算成保温层总厚。
+     */
+    minThicknessMm: numeric("min_thickness_mm", { precision: 8, scale: 2, mode: "number" }),
+    minThicknessExclusive: boolean("min_thickness_exclusive").notNull().default(false),
+    maxThicknessMm: numeric("max_thickness_mm", { precision: 8, scale: 2, mode: "number" }),
+    maxThicknessExclusive: boolean("max_thickness_exclusive").notNull().default(false),
     solutionStateId: uuid("solution_state_id").references((): PgColumn => solutionStates.id, { onDelete: "set null" }),
     readiness: taskPartReadinessEnum("readiness").notNull().default("INCOMPLETE"),
     invalidReason: varchar("invalid_reason", { length: 160 }),

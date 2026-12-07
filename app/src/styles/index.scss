@@ -548,3 +548,46 @@ body,
   }
 }
 /* #endif */
+
+/**
+ * AI 输入框（AiComposer）
+ * custom-textarea-class 在 H5/App 落在 uni-textarea 外层、在小程序落在原生 textarea 上，
+ * 组件内的 wxss 作用域到不了子组件内部节点，所以这几条必须写在全局样式里。
+ */
+.ai-composer__textarea {
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: var(--app-text-primary);
+  font-size: 28rpx;
+  line-height: 48rpx;
+  background: transparent;
+  scrollbar-width: none;
+}
+
+.ai-composer__textarea .uni-textarea-textarea {
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  font-size: 28rpx;
+  line-height: 48rpx;
+  background: transparent;
+  scrollbar-width: none;
+}
+
+.ai-composer__textarea::-webkit-scrollbar,
+.ai-composer__textarea .uni-textarea-textarea::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 展开态：两行高度，超出由输入框内部滚动 */
+.ai-composer__textarea--multi,
+.ai-composer__textarea--multi .uni-textarea-textarea {
+  height: 96rpx;
+  min-height: 96rpx;
+  max-height: 96rpx;
+  line-height: 48rpx;
+  overflow-y: auto;
+}

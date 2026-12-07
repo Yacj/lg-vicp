@@ -5,7 +5,7 @@ import { authApi } from '@/api/modules/auth'
 import { useBackNavigation } from '@/composables/useBackNavigation'
 import { useClientAuthSession } from '@/composables/useClientAuthSession'
 import { isWechatMiniProgram } from '@/services/platform'
-import { applyAuthRedirect } from '@/utils/authRedirect'
+import { applyAuthRedirect, getLoginRedirect } from '@/utils/authRedirect'
 import {
   AGREEMENT_REQUIRED_MESSAGE,
   PASSWORD_NOT_SET_MESSAGE,
@@ -26,6 +26,7 @@ const route = useRoute()
 const { goBack } = useBackNavigation()
 const authStore = useAuthStore()
 const { applyAuthResult, redirectAfterAuth } = useClientAuthSession()
+const { ensureBusinessIdentity } = useBusinessIdentityGate()
 const globalLoading = useGlobalLoading()
 const globalDialog = useGlobalDialog()
 const { info, success } = useGlobalToast()
@@ -52,7 +53,6 @@ const formRules = {
 const canSubmit = computed(() => {
   return Boolean(formModel.phone.trim() && formModel.password.trim()) && !submitting.value
 })
-
 const wechatOpenType = computed(() => agreementChecked.value ? 'getPhoneNumber' : undefined)
 
 function initialLoginMode(): 'wechat' | 'phone' {
@@ -103,11 +103,12 @@ function confirmAgreement(onConfirm: () => void) {
 
 function promptAgreementForWechat() {
   globalDialog.confirm({
-    title: '请先确认协议',
-    msg: '您尚未勾选并确认《用户协议》和《隐私政策》。同意后，请再次点击微信快速登录。',
-    confirmButtonText: '同意',
+    title: '提示',
+    msg: '请先查看《用户协议》和《隐私政策》。直接点击确认，即表示同意上述协议。',
+    confirmButtonText: '确认',
     cancelButtonText: '返回',
     success() {
+      info('已同意，请再点一次登录')
       agreementChecked.value = true
     },
   })
@@ -189,6 +190,10 @@ async function handleWechatPhoneLogin(event: { detail?: { code?: string, errMsg?
       isFirstLogin: next.isFirstLogin,
     })
     success('登录成功')
+    // 新用户或历史账号没有业务身份时，先完成身份绑定（绑定后不可修改）再进业务页。
+    if (!(await ensureBusinessIdentity(getLoginRedirect(route)))) {
+      return
+    }
     if (next.isFirstLogin) {
       await applyAuthRedirect(router, '')
       return
@@ -213,6 +218,10 @@ function requestSubmit() {
     return
   }
   void submitLogin()
+}
+
+function openLegal(type: 'agreement' | 'privacy') {
+  router.push({ name: 'legal', params: { type } })
 }
 
 function goForgotPassword() {
@@ -264,6 +273,9 @@ async function submitLogin() {
     await applyAuthResult(loginResponse.data)
     authStore.markPasswordSet(true)
     success('登录成功')
+    if (!(await ensureBusinessIdentity(getLoginRedirect(route)))) {
+      return
+    }
     await redirectAfterAuth()
   }
   catch (error) {
@@ -292,9 +304,12 @@ async function submitLogin() {
     <view class="login-page__main min-h-0 flex flex-1 flex-col items-center justify-center px-5">
       <view class="login-content w-full">
         <view class="login-brand flex flex-col items-center text-center">
-          <view class="login-logo-placeholder mb-5 flex items-center justify-center" aria-label="Logo 图片占位">
-            <wd-icon name="picture" size="72rpx" color="var(--app-action-primary)" />
-          </view>
+          <image
+            class="login-logo mb-5"
+            src="/static/logo.png"
+            mode="aspectFit"
+            aria-label="Longer"
+          />
           <view class="text-7 font-bold leading-9">
             筑小格
           </view>
@@ -315,7 +330,7 @@ async function submitLogin() {
               @click="onWechatButtonClick"
               @getphonenumber="handleWechatPhoneLogin"
             >
-              微信快速登录
+             手机号快速登录
             </button>
             <!-- #endif -->
             <view class="login-mode-link mt-6 text-center text-3.5" @click="switchLoginMode('phone')">
@@ -361,7 +376,7 @@ async function submitLogin() {
             </view>
             <!-- #ifdef MP-WEIXIN -->
             <view class="login-mode-link mt-4 text-center text-3.5" @click="switchLoginMode('wechat')">
-              微信快速登录
+              手机号快速登录
             </view>
             <!-- #endif -->
           </view>
@@ -375,11 +390,11 @@ async function submitLogin() {
       <view class="login-agreement__content">
         <wd-checkbox v-model="agreementChecked" shape="circle">
           我已阅读并同意
-          <text class="login-agreement__link">
+          <text class="login-agreement__link" @click.stop="openLegal('agreement')">
             《用户协议》
           </text>
           和
-          <text class="login-agreement__link">
+          <text class="login-agreement__link" @click.stop="openLegal('privacy')">
             《隐私政策》
           </text>
         </wd-checkbox>
@@ -401,13 +416,9 @@ async function submitLogin() {
   max-width: 640rpx;
 }
 
-.login-logo-placeholder {
-  width: 144rpx;
-  height: 144rpx;
-  border: 1px solid var(--app-action-primary-soft);
-  border-radius: var(--app-radius-lg);
-  background: var(--app-bg-surface);
-  box-shadow: var(--app-shadow-card);
+.login-logo {
+  width: 280rpx;
+  height: 108rpx;
 }
 
 .login-panel {

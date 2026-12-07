@@ -132,6 +132,7 @@ export default {
         <wd-button
           button-id="disagree-btn"
           variant="plain"
+          block
           size="medium"
           round
           custom-class="wd-privacy-popup__footer-disagree"
@@ -145,6 +146,7 @@ export default {
           type="primary"
           size="medium"
           round
+          block
           custom-class="wd-privacy-popup__footer-agree"
           open-type="agreePrivacyAuthorization"
           @agreeprivacyauthorization="handleAgree"
@@ -158,6 +160,7 @@ export default {
           type="primary"
           size="medium"
           round
+          block
           custom-class="wd-privacy-popup__footer-agree"
           @click="handleAgree"
         >

@@ -365,6 +365,7 @@ SSE 验证正常完成、取消、重试、重复发送、连接中断、页面�
 | `/ai-config/prompts` | 提示词管理 | 默认 | `system:ai:prompt:list` | 隐藏 |
 | `/ai-config/filters` | 关键词过滤 | 默认 | `system:ai:filter:list` | 可见 |
 | `/ai-ops/conversations` | 会话运营 | 默认 | `system:ai:conversation:list` | 可见 |
+| `/ai-ops/usage` | 用量统计 | 默认 | `system:ai:conversation:list` | 可见 |
 | `/ai-ops/feedbacks` | 反馈分析 | 默认 | `system:ai:feedback:list` | 可见 |
 | `/ai-ops/debug` | 运营调试 | 默认 | `system:ai:debug:use` | 可见 |
 | `/system/user` | 用户管理 | 默认 | `system:user:list` | 可见 |
@@ -435,7 +436,7 @@ SSE 验证正常完成、取消、重试、重复发送、连接中断、页面�
 
 | 页面 | 旧路径 | 新路径 | API 模块 / 权限 | 阶段 | 状态 | 待办/依赖 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 用户管理 | `/system/user` | `/system/user` | `users.ts`；`system:user:list/add/edit/remove/export/reset-password/role/dept` | 3 | 待联调 | 已迁移：部门树 + 关键词/状态/访问端筛选、服务端分页、详情抽屉、编辑、启停、恢复、重置密码、角色分配、导入、导出；行内操作 3 个 + 更多 |
+| 用户管理 | `/system/user` | `/system/user` | `users.ts`；`system:user:list/add/edit/remove/export/reset-password/role/dept` | 3 | 待联调 | 已迁移：部门树 + 关键词/状态/访问端筛选、服务端分页、详情抽屉、编辑、启停、恢复、重置密码、角色分配、导入、导出；行内操作 3 个 + 更多。页顶统计卡：新增用户、累计用户（不含已删除）、登录人数（成功登录去重）、登录次数，以及按日趋势。没有页面埋点，不做访问深度、停留时长和地区分布 |
 | 角色管理 | `/system/role` | `/system/role` | `roles.ts`；`system:role:add/edit/remove/data-scope` | 3 | 待联调 | 已迁移：列表 + 客户端分页、新建/编辑、数据范围、权限树分配、启停、删除；角色用户抽屉尚未做 |
 | 菜单管理 | `/system/menu` | `/system/menu` | `system-org.ts`（平台菜单表）+ `menus.ts`（运行时）；`system:menu:add/edit/remove` | 3 | 待联调 | 已迁移：树表 + 关键词过滤 + 全部展开/收起、新增菜单/子级/同级、编辑、启停、删除；类型切换按目录/菜单/按钮裁剪字段；组件只能选已登记白名单；外链只允许 HTTP(S)；图标用统一 lucide 目录选择；保存后重新拉取运行时菜单刷新侧栏 |
 | 部门管理 | `/system/dept` | `/system/dept` | `system-org.ts`；`system:dept:list/add/edit/remove` | 3 | 待联调 | 已迁移：树表 + 关键词过滤 + 全部展开/收起 + 新增（仅基础字段）/编辑（含负责人、电话、邮箱）/启停/删除；行内「子级」快捷新增（预置上级并自动展开该行）；删除冲突由后端拒绝，父级选项排除自身子树 |
@@ -460,6 +461,7 @@ SSE 验证正常完成、取消、重试、重复发送、连接中断、页面�
 | 运行详情 | `/ai-config/runs/:id` | 同路径 | `ai.ts`；`system:ai:conversation:detail` | 5 | 待联调 | 已迁移：静态隐藏路由 `_authenticated/ai-config/runs/$id`；消息、检索命中、工具调用与 Agent Run 摘要 |
 | AI 基础指令 | `/ai-config/prompts` | 同路径 | `ai.ts`；`system:ai:prompt:list` | 5 | 待联调 | 已迁移核心能力（夹具验证）：模板清单 + 工作区、新建草稿、编辑草稿、发布指定版本、停用、回滚、版本列表与逐行 diff；侧栏隐藏。旧页 1334 行中的非核心面板未迁移 |
 | 会话运营 | `/ai-ops/conversations` | 同路径 | `ai.ts`；`system:ai:conversation:list` | 5 | 待联调 | 已迁移（夹具验证）：关键词/场景/客户端/状态筛选 + 服务端分页；缺 `modelId/timeRange/hasNegativeFeedback` 筛选（GAP-026） |
+| 用量统计 | `/ai-ops/usage` | 同路径 | `ai-usage.ts`；`system:ai:conversation:list` | 5 | 待联调 | 平台 Token 用量：回答次数、输入/输出 Token、按日柱状图、场景占比、按模型、近期明细（可进会话详情）。口径仅主回答链路，`reasoning_tokens` 不重复计入。无费用、缓存命中和余额字段，页面不展示 |
 | 会话运营详情 | `/ai-ops/conversations/:id` | 同路径 | `ai.ts`；`system:ai:conversation:detail` | 5 | 待联调 | 已迁移：静态隐藏路由；消息时间线（USER/ASSISTANT/TOOL，含 token/耗时/错误码）、检索命中、工具调用、反馈、关联报告与审计摘要 |
 | 反馈分析 | `/ai-ops/feedbacks` | 同路径 | `ai.ts`；`system:ai:feedback:list/handle` | 5 | 待联调 | 已迁移（夹具验证）：LIKE/DISLIKE 与场景筛选、服务端分页、详情弹窗、处理备注（≤1000 字）；无「处理中」中间态 |
 | AI 调试台 | `/ai-ops/debug` | 同路径 | `ai.ts` + `ai-sse.ts`；`system:ai:debug:use` | 5 | 待联调 | 已迁移（夹具验证）：场景/模型/提示词版本/推理模式配置，1–30 条上下文消息，SSE 流式输出（done/stopped/error 三终止），停止时先本地 abort 再通知后端，离开页面 abort；请求详情面板含 requestId/首字延迟/usage/事件日志 |
@@ -1025,3 +1027,19 @@ SSE 验证正常完成、取消、重试、重复发送、连接中断、页面�
 **未做**：`/thermal/candidates`（候选方案试算，种子隐藏）、计算记录 / 计算规则 / 图集参考表 / 标准限值（`产品参数（兼容）` 隐藏子树或阶段 5 其他页）、旧版「高级调试」原始 JSON 面板（旧版已自行下线）。地区（regionCode）字段按旧版权衡保持隐藏，请求里暂不下发。
 
 **未验证项**：未与真实后端联调；`REFERENCE_TABLE` 快照的 `verification` 结构、`productResistanceScope` 取值、限值判定口径仍需真实数据核对。
+
+### 2026-11-24 · 用量统计与用户管理统计卡
+
+**范围**
+- 后端 `GET /api/v1/platform/ai/usage/summary`、`/usage/records`（`system:ai:conversation:list`），菜单「用量统计」`/ai-ops/usage`。
+- 后端 `GET /api/v1/platform/users/stats`（`system:user:list`）。用户管理页顶部四张卡和按日趋势。
+- 侧栏要出现「用量统计」，需要重新执行菜单 seed 并重启 API。seed 按 routePath upsert，已有角色沿用 `system:ai:conversation:list`。
+
+**口径**
+- Token 只计主回答的输入/输出，`reasoning_tokens` 不重复加。费用、缓存命中、平台余额没有字段，页面不展示。
+- 用户卡是新增用户、累计用户（不含已删除）、成功登录去重人数、成功登录次数。没有页面埋点，不做访问深度、停留时长和地区。
+
+**命令与结果**
+- 后端 `vitest`：`ai-usage.service.test.ts`、`user-stats.service.test.ts`、`menu-seed-tree.test.ts` 共 20 例通过。`tsc -p tsconfig.json --noEmit` 通过。
+- 前端新增文件 `eslint` 无新增错误（用户管理页原有的 `useReactTable` 编译器警告仍在）。`tsc -b` 仍有一批与本次无关的既有未使用变量错误，本次新增文件不在其中。
+- 用户管理页浏览器测试未跑成：本机没有 Playwright Chromium，安装包下载停在 0%。页面未对真实后端做浏览器联调。

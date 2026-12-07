@@ -7,7 +7,7 @@ import { formatReferenceNumber, hasPageRenderModel, referencePageCitation, refer
 import { constructionLabel, thermalColumnHeader, thermalGroupHeader } from '@/utils/thermalSourceLabels'
 import ThermalPageTable from './ThermalPageTable.vue'
 
-const props = defineProps<{ page: AiReferencePage, preferred?: ReferenceHighlight, imageFailed?: boolean, imageRevision?: number, refreshingImage?: boolean, fallbackText?: string, inline?: boolean, anchorPrefix?: string, initialView?: '原始页面' | '页面内容' }>()
+const props = defineProps<{ page: AiReferencePage, preferred?: ReferenceHighlight, imageFailed?: boolean, imageRevision?: number, refreshingImage?: boolean, fallbackText?: string, inline?: boolean, anchorPrefix?: string, initialView?: '原始页面' | '页面内容', recommendedOptionIds?: string[] }>()
 const emit = defineEmits<{ locate: [id: string], imageError: [], imageLoad: [], retryImage: [], previewImage: [], openSource: [match?: ReferenceHighlight], openTable: [match: ReferenceHighlight | undefined, highlightEnabled: boolean] }>()
 const model = computed(() => hasPageRenderModel(props.page.renderModel) ? props.page.renderModel : null)
 const heading = computed(() => referencePageHeading(model.value))
@@ -17,6 +17,22 @@ const warnings = computed(() => customerPageWarnings(model.value))
 const highlight = useReferencePageHighlight(() => ({ model: model.value, pageId: props.page.page.pageId, matches: props.page.matches, preferred: props.preferred, anchorPrefix: props.anchorPrefix, initialView: props.initialView }), (id) => {
   if (!props.inline)
     emit('locate', id)
+})
+/**
+ * 表格只渲染本次命中的构造。
+ *
+ * 图集一页并排 A1-1~A1-4 四套构造，客户看到一堆构造找不到重点；
+ * 系统默认也只算 A1-1（其余构造基层导热系数低，容易被误选）。
+ * matches 里带着命中构造的 constructionId，据此收敛即可。
+ */
+const visibleConstructions = computed(() => {
+  const all = model.value?.constructions ?? []
+  const hitIds = new Set((props.page.matches ?? [])
+    .map(match => match.constructionId)
+    .filter((id): id is string => Boolean(id)))
+  if (!hitIds.size) return all
+  const kept = all.filter(construction => hitIds.has(construction.constructionId))
+  return kept.length ? kept : all
 })
 const activeLabel = computed(() => {
   const construction = model.value?.constructions.find(item => item.constructionId === highlight.active.value?.constructionId)
@@ -75,9 +91,6 @@ watch(model, (value, previous) => {
       </view>
       <view class="reference-page-viewer__table">
         <view class="reference-page-viewer__actions">
-          <text class="app-muted min-w-0 flex-1 text-3">
-            {{ model.schemaVersion === 2 ? `完整热工表 · 全部档位（${model.constructions.reduce((count, construction) => count + construction.options.length, 0)} 行）` : '热工参数表' }}
-          </text>
           <wd-button v-if="inline" size="small" type="info" variant="text" icon="share-external" @click="emit('openSource', highlight.active.value)">
             查看参考页
           </wd-button>
@@ -85,9 +98,9 @@ watch(model, (value, previous) => {
             全屏看表格
           </wd-button>
         </view>
-        <ThermalPageTable :constructions="model.constructions" :matches="highlight.matches.value" :highlight-enabled="highlight.enabled.value" :active="highlight.active.value" :anchor-prefix="anchorPrefix" />
+        <ThermalPageTable :constructions="visibleConstructions" :recommended-option-ids="recommendedOptionIds" :matches="highlight.matches.value" :highlight-enabled="highlight.enabled.value" :active="highlight.active.value" :anchor-prefix="anchorPrefix" />
       </view>
-      <template v-for="construction in model.constructions" :key="construction.constructionId">
+      <template v-for="construction in visibleConstructions" :key="construction.constructionId">
         <view v-if="construction.sourceColumns?.length" class="app-muted mt-3 text-3 leading-5">
           {{ constructionLabel(construction) }} · 来源栏目：{{ thermalGroupHeader([construction]) }} / {{ thermalColumnHeader([construction], 'totalThermalResistance').label }}（{{ thermalColumnHeader([construction], 'totalThermalResistance').unit }}）。来源名称按原稿保留。
         </view>

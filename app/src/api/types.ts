@@ -1,4 +1,6 @@
 import type { AiReferencePage, KnowledgePageRenderModel, ReferenceHighlight } from './reference-page'
+import type { MaterialComparisonPayload } from './material-comparison-types'
+import type { ProductCardItem, ProductComparisonView } from '@/utils/aiComparison'
 
 export interface ApiEnvelope<T> {
   success: true
@@ -45,6 +47,9 @@ export interface ClientUser {
   status?: 'ACTIVE' | 'DISABLED'
   businessIdentity?: 'GENERAL' | 'DESIGNER' | null
   companyName?: string | null
+  /** 头像对象 ID（后端 files.id）；展示用 avatarUrl 由后端按需签名。 */
+  avatarFileId?: string | null
+  avatarUrl?: string | null
 }
 
 export interface PasswordLoginBody {
@@ -667,6 +672,8 @@ export type AiStreamEventPayload
       finishReason: string
       sources: AiSourceRef[]
       referencePages?: AiReferencePage[]
+      /** 停在「选系统」这一轮的总系统选项卡 */
+      systemChoices?: SystemChoiceOption[]
       model?: { id: string } | null
       regeneratedMessageId?: string
       solutionState?: import('./solution-types').SolutionStateDto
@@ -711,6 +718,14 @@ export interface MessageAttachment {
   previewUrl?: string
 }
 
+/** 停在「选系统」那一轮，后端给出的总系统选项（只到族，不含型号） */
+export interface SystemChoiceOption {
+  key: string
+  label: string
+  part: 'EXTERNAL_WALL' | 'ROOF'
+  hint: string
+}
+
 export interface ConversationMessage {
   id: string
   conversationId: string
@@ -727,6 +742,8 @@ export interface ConversationMessage {
   createdAt: string
   attachments?: MessageAttachment[]
   referencePages?: AiReferencePage[]
+  /** 系统选项卡：客户点一下就等于说出该总系统名 */
+  systemChoices?: SystemChoiceOption[] | null
 }
 
 export interface AiMessageFeedback {
@@ -1015,6 +1032,17 @@ export interface CreateShareBody {
   maxViews?: number
 }
 
+/**
+ * 分享里随消息一起存下来的结构化附件。
+ * 对话里的推荐表、材质对比表、产品卡本来就是 metadata，只存正文的话分享页会缺一大块。
+ */
+export interface ShareMessageAttachments {
+  products?: ProductCardItem[]
+  comparison?: ProductComparisonView
+  materialComparison?: MaterialComparisonPayload
+  referencePages?: AiReferencePage[]
+}
+
 export interface ShareMessageSnapshot {
   index: number
   id: string
@@ -1022,6 +1050,7 @@ export interface ShareMessageSnapshot {
   content: string
   model?: string | null
   createdAt: string
+  attachments?: ShareMessageAttachments
 }
 
 export interface SharePublicPayload {

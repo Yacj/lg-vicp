@@ -187,7 +187,7 @@ describe('网站采集页', () => {
     const screen = await render(<Harness />)
 
     await expect
-      .element(screen.getByRole('heading', { name: '网站采集' }))
+      .element(screen.getByRole('button', { name: /配置数据源/ }))
       .toBeInTheDocument()
     await expect.element(screen.getByText(record.title)).toBeInTheDocument()
     await expect.element(screen.getByText(record.summary!)).toBeInTheDocument()

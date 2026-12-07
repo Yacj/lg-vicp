@@ -143,6 +143,20 @@ export async function loadPublishedKnowledgeReferences(app: FastifyInstance, hit
         totalMatched, totalGroups, readFields: normalized.query.readFields, structured: normalized.structured, readOnlyPageFacts: Boolean(pageFacts), diagnostics: inspection?.diagnostics, extremum: pageFacts ? confirmedFactExtremum(pageFacts, normalized.query) : undefined }) } : {}) };
 }
 
+/**
+ * 构造编号归一：去掉部位前缀，并把 OCR/录入常出现的「=」当成「-」。
+ * 线上真实案例：当前版本第 49 页把「外墙A1-3」记成了「A1=3」，
+ * 于是按编号永远命中不了这一页，只好退到另一份同样编号 A1-3 的图集页——
+ * 那张页属于「复合保温板外贴热固聚苯板」系统，客户看到的表就串了系统。
+ */
+export function normalizeConstructionCode(code: unknown) {
+  return String(code ?? "")
+    .trim()
+    .replace(/^(外墙|屋面|屋顶)/, "")
+    .replace(/[=＝]/g, "-")
+    .trim();
+}
+
 /** 元数据仅取正式标识，数值与表格重读当前确认快照；旧快照 ID 失效就省略引用。 */
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -241,7 +255,7 @@ export async function referencePagesByConstructionCodes(
   candidates: ReadonlyArray<{ constructionCode?: string | null, thicknessMm?: number | null, kValue?: number | null, systemName?: string | null }>,
   projectId: string | null
 ) {
-  const strip = (code: unknown) => String(code ?? '').replace(/^(外墙|屋面|屋顶)/, '').trim()
+  const strip = normalizeConstructionCode
   const wanted = new Set(candidates.map(item => strip(item.constructionCode)).filter(Boolean))
   if (!wanted.size) return [];
   /**
@@ -287,9 +301,19 @@ export async function referencePagesByConstructionCodes(
     const rows = candidatesByCode.get(code) ?? [];
     let hits = 0;
     for (const candidate of rows) {
+      /**
+       * 两道命中方式，任一成立即可：
+       *   ① 厚度 + K 都对上（当量口径走这条，档位厚度就是成品厚度）
+       *   ② 只有 K 对上（分层口径走这条：候选的厚度含固定层，
+       *      页内档位列的是芯材，厚度永远对不上；但 K 在两种口径下是同一个值）
+       * 只要求 ① 会让分层一张页都匹配不到——实测 SEL_REF_PAGES count=0。
+       */
+      const kHit = (option: { thicknessMm?: number | null, kValue?: number | null }) =>
+        candidate.kValue != null && Math.abs(Number(option.kValue) - Number(candidate.kValue)) < 1e-4;
       const hit = options.some(option =>
-        Math.abs(Number(option.thicknessMm) - Number(candidate.thicknessMm)) < 1e-6
-        && (candidate.kValue == null || Math.abs(Number(option.kValue) - Number(candidate.kValue)) < 1e-4));
+        (Math.abs(Number(option.thicknessMm) - Number(candidate.thicknessMm)) < 1e-6
+          && (candidate.kValue == null || Math.abs(Number(option.kValue) - Number(candidate.kValue)) < 1e-4))
+        || kHit(option));
       if (hit) hits += 1;
     }
     return hits;
@@ -306,7 +330,7 @@ export async function referencePagesByConstructionCodes(
     }) ? 1 : 0;
   };
   const matchPages = (rows: Array<{ id: string, metadata: unknown, pageLabel?: string | null }>) => {
-    const best = new Map<string, { id: string, score: number }>();
+    const best = new Map<string, { id: string, score: number, rowHits: number, nameHits: number }>();
     for (const row of rows) {
       const systems = (row.metadata as { confirmedStructuredData?: { systems?: Array<{ constructionCode?: string, systemName?: string, options?: Array<{ thicknessMm?: number, kValue?: number }> }> } } | null)
         ?.confirmedStructuredData?.systems ?? [];
@@ -314,12 +338,26 @@ export async function referencePagesByConstructionCodes(
         const code = codeOf(system);
         if (!code || !wanted.has(code)) continue;
         const named = Boolean(String(system.systemName ?? "").trim());
-        const score = rowHits(system.options ?? [], code) * 4 + nameHits(system.systemName, code) * 2 + (named ? 1 : 0);
+        const hits = rowHits(system.options ?? [], code);
+        const namedHits = nameHits(system.systemName, code);
+        const score = hits * 4 + namedHits * 2 + (named ? 1 : 0);
         const existing = best.get(code);
-        if (!existing || score > existing.score) best.set(code, { id: row.id, score });
+        if (!existing || score > existing.score) best.set(code, { id: row.id, score, rowHits: hits, nameHits: namedHits });
       }
     }
-    return [...best.values()].map(item => item.id).slice(0, 20);
+    /**
+     * 只按编号对上的页不算数：同一编号在不同图集里重号，
+     * 之前就会出现「表格是别家系统、而且没有任何高亮」的情况。
+     * 候选带着厚度和 K 时，页面里至少要有一档真能对上（或体系名对得上）才采用。
+     */
+    return [...best.entries()]
+      .filter(([code, item]) => {
+        const rows = candidatesByCode.get(code) ?? [];
+        const numeric = rows.some(row => row.thicknessMm != null && row.kValue != null);
+        return !numeric || item.rowHits > 0 || item.nameHits > 0;
+      })
+      .map(([, item]) => item.id)
+      .slice(0, 20);
   };
   let pageIds = matchPages(pages);
   /**
@@ -458,11 +496,19 @@ export async function referencePagesByConstructionCodes(
       const candidateCode = strip(candidate.constructionCode);
       // 候选编号为空时不能直接比：页里多套构造的编号也都是空，会全部误判成「编号命中」
       const byCode = candidateCode ? constructions.find(item => strip(item.constructionCode) === candidateCode) : undefined;
+      /**
+       * 找到构造后优先按 K 定位档位：
+       * 分层口径下候选厚度含固定层（20mm）、页内档位是芯材（40mm），厚度永远对不上，
+       * 只按厚度找会一条都命中不了。K 在两种口径下是同一个数，最可靠。
+       */
+      const pickByK = (construction: typeof constructions[number]) => candidate.kValue == null
+        ? undefined
+        : construction.options.find(item => Math.abs(Number(item.kValue) - Number(candidate.kValue)) < 1e-4);
       const found = byCode
-        ? { construction: byCode, option: byCode.options.find(item => Number(item.thicknessMm) === Number(candidate.thicknessMm)) }
+        ? { construction: byCode, option: pickByK(byCode) ?? byCode.options.find(item => Number(item.thicknessMm) === Number(candidate.thicknessMm)) }
         : (() => {
           for (const construction of constructions) {
-            const option = construction.options.find(item =>
+            const option = pickByK(construction) ?? construction.options.find(item =>
               Number(item.thicknessMm) === Number(candidate.thicknessMm)
               && (candidate.kValue == null || Math.abs(Number(item.kValue) - Number(candidate.kValue)) < 1e-4));
             if (option) return { construction, option };
@@ -479,6 +525,46 @@ export async function referencePagesByConstructionCodes(
         fieldKeys: ['kValue', 'totalThermalResistance']
       }];
     });
-    return matches.length ? { ...block, matches: [...block.matches, ...matches] } : block;
+    /**
+     * 页里的 systemName 有时就是构造编号本身（「外墙A1-1」），前端拿它当标题，
+     * 客户看到一串编号而不是自己选的系统名。用候选登记的体系名覆盖。
+     */
+    const nameFixes = new Map<string, string>();
+    for (const candidate of candidates) {
+      const code = strip(candidate.constructionCode);
+      const name = String(candidate.systemName ?? "").trim();
+      if (code && name) nameFixes.set(code, name);
+    }
+    const fixed = block.renderModel && nameFixes.size
+      ? { ...block, renderModel: { ...block.renderModel, constructions: (block.renderModel.constructions ?? []).map(construction => {
+        const code = strip(construction.constructionCode);
+        const name = code ? nameFixes.get(code) : undefined;
+        const current = String(construction.systemName ?? "").trim();
+        const isCodeLike = !current || current === construction.constructionCode || /^(?:外墙|屋面)?[A-H]\d+-\d+$/i.test(current);
+        return name && isCodeLike ? { ...construction, systemName: name } : construction;
+      }) } }
+      : block;
+    /**
+     * 旧 matches（页面自带的）和新算出的会累加，同一档出现两次高亮、条数虚高
+     * （实测 4 页报了 8/6/8/6 条）。按 optionId 去重，保留一条。
+     */
+    const merged = [...fixed.matches, ...matches].filter((match, index, list) =>
+      list.findIndex(item => item.constructionId === match.constructionId && item.optionId === match.optionId) === index);
+    /**
+     * 只渲染候选真正点名的那几个构造。
+     * 分层页（如 I型VICP薄抹灰 页48）里同时排着 A1-1 和 A1-2 两组构造，
+     * 全部渲染出来客户会看到「推荐了 A1-1 和 A1-2 两套」——
+     * 但标准表指定这一体系只用 外墙A1-1（2026-12-01 客户指出，当量页没这问题，
+     * 因为当量页每页只排一个构造）。
+     */
+    const wantedCodes = new Set(candidates.map(candidate => strip(candidate.constructionCode)).filter(Boolean));
+    const pruned = fixed.renderModel && wantedCodes.size
+      ? { ...fixed, renderModel: { ...fixed.renderModel, constructions: (fixed.renderModel.constructions ?? []).filter(construction => {
+        const code = strip(construction.constructionCode);
+        /** 编号取不到的构造保留（屋面页就是这种情况），有编号的必须命中候选 */
+        return !code || wantedCodes.has(code);
+      }) } }
+      : fixed;
+    return merged.length ? { ...pruned, matches: merged } : pruned;
   });
 }

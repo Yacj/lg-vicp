@@ -10,16 +10,56 @@ export const supportedMimeTypes = [
   "application/dxf"
 ] as const;
 
+/** 文件管理页额外接受的常见办公、图片、音视频和压缩包类型 */
+export const fileCenterMimeTypes = [
+  ...supportedMimeTypes,
+  "text/plain",
+  "text/csv",
+  "text/markdown",
+  "image/gif",
+  "image/webp",
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/msword",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "video/mp4",
+  "video/quicktime",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/mp4"
+] as const;
+
+/**
+ * 用声明类型和文件头识别结果得到可落库的 MIME。
+ * 纯文本类文件经常识别不出，或被识别成 text/plain，此时保留 csv / markdown 声明。
+ */
+export function resolveStoredMime(declared: string, detected: string | undefined, allowed: readonly string[]): string | null {
+  if (!detected || detected === declared) {
+    return allowed.includes(declared) ? declared : null;
+  }
+  const textAlias = detected === "text/plain"
+    && (declared === "text/csv" || declared === "text/markdown" || declared === "text/plain");
+  if (textAlias && allowed.includes(declared)) return declared;
+  return allowed.includes(detected) ? detected : null;
+}
+
 export const filePurposeSchema = z.enum(["GENERAL", "CHAT_IMAGE", "KNOWLEDGE_SOURCE", "PUBLIC_LIBRARY"]);
 
 export const createUploadIntentBodySchema = z.object({
   projectId: z.uuid("项目 ID 格式不正确").optional(),
   purpose: filePurposeSchema.default("GENERAL"),
+  fileCenter: z.boolean().optional(),
   fileName: z.string().trim().min(1, "请输入文件名").max(255, "文件名不能超过 255 个字符"),
-  mimeType: z.enum(supportedMimeTypes, "暂不支持该文件类型"),
+  mimeType: z.string().trim().min(1, "请提供文件类型").max(160),
   sizeBytes: z.number().int().positive("文件大小必须大于 0"),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i, "SHA-256 格式不正确").optional()
 }).superRefine((value, ctx) => {
+  const allowed: readonly string[] = value.fileCenter ? fileCenterMimeTypes : supportedMimeTypes;
+  if (!allowed.includes(value.mimeType)) {
+    ctx.addIssue({ code: "custom", path: ["mimeType"], message: "暂不支持该文件类型" });
+  }
   // 公开文库资料：只允许 PDF/DOCX，且扩展名必须与 MIME 一致；封面走同一 purpose + 图片 MIME
   if (value.purpose !== "PUBLIC_LIBRARY") return;
   const lower = value.fileName.toLowerCase();
@@ -63,8 +103,13 @@ export const fileCenterListQuerySchema = z.object({
   createdTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "日期格式应为 YYYY-MM-DD").optional(),
   sort: z.enum(["createdAt", "sizeBytes", "originalName"], "排序字段不正确").optional(),
   includeRecycled: z.string().optional(),
+  category: z.enum(["all", "image", "document", "video", "audio", "archive", "other", "recycle"]).optional(),
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().min(1).max(100, "每页最多 100 条").default(20)
+});
+
+export const renameFileBodySchema = z.object({
+  originalName: z.string().trim().min(1, "请输入文件名").max(255, "文件名不能超过 255 个字符")
 });
 
 /** 最近使用（FilePicker 默认页签） */

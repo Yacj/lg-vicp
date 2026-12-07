@@ -194,7 +194,7 @@ function openProject(projectId: string) {
       </view>
 
       <view v-else-if="!items.length" class="app-panel-flat py-12">
-        <wd-empty icon="content" :tip="filterProjectId ? '当前项目还没有报告' : '暂无报告，可在对话中生成'" />
+        <AppEmpty :tip="filterProjectId ? '当前项目还没有报告' : '暂无报告，可在对话中生成'" />
       </view>
 
       <template v-else>

@@ -177,7 +177,7 @@ const uploadFile = (conn, localPath, remotePath) =>
 const remoteTar = "/tmp/lg-vicp-backend-release.tgz";
 const quotedDir = bashQuote(remoteDir);
 // 只传部署专用白名单，不传业务.env/凭据；值按shell单引号转义。
-const reportDeployKeys = ["DEPLOY_NPM_REGISTRY", "DEPLOY_REPORT_RUNTIME_INSTALL", "DEPLOY_REPORT_CHROMIUM_DOWNLOAD_HOST", "DEPLOY_REPORT_DOWNLOAD_HOST", "DEPLOY_REPORT_APT_SOURCE_FILE"];
+const reportDeployKeys = ["DEPLOY_NPM_REGISTRY", "DEPLOY_REPORT_RUNTIME_INSTALL", "DEPLOY_REPORT_CHROMIUM_DOWNLOAD_HOST", "DEPLOY_REPORT_DOWNLOAD_HOST", "DEPLOY_REPORT_APT_SOURCE_FILE", "DEPLOY_RUN_SEED"];
 const reportDeployEnv = reportDeployKeys.flatMap(key => {
   const value = process.env[key] ?? env[key];
   return value ? [`${key}=${bashQuote(value)}`] : [];

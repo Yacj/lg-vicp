@@ -29,7 +29,7 @@ import {
   DataTableSkeleton,
   DataTableState,
 } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { QualificationDialog } from './components/qualification-dialog'
 
 const QUALIFICATIONS_KEY = ['company-qualifications'] as const
@@ -119,28 +119,6 @@ export function CompanyCertificatesPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='企业资质'
-        actions={
-          <>
-            <Button
-              disabled={query.isFetching}
-              variant='outline'
-              onClick={() => void query.refetch()}
-            >
-              <RotateCcw />
-              刷新
-            </Button>
-            {canAdd && (
-              <Button onClick={openCreate}>
-                <Plus />
-                新增资质
-              </Button>
-            )}
-          </>
-        }
-      />
-
       <div className='grid gap-3 sm:grid-cols-3'>
         <StatCard label='资质总数' value={summary.total} />
         <StatCard
@@ -156,7 +134,23 @@ export function CompanyCertificatesPage() {
         />
       </div>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <PageToolbar>
+          <Button
+            disabled={query.isFetching}
+            variant='outline'
+            onClick={() => void query.refetch()}
+          >
+            <RotateCcw />
+            刷新
+          </Button>
+          {canAdd && (
+            <Button onClick={openCreate}>
+              <Plus />
+              新增资质
+            </Button>
+          )}
+        </PageToolbar>
         <Table
           className='min-w-4xl'
           containerClassName='max-h-(--table-max-height) overflow-y-auto'

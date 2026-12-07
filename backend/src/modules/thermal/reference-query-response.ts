@@ -50,7 +50,7 @@ export function renderReferenceQueryResponse(d: ReferenceQueryDiagnostics, query
   switch (facts.reason) {
     case "NO_MATCHING_VALUE": return `${scope}目前资料里暂没查到${conditions || "符合这些条件"}的记录。${facts.incompleteMetricCoverage ? "有些表格没有单列这个参数，暂时无法一并核对。" : ""}\n${facts.nextSteps.includes("CHECK_PRODUCT_DETAILS") ? "如果有具体板材名称或厚度，我可以继续帮你核对。" : "需要的话，我可以帮你调整筛选条件后再查。"}`;
     case "IDENTITY_NOT_FOUND": return `资料里暂时没对应上${facts.identity.length ? `“${facts.identity.join("、")}”` : "你说的名称或来源"}。可以说一下具体产品或体系名称吗？${conditions ? `你给出的${conditions}条件会保留。` : ""}`;
-    case "METRIC_NOT_PROVIDED": return `${scope}这部分资料没有单独记录${facts.missingMetrics.map(item => item.label).join("、")}，暂时不能按这一项筛选。${facts.layerIsNotWholeProduct ? "材料层或芯材的热阻，不能代替整块保温板的热阻。" : ""}\n可以提供具体板材名称或厚度，我再帮你核对。`;
+    case "METRIC_NOT_PROVIDED": return `${scope}这部分资料没有单独记录${facts.missingMetrics.map(item => item.label).join("、")}，暂时不能按这一项筛选。${facts.layerIsNotWholeProduct ? "材料层热阻，非整板热阻。" : ""}\n可以提供具体板材名称或厚度，我再帮你核对。`;
     case "NO_READABLE_PUBLISHED_DATA": return "目前能查阅的资料里，还没有这项查询所需的数据。可以提供具体产品名称或资料名称，我再帮你找找。";
     case "CONDITIONS_CONFLICT": return "这几个筛选条件互相矛盾。请确认希望保留哪些条件，我再继续查。";
     case "QUERY_UNRESOLVED": return "还有一个查询条件没确认清楚，需要先核对后再查；已经明确的条件会保留。";

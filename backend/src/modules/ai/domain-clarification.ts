@@ -7,7 +7,7 @@ import { parseExplicitTargetK } from "../selection/selection-target-k-parse.js";
 
 const AFFIRMATIVE_REPLIES = new Set(["是的", "是", "对", "对的", "没错", "确认", "好", "可以", "嗯", "是的介绍"]);
 /** 意图没对齐时的兜底。点名还缺的城市、地区和传热系数，方便继续推荐。 */
-export const recommendationFallback = "要更好地为你推荐，还需要项目所在的城市和地区，以及外墙、屋面希望达到的传热系数。你有哪几项，直接告诉我就行。";
+export const recommendationFallback = "为了给您更好的推荐，请补齐以下条件：项目所在城市、居住还是公共建筑、外墙或屋面要做到多少传热系数。";
 
 const RESISTANCE_CONFIRM = /是不是传热(?:阻|系数)/;
 /** 只给数字时先确认是不是传热系数；确认后只问当量或分层，不再重复问数字。 */
@@ -76,6 +76,13 @@ export function confirmsHeatTransferCoefficient(text: string) {
 
 /** 内部拒绝依据保留在semantic；客户只接收按结构化目标生成的问题，不直接展示模型内部说明。 */
 export function customerDomainClarification(semantic: DomainTurnSemantic, message: string): string {
+  /**
+   * 纯确认句（「可以」「好的」「行」）是对上一轮提议的回应，本身不带新诉求。
+   * 这类句子一律不澄清——实测客户回答「可以」时被塞了一句
+   * 「想看哪类做法？薄抹灰、复合外模板、装饰板…」，等于把问题原样丢回给客户。
+   * 放行后由下游按上一轮提议继续执行。
+   */
+  if (isAffirmativeReply(message)) return "";
   // Backend 已根据原问生成唯一、可回答的问题时优先使用；它仍然不是新的查询授权。
   if (semantic.clarificationQuestion?.trim()) return semantic.clarificationQuestion.trim();
   const identityFeedback = customerQueryIdentityFeedback(semantic.pageQuery?.unresolved ?? [], semantic.pageQuery ?? undefined, message);
@@ -96,17 +103,26 @@ export function customerDomainClarification(semantic: DomainTurnSemantic, messag
     return names;
   });
   const names = [...new Set([...semantic.ambiguity.filter(item => item.length <= 160 && item !== message && message.includes(item)), ...quotedNames])];
-  if (names.length) return `“${names.join("、")}”指的是哪个产品或体系？确认一下名称，我就按原来的目标继续。`;
-  if (semantic.productQuery) return "请确认要查看的产品正式名称或目录别名；我会沿用该产品目标，只按现有资料介绍。";
-  if (semantic.parameterQuery) return "请确认产品或材料的参数名称、数值或单位；已说明的目标无需重复提供。";
+  /**
+   * 业务范围先判：工业建筑这类项目，直接说清我们覆盖什么，别塞给「产品名称确认」。
+   * 实测「工业厂房」被当成产品名，客户收到的却是「请确认产品正式名称或目录别名」——
+   * 客户根本不知道该回什么。
+   */
+  if (/工业建筑|厂房|车间|仓库/.test(message) && !/办公|宿舍|门卫|食堂|综合楼/.test(message)) {
+    return "厂房、车间这类属于工业建筑，我们的保温系统目前覆盖的是民用住宅和公共建筑。"
+      + "如果项目里有配套的办公、宿舍或门卫房，可以按民用或公建来算，我接着帮你选。";
+  }
+  if (names.length) return `“${names.join("、")}”指的是哪个产品或体系？说个名字或者大概用途都行，我按原来的目标继续。`;
+  if (semantic.productQuery) return "具体是哪个产品？说个名字或者大概用途都行，比如「外墙保温板」，我按现有资料介绍。";
+  if (semantic.parameterQuery) return "想查哪个参数？比如导热系数、传热系数、厚度都行；前面说过的条件不用重复。";
   switch (semantic.intent) {
     case "PRODUCT_DISCOVERY": case "PRODUCT_DETAIL":
-      return "你希望了解哪款产品？请提供正式名称或目录别名，我可以先用简洁方式介绍。";
+      return "想了解哪款产品？说个名字或者大概用途都行，我先按现有资料介绍。";
     case "MATERIAL_COMPARE":
-      return "你希望比较哪些产品或材料？可以从导热系数及测定条件、所需厚度、防火与固定节点、施工要求和成本逐项核对；缺少正式对比资料的项目会单独说明。";
+      return "想跟哪种材料比？岩棉、XPS、聚氨酯这些我都能算，说个名字就行。";
     case "SOLUTION_ADVICE":
-      return semantic.adviceFocus === "PROS_CONS" ? "你希望了解哪种产品或构造的优势与限制？可以先从保温所需厚度、适用基层、防火与固定节点、施工要求和成本逐项核对；优劣结论需要同条件、可核验的资料支持。"
-        : "请说明希望参考的体系或构造；已有的基层和厚度条件无需重复提供。";
+      return semantic.adviceFocus === "PROS_CONS" ? "想了解哪种做法的优劣？说说用在外墙还是屋面，我给你对比厚度、防火和施工这些实际差别。"
+        : "想看哪类做法？薄抹灰、复合外模板、装饰板这些都行，说个方向我帮你查。";
     case "THERMAL_CALCULATE":
       return "当前计算对象或参数来源尚未核验完整。请关联对应的已发布构造或原始资料，我会先核对缺项。";
     case "REFERENCE_QUERY": case "REFERENCE_REFINE":
@@ -121,7 +137,9 @@ export function customerDomainClarification(semantic: DomainTurnSemantic, messag
         && !explicitTargets.includes(Number(number.raw)));
       if (unknownNumbers.length === 1
         && !/传热阻|传热系数|热阻|导热系数/.test(message)
-        && !parseExplicitTargetK(message).length)
+        && !parseExplicitTargetK(message).length
+        // 「大概 0.3 的标准」「0.25 的要求」已经说明了这是指标，不该再反问是不是传热系数
+        && !/(\d+(?:\.\d+)?)\s*(?:的)?\s*(?:标准|规范|要求|限值|控制值|指标)/.test(message))
         return `您说的这个${unknownNumbers[0]!.raw}，是不是传热系数？`;
       return recommendationFallback;
   }

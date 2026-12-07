@@ -8,6 +8,7 @@
  */
 import type { FixedUserRole } from '@/types/auth'
 import type {
+  SystemAccountRole,
   SystemAppCode,
   SystemChannelType,
   SystemDepartmentMember,
@@ -30,12 +31,7 @@ export const userGenderLabels: Record<SystemUserGender, string> = {
   UNKNOWN: '未填写',
 }
 
-export const userRoleLabels: Record<SystemUserRole, string> = {
-  NORMAL_USER: '普通用户',
-  SUPER_ADMIN: '超级管理员',
-}
-
-/** 登录账号角色可能包含渠道用户，与列表里的 SystemUserRole 不同 */
+/** 登录账号角色（含渠道用户），列表与详情的「账号类型」统一走这里取文案 */
 export const accountRoleLabels: Record<FixedUserRole, string> = {
   CHANNEL_USER: '渠道用户',
   NORMAL_USER: '普通用户',
@@ -45,6 +41,22 @@ export const accountRoleLabels: Record<FixedUserRole, string> = {
 export const channelTypeLabels: Record<SystemChannelType, string> = {
   DEALER: '经销商',
   SALESPERSON: '业务员',
+}
+
+/**
+ * 账号类型展示：`role` + 渠道类型，角色未收录时回退原始值，避免出现 `undefined · 业务员`。
+ */
+export function resolveAccountTypeLabel(
+  role: SystemAccountRole | null | undefined,
+  channelType?: SystemChannelType | null
+): string {
+  if (!role) {
+    return ''
+  }
+  const roleLabel = accountRoleLabels[role] ?? role
+  return channelType
+    ? `${roleLabel} · ${channelTypeLabels[channelType] ?? channelType}`
+    : roleLabel
 }
 
 export const appCodeLabels: Record<SystemAppCode, string> = {

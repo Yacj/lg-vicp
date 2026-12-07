@@ -56,6 +56,9 @@ function toItem(row: { file: FileRow; uploaderName: string | null }, referenceCo
   };
 }
 
+export const fileCenterCategories = ["all", "image", "document", "video", "audio", "archive", "other", "recycle"] as const;
+export type FileCenterCategory = (typeof fileCenterCategories)[number];
+
 export type FileCenterListQuery = {
   keyword?: string;
   mimeType?: string;
@@ -67,9 +70,80 @@ export type FileCenterListQuery = {
   createdTo?: string;
   sort?: "createdAt" | "sizeBytes" | "originalName";
   includeRecycled?: string;
+  category?: FileCenterCategory;
   page?: number;
   pageSize?: number;
 };
+
+/** 与列表 SQL 的分类顺序一致：图片优先于文档，避免 svg 被算成文本 */
+export function classifyStoredFile(mimeType: string, fileName: string): Exclude<FileCenterCategory, "all" | "recycle"> {
+  const extension = fileExtension(fileName)?.slice(1) ?? "";
+  const mime = mimeType.toLowerCase();
+  if (mime.startsWith("image/") || /^(png|jpe?g|gif|webp|svg|bmp|ico)$/.test(extension)) return "image";
+  if (mime.startsWith("video/") || /^(mp4|mov|avi|mkv|webm)$/.test(extension)) return "video";
+  if (mime.startsWith("audio/") || /^(mp3|wav|aac|flac|m4a|ogg)$/.test(extension)) return "audio";
+  if (/zip|rar|gzip|7z/.test(mime) || /^(zip|rar|7z|tar|gz)$/.test(extension)) return "archive";
+  if (mime.startsWith("text/") || /pdf|word|sheet|excel|presentation/.test(mime) || /^(pdf|docx?|xlsx?|pptx?|txt|md|csv|rtf)$/.test(extension)) {
+    return "document";
+  }
+  return "other";
+}
+
+function fileCategoryExpression() {
+  return sql<string>`case
+    when ${files.mimeType} like 'image/%' or ${files.originalName} ~* '\\.(png|jpe?g|gif|webp|svg|bmp|ico)$' then 'image'
+    when ${files.mimeType} like 'video/%' or ${files.originalName} ~* '\\.(mp4|mov|avi|mkv|webm)$' then 'video'
+    when ${files.mimeType} like 'audio/%' or ${files.originalName} ~* '\\.(mp3|wav|aac|flac|m4a|ogg)$' then 'audio'
+    when ${files.mimeType} like '%zip%' or ${files.mimeType} like '%rar%' or ${files.mimeType} like '%gzip%' or ${files.mimeType} like '%7z%' or ${files.originalName} ~* '\\.(zip|rar|7z|tar|gz)$' then 'archive'
+    when ${files.mimeType} like 'text/%' or ${files.mimeType} like '%pdf%' or ${files.mimeType} like '%word%' or ${files.mimeType} like '%sheet%' or ${files.mimeType} like '%excel%' or ${files.mimeType} like '%presentation%' or ${files.originalName} ~* '\\.(pdf|docx?|xlsx?|pptx?|txt|md|csv|rtf)$' then 'document'
+    else 'other'
+  end`;
+}
+
+export function assertRenameKeepsExtension(currentName: string, nextName: string) {
+  if (fileExtension(currentName) !== fileExtension(nextName)) {
+    throw new AppError("FILE_EXTENSION_LOCKED", "不能修改文件扩展名", 400);
+  }
+}
+
+export type FileCenterSummary = {
+  usedBytes: number;
+  fileCount: number;
+  recycledCount: number;
+  counts: Record<FileCenterCategory, number>;
+};
+
+/** 文件管理侧栏：按类型计数，回收站单独统计，占用空间不含回收站 */
+export async function summarizeCenterFiles(app: FastifyInstance): Promise<FileCenterSummary> {
+  const category = fileCategoryExpression();
+  const rows = await app.db.select({
+    category,
+    status: files.status,
+    total: count(),
+    bytes: sql<number>`coalesce(sum(${files.sizeBytes}), 0)`
+  }).from(files).where(isNull(files.deletedAt)).groupBy(category, files.status);
+
+  const counts: Record<FileCenterCategory, number> = {
+    all: 0, image: 0, document: 0, video: 0, audio: 0, archive: 0, other: 0, recycle: 0
+  };
+  let usedBytes = 0;
+  for (const row of rows) {
+    const amount = Number(row.total ?? 0);
+    const bytes = Number(row.bytes ?? 0);
+    if (row.status === "RECYCLED") {
+      counts.recycle += amount;
+      continue;
+    }
+    if (row.status === "DELETED") continue;
+    const key = row.category;
+    if (key === "image" || key === "document" || key === "video" || key === "audio" || key === "archive" || key === "other") {
+      counts[key] += amount;
+    }
+    counts.all += amount;
+    usedBytes += bytes;
+  }
+  return { usedBytes, fileCount: counts.all, recycledCount: counts.recycle, counts };
+}
 
 /** 文件中心 / FilePicker 列表：B_ADMIN 全平台可见，默认只列 READY 且未删除文件 */
 export async function listCenterFiles(
@@ -80,13 +154,19 @@ export async function listCenterFiles(
   const pageSize = query.pageSize && query.pageSize > 0 ? Math.min(query.pageSize, 100) : 20;
 
   const conditions = [isNull(files.deletedAt)];
-  if (query.status) {
+  const recycledView = query.category === "recycle";
+  if (recycledView) {
+    conditions.push(eq(files.status, "RECYCLED"));
+  } else if (query.status) {
     conditions.push(eq(files.status, query.status));
   } else if (query.includeRecycled === "1") {
     // 回收站视图：RECYCLED + 正常文件一起，前端按 status 区分
   } else {
     conditions.push(ne(files.status, "RECYCLED"));
     conditions.push(ne(files.status, "DELETED"));
+  }
+  if (!recycledView && query.category && query.category !== "all") {
+    conditions.push(sql`${fileCategoryExpression()} = ${query.category}`);
   }
   if (query.keyword) {
     const pattern = `%${query.keyword}%`;
@@ -177,13 +257,28 @@ export async function findReusableFile(app: FastifyInstance, sha256: string, exc
   return existing ?? null;
 }
 
-const INLINE_PREVIEW_MIMES = new Set([
-  "application/pdf",
-  "image/png",
-  "image/jpeg",
-  "image/svg+xml",
-  "text/plain"
+const INLINE_PREVIEW_EXTENSIONS = new Set([
+  "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg",
+  "txt", "csv", "md", "html", "htm",
+  "mp4", "mp3"
 ]);
+
+/** 浏览器能直接打开的类型走 inline；Word、Excel、压缩包仍下载。扩展名用于 MIME 记成 octet-stream 的 HTML/文本。 */
+export function canPreviewInline(mimeType: string, fileName: string): boolean {
+  const mime = mimeType.toLowerCase();
+  if (
+    mime.startsWith("image/")
+    || mime.startsWith("text/")
+    || mime === "application/pdf"
+    || mime === "application/xhtml+xml"
+    || mime === "video/mp4"
+    || mime === "audio/mpeg"
+  ) {
+    return true;
+  }
+  const extension = fileExtension(fileName || "")?.slice(1) ?? "";
+  return INLINE_PREVIEW_EXTENSIONS.has(extension);
+}
 
 /**
  * 文件预览：可内联渲染的类型返回短期签名预览 URL；
@@ -195,7 +290,7 @@ export async function previewCenterFile(app: FastifyInstance, file: FileRow): Pr
   url?: string;
   expiresIn?: number;
 }> {
-  if (!INLINE_PREVIEW_MIMES.has(file.mimeType)) {
+  if (!canPreviewInline(file.mimeType, file.originalName)) {
     return { mode: "DOWNLOAD" };
   }
   const url = await app.storage.createPreviewUrl(file.objectKey, env.STORAGE_PRESIGN_EXPIRES_SECONDS);

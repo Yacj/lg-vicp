@@ -1,33 +1,77 @@
 /**
- * 传统保温材料的对标参数（固定 5 种，来源：VICP板与传统保温材料对比表.xlsx）。
+ * 传统保温材料的对标参数（固定 5 种，来源：VICP板与传统保温材料对比表.xlsx 的 Sheet1）。
  *
- * 不再从产品库读取：产品库里的"传统材料"是各厂家登记的，参数口径不统一，
- * 和客户手里的对比表对不上，反而容易被质疑。这里口径唯一、可追溯。
- * 厚度比值用于文案说明，不参与计算——计算仍按导热系数与修正系数逐项算。
+ * 口径（Sheet1 为准）：
+ * - 导热系数、厚度代号（H05/H08、H2…H6）、防火等级照抄表内；
+ * - 厚度换算用表里的「同一节能标准下所用材料厚度比值」，不再自己用 λ 反算——
+ *   客户核对的正是这张表，系统另算一套只会对不上号；
+ * - 表脚注明：VICP 修正系数 1.25，其它保温材料 1.1，倍数已按两者折算。
  */
+export interface RatioRange {
+  min: number
+  max: number
+}
+
 export interface TraditionalMaterialBaseline {
   id: string
   name: string
-  level: string | null
-  /** 导热系数 W/(m·K)，取对比表给出的代表值 */
+  /** 表内「导热系数」原文（含 ≤ / 区间），用于表头展示 */
+  level: string
+  /** 厚度代号 H2…H6 */
+  thicknessCode: string
+  /** 导热系数 W/(m·K)，区间取上限（保守），仅作展示与兜底 */
   thermalConductivity: number
-  /** 修正系数，对比表未给出的按 1.0 */
+  /** 修正系数：Sheet1 脚注「其它保温材料 1.1」 */
   correctionFactor: number
   combustionGrade: string
-  /** 同一节能标准下相对 VICP 的厚度比值（仅用于文案） */
+  /** 相对 VICP H05（λ≤0.005）档的厚度倍数 */
+  ratioH05: RatioRange
+  /** 相对 VICP H08（λ≤0.008）档的厚度倍数 */
+  ratioH08: RatioRange
+  /** 兼容字段：文案里给客户看的比值写法 */
   thicknessRatioVsVicp: string
 }
 
 export const TRADITIONAL_MATERIALS: TraditionalMaterialBaseline[] = [
-  { id: "trad-rock-wool", name: "岩棉板", level: "≤0.040", thermalConductivity: 0.04, correctionFactor: 1, combustionGrade: "A2", thicknessRatioVsVicp: "7~5 倍" },
-  { id: "trad-g-phenolic", name: "热固复合聚苯板（G型）", level: "0.050~0.060", thermalConductivity: 0.055, correctionFactor: 1, combustionGrade: "A2", thicknessRatioVsVicp: "10~6 倍" },
-  { id: "trad-geps", name: "石墨模塑聚苯板（GEPS）", level: "≤0.033", thermalConductivity: 0.033, correctionFactor: 1, combustionGrade: "B1", thicknessRatioVsVicp: "6~4 倍" },
-  { id: "trad-xps", name: "挤塑聚苯板（XPS）", level: "≤0.030", thermalConductivity: 0.03, correctionFactor: 1, combustionGrade: "B1", thicknessRatioVsVicp: "5~4 倍" },
-  { id: "trad-pu", name: "硬泡聚氨酯保温板", level: "≤0.024", thermalConductivity: 0.024, correctionFactor: 1, combustionGrade: "B1", thicknessRatioVsVicp: "4~3 倍" },
+  {
+    id: "trad-rock-wool", name: "岩棉板", level: "≤0.040", thicknessCode: "H2",
+    thermalConductivity: 0.04, correctionFactor: 1.1, combustionGrade: "A2",
+    ratioH05: { min: 7, max: 7 }, ratioH08: { min: 4.4, max: 4.4 },
+    thicknessRatioVsVicp: "7×H05"
+  },
+  {
+    id: "trad-g-phenolic", name: "热固复合聚苯板（G型）", level: "0.050~0.060", thicknessCode: "H3",
+    thermalConductivity: 0.06, correctionFactor: 1.1, combustionGrade: "A2",
+    ratioH05: { min: 8.8, max: 10.6 }, ratioH08: { min: 5.5, max: 6.6 },
+    thicknessRatioVsVicp: "(8.8∽10.6)×H05"
+  },
+  {
+    id: "trad-geps", name: "石墨模塑聚苯板（GEPS）", level: "≤0.033", thicknessCode: "H4",
+    thermalConductivity: 0.033, correctionFactor: 1.1, combustionGrade: "B1",
+    ratioH05: { min: 5.8, max: 5.8 }, ratioH08: { min: 3.6, max: 3.6 },
+    thicknessRatioVsVicp: "5.8×H05"
+  },
+  {
+    id: "trad-xps", name: "挤塑聚苯板（XPS）", level: "≤0.030", thicknessCode: "H5",
+    thermalConductivity: 0.03, correctionFactor: 1.1, combustionGrade: "B1",
+    ratioH05: { min: 5.2, max: 5.2 }, ratioH08: { min: 3.3, max: 3.3 },
+    thicknessRatioVsVicp: "5.2×H05"
+  },
+  {
+    id: "trad-pu", name: "硬泡聚氨酯保温板", level: "≤0.024", thicknessCode: "H6",
+    thermalConductivity: 0.024, correctionFactor: 1.1, combustionGrade: "B1",
+    ratioH05: { min: 4.2, max: 4.2 }, ratioH08: { min: 2.6, max: 2.6 },
+    thicknessRatioVsVicp: "4.2×H05"
+  },
 ]
 
-/** VICP 复合保温板的对标基准（导热系数按对比表） */
+/** VICP 复合保温板的对标基准（Sheet1：两档 λ，修正系数 1.25） */
 export const VICP_BASELINE = {
   thermalConductivity: 0.005,
-  combustionGrade: "A2"
+  /** 第二档（H08），推荐档实测 λ 落在这附近时切换倍数表 */
+  thermalConductivityH08: 0.008,
+  correctionFactor: 1.25,
+  combustionGrade: "A2",
+  codeH05: "H05",
+  codeH08: "H08"
 }

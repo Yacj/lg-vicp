@@ -29,7 +29,7 @@ import {
   DataTableState,
 } from '@/components/data-table/data-table-state'
 import { DataTablePagination } from '@/components/data-table/pagination'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -197,28 +197,6 @@ export function AiQuickPromptsPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='快捷提问'
-        actions={
-          <>
-            <Button
-              disabled={listQuery.isFetching}
-              variant='outline'
-              onClick={() => void listQuery.refetch()}
-            >
-              <RotateCcw />
-              刷新
-            </Button>
-            {canCreate ? (
-              <Button onClick={openCreate}>
-                <Plus />
-                新增快捷提问
-              </Button>
-            ) : null}
-          </>
-        }
-      />
-
       <PageCard className='flex flex-wrap items-end gap-3 p-4'>
         <div className='grid gap-1.5'>
           <span className='text-sm leading-5 font-medium text-foreground'>关键词</span>
@@ -299,7 +277,23 @@ export function AiQuickPromptsPage() {
         </Button>
       </PageCard>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <PageToolbar>
+          <Button
+            disabled={listQuery.isFetching}
+            variant='outline'
+            onClick={() => void listQuery.refetch()}
+          >
+            <RotateCcw />
+            刷新
+          </Button>
+          {canCreate ? (
+            <Button onClick={openCreate}>
+              <Plus />
+              新增快捷提问
+            </Button>
+          ) : null}
+        </PageToolbar>
         <Table
           fixed
           className='min-w-5xl'

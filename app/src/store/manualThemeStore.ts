@@ -96,6 +96,8 @@ function buildThemeVars(color: ThemeColorOption, mode: ThemeMode = 'light') {
     cellPadding: '32rpx',
     cellArrowColor: textAuxiliary,
     cellArrowSize: '36rpx',
+    // 组件默认 98px，真机空状态图标偏大，收到约 64px。
+    emptyIconSize: '128rpx',
     inputBg: surface,
     inputInnerColor: textMain,
     inputInnerFontSize: '30rpx',

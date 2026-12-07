@@ -1,9 +1,19 @@
 <script setup lang="ts">
 import type { MaterialComparisonPayload } from '@/api/material-comparison-types'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   comparison: MaterialComparisonPayload
-}>()
+  /** 多套体系并排时，引导语只在第一张表前说一次 */
+  showIntro?: boolean
+  /** 备注同理：要么整组表下方统一说一次，要么由外层组件渲染 */
+  showNotes?: boolean
+  /** 多表模式下用一行小字标出这张表自己的基准固定热阻，替代重复的整段备注 */
+  showResistanceCaption?: boolean
+}>(), {
+  showIntro: true,
+  showNotes: true,
+  showResistanceCaption: false
+})
 
 /** 首列参数名 160rpx + 每个材料列 200rpx，横向滚动 */
 const gridWidth = computed(() => `${160 + (props.comparison.materials.length + 1) * 200}rpx`)
@@ -42,17 +52,48 @@ function vicpThickness(targetK: number) {
   return `${vicp.thicknessMm}mm（实测）`
 }
 
-function materialThickness(thickness: { thicknessMm: number | null, reason: string }) {
-  if (thickness.thicknessMm != null)
-    return `${thickness.thicknessMm}mm`
+/** 热固复合这类倍数本身是区间的材料，显示成「132~159mm」 */
+function materialThickness(thickness: { thicknessMm: number | null, thicknessMaxMm?: number | null, reason: string }) {
+  if (thickness.thicknessMm != null) {
+    const max = thickness.thicknessMaxMm ?? null
+    return max != null && max > thickness.thicknessMm ? `${thickness.thicknessMm}~${max}mm` : `${thickness.thicknessMm}mm`
+  }
   return thickness.reason === 'NO_LAMBDA' ? '缺导热系数' : '达不到'
 }
+
+/** 材料厚度代号：优先用后端给的，缺了就按对比表固定映射兜底 */
+const MATERIAL_CODES: Record<string, string> = {
+  岩棉板: 'H2',
+  '热固复合聚苯板（G型）': 'H3',
+  '石墨模塑聚苯板（GEPS）': 'H4',
+  '挤塑聚苯板（XPS）': 'H5',
+  硬泡聚氨酯保温板: 'H6'
+}
+function materialThicknessCode(material: { name: string, thicknessCode?: string | null }) {
+  if (material.thicknessCode) return material.thicknessCode
+  const hit = Object.entries(MATERIAL_CODES).find(([name]) => material.name.includes(name.slice(0, 4)))
+  return hit?.[1] ?? '—'
+}
+
+
+/** VICP 的厚度代号：对比表按 λ≤0.005（H05）与 ≤0.008（H08）两档给倍数 */
+const vicpThicknessCode = computed(() => {
+  const lambda = props.comparison?.vicp?.lambda ?? null
+  if (lambda == null) return 'H05'
+  return lambda >= 0.0075 ? 'H08' : 'H05'
+})
 </script>
 
 <template>
   <view class="ai-material-compare">
-    <view class="ai-material-compare__intro app-muted text-2.5 leading-4.5">
+    <view v-if="showIntro" class="ai-material-compare__intro app-muted text-2.5 leading-4.5">
       同样做到 K≤{{ formatK(comparison.targetK) }}，各材料需要的保温层厚度对比
+    </view>
+    <view
+      v-else-if="showResistanceCaption && comparison.fixedResistance != null"
+      class="ai-material-compare__caption app-tertiary text-2.5 leading-4.5"
+    >
+      基准固定热阻 {{ formatNumber(comparison.fixedResistance) }} (m²·K)/W
     </view>
 
     <scroll-view scroll-x class="ai-material-compare__scroll mt-2" :show-scrollbar="false">
@@ -91,7 +132,7 @@ function materialThickness(thickness: { thicknessMm: number | null, reason: stri
 
         <view class="ai-material-compare__row">
           <text class="ai-material-compare__label">
-            级别（同标准厚度比）
+            同标准厚度比
           </text>
           <text class="ai-material-compare__cell ai-material-compare__cell--vicp">
             —
@@ -101,7 +142,7 @@ function materialThickness(thickness: { thicknessMm: number | null, reason: stri
             :key="`level-${material.materialId}`"
             class="ai-material-compare__cell"
           >
-            {{ material.thicknessRatioVsVicp ? `${material.thicknessRatioVsVicp} × VICP` : (material.level || '—') }}
+            {{ material.thicknessRatioVsVicp || material.level || '—' }}
           </text>
         </view>
 
@@ -123,17 +164,17 @@ function materialThickness(thickness: { thicknessMm: number | null, reason: stri
 
         <view class="ai-material-compare__row">
           <text class="ai-material-compare__label">
-            厂家厚度
+            厚度代号
           </text>
           <text class="ai-material-compare__cell ai-material-compare__cell--vicp">
-            {{ comparison.vicp ? `${comparison.vicp.thicknessMm}mm` : '—' }}
+            {{ vicpThicknessCode }}
           </text>
           <text
             v-for="material in comparison.materials"
             :key="`options-${material.materialId}`"
             class="ai-material-compare__cell"
           >
-            {{ material.thicknessOptionsMm.length ? material.thicknessOptionsMm.map(item => `${item}mm`).join(' / ') : '—' }}
+            {{ materialThicknessCode(material) }}
           </text>
         </view>
 
@@ -159,7 +200,7 @@ function materialThickness(thickness: { thicknessMm: number | null, reason: stri
       </view>
     </scroll-view>
 
-    <view v-if="comparison.notes.length" class="app-tertiary mt-2 text-2.5 leading-4.5">
+    <view v-if="showNotes && comparison.notes.length" class="app-tertiary mt-2 text-2.5 leading-4.5">
       <text v-for="(note, index) in comparison.notes" :key="`note-${index}`" class="ai-material-compare__note">
         {{ note }}
       </text>
@@ -206,6 +247,9 @@ function materialThickness(thickness: { thicknessMm: number | null, reason: stri
   color: #146b46;
   font-weight: 500;
   border-inline: 2rpx solid rgba(31, 122, 84, 0.35);
+}
+.ai-material-compare__caption {
+  margin-top: 8rpx;
 }
 .ai-material-compare__note {
   display: block;

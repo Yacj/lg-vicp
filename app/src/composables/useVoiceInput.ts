@@ -39,12 +39,47 @@ export function useVoiceInput(options: {
   let stopPending = false
   /** recorder.stop() 已调用但 onStop 尚未回调，期间禁止再次 start/stop */
   let isStopping = false
+  /** 停止还没完成时用户又点了开始，当前这段收尾后再补一次录音 */
+  let restartAfterStop = false
+  /** 录音迟迟没有 onStart 时，避免取消后下一次点击被永久拦住 */
+  let pendingStopTimer: ReturnType<typeof setTimeout> | null = null
 
   function clearTimer() {
     if (timer) {
       clearInterval(timer)
       timer = null
     }
+  }
+
+  function clearPendingStopTimer() {
+    if (pendingStopTimer) {
+      clearTimeout(pendingStopTimer)
+      pendingStopTimer = null
+    }
+  }
+
+  function maybeRestart() {
+    if (!restartAfterStop) {
+      return
+    }
+    restartAfterStop = false
+    if (phase.value === 'idle' && !isStopping && !stopPending) {
+      start()
+    }
+  }
+
+  function armPendingStopTimeout() {
+    clearPendingStopTimer()
+    pendingStopTimer = setTimeout(() => {
+      pendingStopTimer = null
+      if (stopPending && !recordingStarted) {
+        stopPending = false
+        shouldDiscard = false
+        cancelIntent.value = false
+        phase.value = 'idle'
+        maybeRestart()
+      }
+    }, 8000)
   }
 
   /** 后端识别使用的音频格式：小程序 aac 对应 m4a，App 端为 wav */
@@ -68,6 +103,7 @@ export function useVoiceInput(options: {
 
   function handleRecordStart() {
     recordingStarted = true
+    clearPendingStopTimer()
     // 用户在录音真正开始前就松手了，此时才能安全调用 stop，避免 stop 被底层忽略
     if (stopPending) {
       stopPending = false
@@ -80,10 +116,12 @@ export function useVoiceInput(options: {
     isStopping = false
     stopPending = false
     recordingStarted = false
+    clearPendingStopTimer()
     if (shouldDiscard) {
       shouldDiscard = false
       pendingFile = null
       phase.value = 'idle'
+      maybeRestart()
       return
     }
 
@@ -96,10 +134,12 @@ export function useVoiceInput(options: {
     stopPending = false
     recordingStarted = false
     clearTimer()
+    clearPendingStopTimer()
     shouldDiscard = false
     pendingFile = null
     cancelIntent.value = false
     phase.value = 'idle'
+    restartAfterStop = false
     toast.error(error.errMsg || '录音失败，请检查麦克风权限')
   }
 
@@ -149,9 +189,14 @@ export function useVoiceInput(options: {
   }
 
   function start() {
-    if (phase.value !== 'idle' || isStopping || stopPending) {
+    if (isStopping || stopPending) {
+      restartAfterStop = true
       return
     }
+    if (phase.value !== 'idle') {
+      return
+    }
+    restartAfterStop = false
 
     cancelIntent.value = false
     shouldDiscard = false
@@ -196,14 +241,14 @@ export function useVoiceInput(options: {
     // 录音尚未真正开始（start 异步未完成）时立即 stop 会被底层忽略，
     // 导致 recorder 卡在 recording/paused 态，后续 start 报 "is recording or paused"。
     // 改为记录待停止意图，等 onStart 回调后再补执行 stop。
+    // 取消或过短时先把界面退出录音态，避免松手后仍停在录音文案。
     if (!recordingStarted) {
       stopPending = true
-      if (cancelledBySwipe) {
+      armPendingStopTimeout()
+      if (cancelledBySwipe || tooShort) {
         cancelIntent.value = false
-        return { cancelled: true, reason: 'swiped' }
-      }
-      if (tooShort) {
-        return { cancelled: true, reason: 'tooShort' }
+        phase.value = 'idle'
+        return { cancelled: true, reason: cancelledBySwipe ? 'swiped' : 'tooShort' }
       }
       return { cancelled: false }
     }
@@ -232,10 +277,12 @@ export function useVoiceInput(options: {
 
   function reset() {
     clearTimer()
+    clearPendingStopTimer()
     recorder = null
     recordingStarted = false
     stopPending = false
     isStopping = false
+    restartAfterStop = false
     shouldDiscard = false
     pendingFile = null
     cancelIntent.value = false

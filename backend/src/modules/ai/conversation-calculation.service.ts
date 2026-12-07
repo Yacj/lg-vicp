@@ -1,3 +1,4 @@
+import { calculateCustomConstruction, formatCustomResult, missingHint, parseCustomLayers } from "../thermal/custom-construction-calculation.js";
 import { customerCandidateName } from "../../shared/customer-display.js";
 import { and, eq, desc } from "drizzle-orm";
 import { createHash } from "node:crypto";
@@ -58,8 +59,25 @@ export function renderCalculationRecord(candidate: ReferenceLookupCandidate) {
 export async function calculateConversationModel(ctx: ReferenceReadContext) {
   const decision = ctx.domainDecision, proposed = decision?.semantic?.calculationRequest;
   const reject = (answer: string): { answer: string; valid: boolean; calculationId?: string } => ({ answer, valid: false });
+  /**
+   * 客户自带参数（芯材/浆料/厚度/修正）时，按《VICP 热工计算表格公式》现算，
+   * 不要求先绑定已发布构造——实测客户给了完整参数，系统却回「还缺少可唯一定位的已发布构造」。
+   */
+  {
+    const customLayers = parseCustomLayers(ctx.userMessage ?? "");
+    if (customLayers.some(layer => layer.lambda != null)) {
+      const custom = calculateCustomConstruction({ layers: customLayers });
+      return {
+        answer: custom.missing.length
+          ? [`按热工计算表格口径（R=h/(λ·a)、R0=0.11+ΣR+0.04、K=1/R0）已经能算。`, missingHint(custom.missing), "",
+            "已识别：" + customLayers.map(layer => `${layer.name} λ=${layer.lambda ?? "—"} 修正=${layer.correction ?? "—"}${layer.thicknessMm != null ? ` 厚=${layer.thicknessMm}mm` : ""}`).join("；")].join("\n")
+          : formatCustomResult(custom),
+        valid: true
+      };
+    }
+  }
   if (!proposed || decision.intent !== "THERMAL_CALCULATE" || decision.mutation !== "CALCULATE")
-    return reject("请明确计算方法、已发布构造和要调整的层厚度。");
+    return reject("要算的话，告诉我三件事：用哪套构造、按当量还是分层、调哪一层多厚。");
   const conversation = await assertSolutionAccess(ctx.app.db, ctx.user, ctx.conversation.id);
   if (conversation.projectId !== ctx.conversation.projectId) return reject("会话所属项目已变化，请重新选择计算模型。");
   let inherited: ReferenceLookupCandidate | undefined;
@@ -79,15 +97,33 @@ export async function calculateConversationModel(ctx: ReferenceReadContext) {
   const mode = proposed.mode ?? (previous?.mode === "LAYERED" || previous?.mode === "EQUIVALENT" ? previous.mode : undefined);
   const thicknessMm = proposed.thicknessMm ?? (typeof previous?.thicknessMm === "number" ? previous.thicknessMm : undefined);
   if (!schemeId || !mode || thicknessMm == null) {
+    const customLayers = parseCustomLayers(ctx.userMessage ?? "");
+    if (customLayers.some(layer => layer.lambda != null)) {
+      const custom = calculateCustomConstruction({ layers: customLayers });
+      return {
+        answer: custom.missing.length
+          ? [`按热工计算表格口径（R=h/(λ·a)、R0=0.11+ΣR+0.04、K=1/R0）已经能算。`, missingHint(custom.missing),
+            "",
+            "已识别：" + customLayers.map(layer => `${layer.name} λ=${layer.lambda ?? "—"} 修正=${layer.correction ?? "—"}${layer.thicknessMm != null ? ` 厚=${layer.thicknessMm}mm` : ""}`).join("；")
+          ].join("\n")
+          : formatCustomResult(custom),
+        valid: true
+      };
+    }
+
     const history = ctx.taskState?.lastReferenceLookup?.candidates.length ? await readReferenceFactHistory(ctx.app, ctx.conversation.id) : [];
     const focusedIds = currentReferenceFocus(history, ctx.conversation, ctx.taskState?.lastReferenceLookup);
     const focused = ctx.taskState?.lastReferenceLookup?.candidates.filter(candidate => focusedIds.includes(candidate.id)) ?? [];
     if (focused.length === 1 && await referenceRowsStillCurrent(ctx.app.db, focused, { userId: ctx.user.id, projectId: ctx.conversation.projectId }))
-      return reject(`前面查到的参考做法是：\n${solutionSelectionSummary(focused, false)}\n要核算调整后的效果，还需对应到本次使用的正式计算模型和厚度作用层；板材总厚与芯材厚不能直接替用。目前还不能给出新的计算值，可以先核对该做法是否有对应厚度的参考档位。`);
-    return reject("还缺少可唯一定位的已发布构造、计算方法或目标层厚度，请补充这些条件后计算。");
+      return reject(`前面查到的是这套做法：\n${solutionSelectionSummary(focused, false)}\n\n要算调整后的结果，得先确认两件事：它对应哪套正式构造，以及厚度加在哪一层——板材总厚和芯材厚度不能直接互相顶替。\n如果你想先看这个做法的参考档位，我可以按厚度帮你查有没有对应的。`);
+    /**
+     * 客户看到的必须是能照着补的话，不能是「可唯一定位的已发布构造」这种术语堆砌：
+     * 客户 2026-11-27 在「VICP 薄抹灰 + 当量」这一轮撞上这句，完全不知道下一步该说什么。
+     */
+    return reject("这次还差几个条件，补齐我就能算：\n1. 用哪套构造（给编号就行，比如 外墙A1-1）\n2. 按当量算还是分层算\n3. 要调的是哪一层、调多厚\n你也可以直接说「按图集默认来」，我按标准做法给你选一档。");
   }
   const model = await getPublishedConstructionSchemeDetail(ctx.app.db, schemeId).catch(() => null);
-  if (!model) return reject("该计算模型目前未发布或已失效，请重新选择有效构造。");
+  if (!model) return reject("这套构造现在查不到，可能已经下架了。换一套，或者把构造编号告诉我，我按编号重新找。");
   const modelFingerprint = createHash("sha256").update(JSON.stringify([model.id, model.version, model.layers, model.productOptions])).digest("hex");
   if (inherited && inherited.provenanceSnapshot?.modelFingerprint !== modelFingerprint)
     return reject("上次计算后构造层或产品选项已变化，不能直接沿用‘其他层不变’；请核对当前模型后重新发起计算。");
@@ -165,7 +201,9 @@ export async function readConversationCalculation(ctx: ReferenceReadContext) {
     return { answer: ctx.domainDecision?.semantic?.calculationRead?.purpose === "INPUT_REQUIREMENTS"
       ? (lookup?.candidates?.length ?? 0) > 0
         ? "已按您选定的口径把这套体系的档位整理好了，见下方可选方案。要逐层复核某一档，指定厚度就行。"
-        : "要算这套构造的传热系数，需要先核对适用于该部位的完整构造和计算依据，再检查各层的厚度、导热系数、修正系数及内外表面换热条件。你已说明的产品、基层和板厚不用重复；目前还没有核验到对应的完整计算模型，暂时不能给出K值。可以提供这处构造的做法编号或节点图，我再帮你核对缺项。"
+        : "这套构造我没核对到可用的完整计算模型，暂时给不出 K 值。"
+        + "常见原因是这个体系在所选口径下没有图集档位——比如预制混凝土夹心外墙板、金属面夹芯板，图集里只有当量页、没有分层页，"
+        + "这时换「当量算」就能出结果；如果换成当量仍然查不到，把做法编号（如 外墙A1-1）发我，我按图集逐层核对。"
       : "当前没有可核验的最近计算记录，请先指定本次计算；不会从旧话题补入参数。" };
   const candidate = candidates[0]!, details = await readCalculationDetails(ctx, candidate);
   if (!details) return { answer: "该计算记录已不可读取，请重新核对来源。" };

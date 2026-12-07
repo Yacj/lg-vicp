@@ -30,7 +30,7 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
   return (
     <header
       className={cn(
-        'z-50 h-16 border-b border-split bg-card',
+        'z-50 h-13 border-b border-split bg-card',
         fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
         scrolled && fixed ? 'shadow-card' : 'shadow-none',
         className

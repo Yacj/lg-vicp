@@ -20,7 +20,7 @@ import {
   DataTableState,
 } from '@/components/data-table/data-table-state'
 import { DataTablePagination } from '@/components/data-table/pagination'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -119,28 +119,6 @@ export function AiPromptsPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='AI 基础指令'
-        actions={
-          <>
-            <Button
-              disabled={listQuery.isFetching}
-              variant='outline'
-              onClick={() => void listQuery.refetch()}
-            >
-              <RotateCcw />
-              刷新
-            </Button>
-            {canAdd ? (
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus />
-                新建提示词
-              </Button>
-            ) : null}
-          </>
-        }
-      />
-
       <PageCard className='flex flex-wrap items-end gap-3 p-4'>
         <div className='grid gap-1.5'>
           <span className='text-sm leading-5 font-medium text-foreground'>关键词</span>
@@ -198,7 +176,23 @@ export function AiPromptsPage() {
         </Button>
       </PageCard>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <PageToolbar>
+          <Button
+            disabled={listQuery.isFetching}
+            variant='outline'
+            onClick={() => void listQuery.refetch()}
+          >
+            <RotateCcw />
+            刷新
+          </Button>
+          {canAdd ? (
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus />
+              新建提示词
+            </Button>
+          ) : null}
+        </PageToolbar>
         <Table
           fixed
           className='min-w-5xl'

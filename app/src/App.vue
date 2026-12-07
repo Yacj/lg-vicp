@@ -1,5 +1,11 @@
 <script setup lang="ts">
-onLaunch(() => {})
+import { checkMiniProgramUpdate } from '@/utils/updateManager.wx'
+
+onLaunch(() => {
+  // #ifdef MP-WEIXIN
+  checkMiniProgramUpdate()
+  // #endif
+})
 </script>
 
 <style lang="scss">

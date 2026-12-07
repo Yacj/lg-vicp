@@ -8,6 +8,8 @@ const props = defineProps<{
   resourceId: string
   userId: string | null
   fetchPage: (id: string, page: number) => Promise<PdfPageImage>
+  /** 父级已经限定高度时铺满剩余空间；默认仍是独立的 76vh 阅读区。 */
+  fill?: boolean
 }>()
 const { pages, pageCount, loading, error, zoom, retry } = usePdfPages(
   () => ({ visible: props.active, resourceId: props.resourceId, userId: props.userId }),
@@ -22,7 +24,7 @@ function zoomBy(step: number) {
 </script>
 
 <template>
-  <view class="pdf-pages">
+  <view class="pdf-pages" :class="{ 'is-fill': fill }">
     <view v-if="!pages.length && loading" class="pdf-pages__state">
       <wd-loading size="40rpx" color="var(--app-action-primary)" />
       <text class="app-muted text-2.5">
@@ -113,6 +115,12 @@ function zoomBy(step: number) {
   border-radius: 20rpx;
   border: 1px solid var(--app-border-default);
   background: var(--app-bg-drawer);
+}
+
+.pdf-pages.is-fill {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
 }
 
 .pdf-pages__state {

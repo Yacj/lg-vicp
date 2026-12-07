@@ -332,17 +332,13 @@ function formatTime(value: string) {
                 <text v-if="project.createdById !== authStore.user?.id">· 他人项目</text>
               </view>
             </view>
-            <wd-icon name="arrow-right" size="30rpx" color="var(--app-text-tertiary)" />
+            <wd-icon name="right" size="30rpx" color="var(--app-text-tertiary)" />
           </view>
         </view>
       </view>
 
       <template #empty="{ isLoadFailed }">
-        <wd-empty :tip="isLoadFailed ? '项目加载失败' : emptyTitle">
-          <template #icon>
-            <wd-icon name="search" size="48rpx" color="var(--app-action-primary)" />
-          </template>
-        </wd-empty>
+        <AppEmpty :tip="isLoadFailed ? '项目加载失败' : emptyTitle" />
       </template>
     </z-paging>
 

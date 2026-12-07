@@ -21,12 +21,14 @@ import { writeAuditLog } from "../audit-logs/audit-log.service.js";
 import { canAccessSourceFile, canDeleteProjectFile, canReadProjectFile } from "./file-access.js";
 import {
   assertFileNotReferenced,
+  assertRenameKeepsExtension,
   findCenterFile,
   findReusableFile,
   getCenterFileDetail,
   listCenterFiles,
   listRecentFiles,
-  previewCenterFile
+  previewCenterFile,
+  summarizeCenterFiles
 } from "./file-center.service.js";
 import { getFileReferences } from "./file-reference.service.js";
 import {
@@ -46,8 +48,11 @@ import {
 import {
   createUploadIntentBodySchema,
   fileCenterListQuerySchema,
+  fileCenterMimeTypes,
   fileParamsSchema,
   fileRecentQuerySchema,
+  renameFileBodySchema,
+  resolveStoredMime,
   supportedMimeTypes
 } from "./file.schemas.js";
 
@@ -164,7 +169,14 @@ export async function fileRoutes(app: FastifyInstance) {
 
     // SHA256 去重：同内容且状态 READY 的文件直接复用，不重复占用对象存储
     // 公开文库不复用：条目要能独立上下架/删除，复用会把多个条目的可见性绑在同一个文件上。
-    if (request.body.sha256 && request.body.purpose !== "PUBLIC_LIBRARY") {
+    if (request.body.fileCenter) {
+      if (user.clientType !== AUTH_CLIENTS.B_ADMIN) {
+        throw new ForbiddenError("文件管理仅支持管理后台上传");
+      }
+      await requirePermission(FILE_CENTER_PERMISSIONS.UPLOAD)(request);
+    }
+
+    if (request.body.sha256 && request.body.purpose !== "PUBLIC_LIBRARY" && !request.body.fileCenter) {
       const reusable = await findReusableFile(app, request.body.sha256);
       if (reusable && (request.body.purpose !== "CHAT_IMAGE" || isReusableChatImage(reusable))) {
         await writeAuditLog({
@@ -188,7 +200,9 @@ export async function fileRoutes(app: FastifyInstance) {
     }
 
     const fileId = randomUUID();
-    const scope = request.body.purpose === "PUBLIC_LIBRARY"
+    const scope = request.body.fileCenter
+      ? `file-center/${new Date().toISOString().slice(0, 10)}`
+      : request.body.purpose === "PUBLIC_LIBRARY"
       ? `public-library/${new Date().toISOString().slice(0, 10)}`
       : request.body.projectId ? `projects/${request.body.projectId}` : `users/${user.id}`;
     const objectKey = request.body.purpose === "PUBLIC_LIBRARY"
@@ -263,8 +277,10 @@ export async function fileRoutes(app: FastifyInstance) {
       }
     }
     const detected = await fileTypeFromBuffer(data);
-    const detectedMime = detected?.mime ?? file.mimeType;
-    if (!supportedMimeTypes.includes(detectedMime as typeof supportedMimeTypes[number])) {
+    const fileCenterObject = file.objectKey.startsWith("file-center/");
+    const allowedMimes = fileCenterObject ? fileCenterMimeTypes : supportedMimeTypes;
+    const detectedMime = resolveStoredMime(file.mimeType, detected?.mime, allowedMimes);
+    if (!detectedMime) {
       throw new ForbiddenError("文件真实类型不受支持");
     }
     if (file.purpose === "CHAT_IMAGE" && !isChatImageMime(detectedMime)) {
@@ -310,7 +326,7 @@ export async function fileRoutes(app: FastifyInstance) {
     }
 
     const normalizedSha256 = file.sha256 ? undefined : actualSha256.toLowerCase();
-    if (!shouldEnqueueDocumentParse(file.purpose)) {
+    if (fileCenterObject || !shouldEnqueueDocumentParse(file.purpose)) {
       await app.db.transaction(async (tx) => {
         await tx.update(files).set({
           mimeType: detectedMime,
@@ -324,7 +340,9 @@ export async function fileRoutes(app: FastifyInstance) {
           afterJson: { status: "READY", purpose: file.purpose }
         });
       });
-      const message = file.purpose === "KNOWLEDGE_SOURCE"
+      const message = fileCenterObject
+        ? "文件上传完成"
+        : file.purpose === "KNOWLEDGE_SOURCE"
         ? "知识源文件上传完成，请通过知识库创建并解析"
         : file.purpose === "PUBLIC_LIBRARY"
           ? "公开文库文件上传完成，可直接保存为文库条目（不进入知识库与 AI 检索）"
@@ -414,6 +432,14 @@ export async function fileRoutes(app: FastifyInstance) {
 
   // ---------------------------------------------------------------- 文件中心（B 端）
 
+  route.get("/summary", {
+    preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.B_ADMIN), requirePermission(FILE_CENTER_PERMISSIONS.VIEW)],
+    schema: { tags: ["共用 / 文件"], summary: "文件管理分类计数与已用空间" }
+  }, async (request) => {
+    const summary = await summarizeCenterFiles(app);
+    return ok(request, summary);
+  });
+
   route.get("/recent", {
     preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.B_ADMIN)],
     schema: { tags: ["共用 / 文件"], summary: "FilePicker 最近使用文件（当前用户上传时间倒序）", querystring: fileRecentQuerySchema }
@@ -451,6 +477,28 @@ export async function fileRoutes(app: FastifyInstance) {
     if (row.file.status === "RECYCLED") throw new ForbiddenError("回收站文件不可预览");
     const preview = await previewCenterFile(app, row.file);
     return ok(request, { fileId: row.file.id, ...preview });
+  });
+
+  route.patch("/:id", {
+    preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.B_ADMIN), requirePermission(FILE_CENTER_PERMISSIONS.MANAGE)],
+    schema: { tags: ["共用 / 文件"], summary: "重命名文件（保留扩展名，不改对象路径）", params: fileParamsSchema, body: renameFileBodySchema }
+  }, async (request) => {
+    const user = getCurrentUser(request);
+    const row = await findCenterFile(app, request.params.id);
+    if (!row) throw new NotFoundError("文件不存在或已删除");
+    const file = row.file;
+    if (file.status === "RECYCLED") throw new ForbiddenError("回收站文件不能重命名");
+    assertRenameKeepsExtension(file.originalName, request.body.originalName);
+    await app.db.transaction(async (tx) => {
+      await tx.update(files).set({ originalName: request.body.originalName, updatedAt: new Date() }).where(eq(files.id, file.id));
+      await writeAuditLog({
+        db: tx, request, actor: user, projectId: file.projectId ?? undefined,
+        action: AUDIT_ACTIONS.FILE_RENAMED, targetType: "file", targetId: file.id,
+        beforeJson: { originalName: file.originalName },
+        afterJson: { originalName: request.body.originalName }
+      });
+    });
+    return ok(request, { message: "文件已重命名", originalName: request.body.originalName });
   });
 
   route.post("/:id/recycle", {
@@ -506,7 +554,6 @@ export async function fileRoutes(app: FastifyInstance) {
     const file = row.file;
     if (file.status !== "RECYCLED") throw new ForbiddenError("仅回收站中的文件可以永久删除");
     await assertFileNotReferenced(app, file.id);
-    // 一期只删除数据库行标记，OSS 对象由维护任务延迟清理，保留可追溯审计
     await app.db.transaction(async (tx) => {
       await tx.update(files).set({ status: "DELETED", deletedAt: new Date(), updatedAt: new Date() })
         .where(eq(files.id, file.id));
@@ -516,6 +563,11 @@ export async function fileRoutes(app: FastifyInstance) {
         beforeJson: { status: file.status, objectKey: file.objectKey }
       });
     });
-    return ok(request, { message: "文件已永久删除，存储对象将由维护任务延迟清理" });
+    try {
+      await app.storage.removeObject(file.objectKey);
+    } catch (error) {
+      request.log.warn({ err: error, fileId: file.id }, "永久删除后清理对象存储失败，数据库记录已删除");
+    }
+    return ok(request, { message: "文件已永久删除" });
   });
 }

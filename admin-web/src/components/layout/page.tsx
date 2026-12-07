@@ -17,7 +17,7 @@ function Page({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot='page'
       className={cn(
-        'flex min-h-0 flex-1 flex-col gap-4 p-4 lg:p-6',
+        'flex min-h-0 flex-1 flex-col gap-4 p-4',
         className
       )}
       {...props}
@@ -106,6 +106,23 @@ function PageHeader({
 }
 
 /**
+ * 列表主操作：放在表格卡片内部左上角。
+ * 卡片自己留白，这里不再画通栏分隔线；没有主操作时不要渲染空条。
+ */
+function PageToolbar({ className, ...props }: React.ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot='page-toolbar'
+      className={cn(
+        'flex flex-wrap items-center justify-start gap-2',
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+/**
  * 页面内容块：白卡片 + 1px 浅边（不加阴影），筛选、表格、详情区块统一用它。
  */
 function PageCard({ className, ...props }: React.ComponentProps<'section'>) {
@@ -121,4 +138,4 @@ function PageCard({ className, ...props }: React.ComponentProps<'section'>) {
   )
 }
 
-export { Page, PageHeader, PageCard }
+export { Page, PageHeader, PageToolbar, PageCard }

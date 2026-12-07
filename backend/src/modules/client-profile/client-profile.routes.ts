@@ -5,11 +5,18 @@ import { AUTH_CLIENTS } from "../../shared/constants.js";
 import { requireClient } from "../../shared/client-guard.js";
 import { getCurrentUser } from "../../shared/current-user.js";
 import { ok } from "../../shared/response.js";
-import { getClientProfileSummary, listClientAssignableDepartments, listClientSelectableDepartments, updateClientBusinessProfile } from "./client-profile.service.js";
+import { getClientProfileSummary, listClientAssignableDepartments, listClientSelectableDepartments, updateClientBasicProfile, updateClientBusinessProfile } from "./client-profile.service.js";
 
 const businessProfileBodySchema = z.object({
   businessIdentity: z.enum(["GENERAL", "DESIGNER"]),
   companyName: z.string().trim().max(160).nullable().optional()
+});
+
+const basicProfileBodySchema = z.object({
+  displayName: z.string().trim().min(1, "请输入昵称").max(30, "昵称不能超过 30 个字符").optional(),
+  avatarFileId: z.uuid("头像文件 ID 格式不正确").nullable().optional()
+}).refine((value) => value.displayName !== undefined || value.avatarFileId !== undefined, {
+  message: "请提供要修改的昵称或头像"
 });
 
 export async function clientProfileRoutes(app: FastifyInstance) {
@@ -31,9 +38,17 @@ export async function clientProfileRoutes(app: FastifyInstance) {
     return ok(request, summary);
   });
 
+  route.patch("/profile/basic", {
+    preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.C_APP, AUTH_CLIENTS.PC_AI)],
+    schema: { tags: ["C端 / 个人中心"], summary: "修改昵称与头像（头像需先上传为本人文件）", body: basicProfileBodySchema }
+  }, async (request) => {
+    const user = getCurrentUser(request);
+    return ok(request, await updateClientBasicProfile(app, user.id, request.body));
+  });
+
   route.patch("/profile/business", {
     preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.C_APP, AUTH_CLIENTS.PC_AI)],
-    schema: { tags: ["C端 / 个人中心"], summary: "更新业务身份与单位（不改变权限）", body: businessProfileBodySchema }
+    schema: { tags: ["C端 / 个人中心"], summary: "绑定业务身份与单位（身份仅可绑定一次，不改变权限）", body: businessProfileBodySchema }
   }, async (request) => {
     const user = getCurrentUser(request);
     return ok(request, await updateClientBusinessProfile(app.db, user.id, request.body));

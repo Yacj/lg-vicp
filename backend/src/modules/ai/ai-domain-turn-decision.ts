@@ -1,3 +1,4 @@
+import { isIdentityOrCapabilityQuestion } from "../../shared/identity-question.js";
 import { parseSolutionActionFastPath, normalizeSolutionActionText } from "./solution-action-semantic.js";
 import type { LastReferenceLookup } from "./conversation-task.js";
 import type { DomainTurnSemantic } from "./ai-domain-semantic.js";
@@ -62,6 +63,12 @@ export const isClosedGreeting = (message: string) => greetings.has(normalizeSolu
 /** 封闭完整命令之外一律未知。同步Tool回退不能猜自然语言权限。 */
 export function decideDomainTurn(message: string, _last?: Pick<LastReferenceLookup, "query" | "candidates"> | null): DomainTurnDecision {
   if (parseSolutionActionFastPath(message)) return { ...domainDecision("SOLUTION_ACTION", message), policyReason: "CLOSED_COMMAND" };
+  /**
+   * 身份/能力问题（你是谁、介绍下自己、你能干什么）直接按 GENERAL 放行，不再跑语义判定。
+   * 跑语义时模型偶尔会给 CLARIFY，落到兜底就变成「要更好地为你推荐…」——
+   * 客户问的是助手本身，这里没有条件可补，让模型按平台身份规则回答即可。
+   */
+  if (isIdentityOrCapabilityQuestion(message)) return { ...domainDecision("GENERAL", message), policyReason: "IDENTITY_QUESTION" };
   return { ...domainDecision("GENERAL", message), policyReason: isClosedGreeting(message) ? "CLOSED_GREETING" : "SEMANTIC_REQUIRED" };
 }
 export const isReferenceRead = (decision: DomainTurnDecision) => decision.intent === "REFERENCE_VIEW" || decision.intent === "REFERENCE_DETAIL";

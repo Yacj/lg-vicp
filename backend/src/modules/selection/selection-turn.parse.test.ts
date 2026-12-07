@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { describe, expect, it } from "vitest";
-import { formatChoiceList, ordinalsInMessage } from "./selection-turn.service.js";
+import { formatChoiceList, matchSystemsByPickedNames, ordinalsInMessage, systemNamesInList } from "./selection-turn.service.js";
 
 /**
  * 客户按上一轮清单报序号。真实翻车案例：
@@ -48,5 +48,66 @@ describe("候选清单渲染", () => {
   it("重复名称去重，空值不占号", () => {
     const text = formatChoiceList(["A", "A", " ", "B"]);
     expect(text.startsWith("1. A\n2. B")).toBe(true);
+  });
+});
+
+const SYSTEMS = [
+  { id: "s1", name: "I型VICP复合外模板保温系统" },
+  { id: "s2", name: "Ⅱ型VICP复合外模板保温系统" },
+  { id: "s3", name: "Ⅲ型VICP复合外模板保温系统" },
+  { id: "s4", name: "Y型VICP复合外模板保温系统" },
+  { id: "s5", name: "G型VICP复合外模板保温系统" },
+  { id: "s6", name: "CB型VICP复合外模板保温系统" },
+  { id: "s7", name: "超低能耗用Y型VICP复合外模板保温系统" },
+  { id: "s8", name: "超低能耗用G型VICP复合外模板保温系统" }
+];
+
+/** 真实翻车文本：8 项清单后面紧跟一句「说名称或序号都行…」 */
+const LISTING = `您说的是这几套里的哪些？
+
+1. I型VICP复合外模板保温系统
+2. Ⅱ型VICP复合外模板保温系统
+3. Ⅲ型VICP复合外模板保温系统
+4. Y型VICP复合外模板保温系统
+5. G型VICP复合外模板保温系统
+6. CB型VICP复合外模板保温系统
+7. 超低能耗用Y型VICP复合外模板保温系统
+8. 超低能耗用G型VICP复合外模板保温系统
+
+说名称或序号都行，想全看就说「都要」。`;
+
+describe("清单末项不能被尾巴那句话吃掉", () => {
+  it("清单最后一项也要解析出来（旧实现漏掉第 8 项）", () => {
+    const list = systemNamesInList(LISTING);
+    expect(list).toHaveLength(8);
+    expect(list[7]).toBe("超低能耗用G型VICP复合外模板保温系统");
+  });
+
+  it("中间缺号时保留占位，不让后面的序号前移", () => {
+    const list = systemNamesInList("1. 甲类保温系统\n3. 丙类保温系统\n说名字也行");
+    expect(list).toEqual(["甲类保温系统", "", "丙类保温系统"]);
+  });
+
+  it("正文里的小数（厚度 1.5mm）不会被误当成序号", () => {
+    const list = systemNamesInList("1. 甲类保温系统、厚度 1.5mm 说明\n2. 乙类保温系统");
+    expect(list).toEqual(["甲类保温系统、厚度 1.5mm 说明", "乙类保温系统"]);
+  });
+
+  it("同一行写的清单也能兜底解析", () => {
+    expect(systemNamesInList("1. 甲类保温系统、2. 乙类保温系统")).toEqual(["甲类保温系统", "乙类保温系统"]);
+  });
+});
+
+describe("按序号选的体系不能带上「基础型号」", () => {
+  it("「第七个和第八个」只取超低能耗的两套，普通 Y/G 型不能被捎带", () => {
+    const list = systemNamesInList(LISTING);
+    const picked = ordinalsInMessage("第七个和第八个").map(index => list[index - 1]);
+    expect(picked).toEqual(["超低能耗用Y型VICP复合外模板保温系统", "超低能耗用G型VICP复合外模板保温系统"]);
+    expect(matchSystemsByPickedNames(picked, SYSTEMS).map(item => item.id)).toEqual(["s7", "s8"]);
+  });
+
+  it("名字里的 VIPC/VICP 错字与全角罗马数字不影响同名判断", () => {
+    expect(matchSystemsByPickedNames(["超低能耗用G型VIPC复合外模板保温系统"], SYSTEMS).map(item => item.id)).toEqual(["s8"]);
+    expect(matchSystemsByPickedNames(["III型VICP复合外模板保温系统"], SYSTEMS).map(item => item.id)).toEqual(["s3"]);
   });
 });

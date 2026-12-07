@@ -49,8 +49,32 @@ describe("parseExplicitTargetK", () => {
     expect(parseExplicitTargetK("热阻 R 不小于 2.5")).toEqual([]);
   });
 
-  it("没有比较词就不当作目标值", () => {
-    expect(parseExplicitTargetK("外墙 K 0.30")).toEqual([]);
+  /**
+   * 运算符是刻意做成可选的：客户最常说「外墙 K 0.30」，中间没有任何比较词。
+   * 早先要求必须有「为/：/≤」，这种说法一个都抽不到，一句话给齐条件时 K 会整个丢掉。
+   */
+  it("没有比较词的口语写法「外墙 K 0.30」也要认", () => {
+    expect(parseExplicitTargetK("外墙 K 0.30")[0]).toMatchObject({
+      applicationPart: "EXTERNAL_WALL",
+      targetK: 0.3,
+      comparator: "LTE"
+    });
+  });
+
+  /**
+   * 改条件时的口语：「K 放宽到 0.45」「K 降到 0.25」。
+   * 2026-11-27 覆盖测试 J 组复现：客户说了「K 放宽到 0.45」，
+   * 回答里的条件却还停在 0.32，因为「放宽到」夹在 K 和数值之间导致整句抽不到。
+   */
+  it("改条件的口语动词也能抽出目标值", () => {
+    expect(parseExplicitTargetK("K 放宽到 0.45")[0]?.targetK).toBe(0.45);
+    expect(parseExplicitTargetK("K 降到 0.25")[0]?.targetK).toBe(0.25);
+    expect(parseExplicitTargetK("K改到0.3")[0]?.targetK).toBe(0.3);
+    expect(parseExplicitTargetK("K 提高到 0.40")[0]?.targetK).toBe(0.4);
+    // 「调到」是最常用的一种，2026-11-29 覆盖测试 N2 组就是被它卡住的
+    expect(parseExplicitTargetK("K 调到 0.28")[0]?.targetK).toBe(0.28);
+    expect(parseExplicitTargetK("K调到0.28")[0]?.targetK).toBe(0.28);
+    expect(parseExplicitTargetK("K 调成 0.25")[0]?.targetK).toBe(0.25);
   });
 
   it("数值越界不采纳", () => {

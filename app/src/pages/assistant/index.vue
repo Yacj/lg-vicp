@@ -7,6 +7,7 @@ import { projectApi } from '@/api/modules/projects'
 import { reportApi } from '@/api/modules/reports'
 import AiComparisonSelection from '@/components/ai/AiComparisonSelection.vue'
 import AiComposer from '@/components/ai/AiComposer.vue'
+import AiComposerDock from '@/components/ai/AiComposerDock.vue'
 import AiFeedbackPanel from '@/components/ai/AiFeedbackPanel.vue'
 import AiMessageList from '@/components/ai/AiMessageList.vue'
 import AiNeedInputCard from '@/components/ai/AiNeedInputCard.vue'
@@ -20,13 +21,15 @@ import AiSolutionWorkspace from '@/components/ai/AiSolutionWorkspace.vue'
 import AiQueryCandidates from '@/components/ai/AiQueryCandidates.vue'
 import AiWelcomeHero from '@/components/ai/AiWelcomeHero.vue'
 import { useChatImageUpload } from '@/composables/useChatImageUpload'
-import { useKeyboardVisibility } from '@/composables/useKeyboardVisibility'
+import { useKeyboardInset } from '@/composables/useKeyboardVisibility'
 import { useQuickPrompts } from '@/composables/useQuickPrompts'
 import { QUICK_PROMPT_POSITION } from '@/constants/aiQuickPrompt'
 import { CHAT_IMAGE_ONLY_CONTENT } from '@/constants/chatImage'
 import { useAssistantStore } from '@/store/assistant'
-import { useSelectionTaskStore } from '@/store/selectionTask'
 import { useReportTypeStore } from '@/store/reportTypes'
+import { useSelectionTaskStore } from '@/store/selectionTask'
+import { getPlatformInfo, isWechatMiniProgram } from '@/services/platform'
+import { openReportPdf } from '@/services/reports/openReportPdf'
 import { isProductSelection, isVisibleSelection } from '@/utils/aiAgentUi'
 import { solutionSourceQuery } from '@/utils/aiSolution'
 import { knowledgeSourceLocation, resolveAiSourceLocator } from '@/utils/aiSource'
@@ -56,12 +59,8 @@ const { items: quickPrompts, loading: quickPromptsLoading, load: loadQuickPrompt
 const { drafts: pendingImages, uploading: uploadingImages, pick: pickChatImage, remove: removeChatImage, clear: clearChatImages, uploadAll } = useChatImageUpload()
 
 const isComposerActive = ref(false)
-const { keyboardHeight } = useKeyboardVisibility()
-const pageInstance = getCurrentInstance()
-const messageViewportHeight = ref(0)
-const messageScrollAnimated = ref(true)
-let viewportSyncAt = 0
-let viewportSyncTimers: ReturnType<typeof setTimeout>[] = []
+const keyboardHeight = useKeyboardInset()
+const isMpWeixin = isWechatMiniProgram()
 const input = ref('')
 let projectNameRevision = 0
 
@@ -77,6 +76,66 @@ const showQuickPrompts = computed(() => !loadingConversation.value && !messages.
 const followLatest = ref(true)
 const messageScrollTarget = ref('')
 let lastMessageScrollTop = 0
+const pageInstance = getCurrentInstance()
+/** 内容超出列表才允许滚动。短对话若可滚动，键盘弹起后系统会把消息往下带。 */
+const listScrollable = ref(true)
+const messagesViewportHeight = ref(0)
+const messagesContentHeight = ref(0)
+
+/**
+ * 输入条在正常布局流里。小程序上键盘弹起时 webview 不会自己缩，给消息区容器补一个
+ * padding-bottom，把整条输入区连同消息列表一起顶到键盘上方，不用固定定位也不用量高度。
+ * tabbar 布局在页面底部固定预留了 50px + 安全区，键盘弹起后这段空隙被键盘盖住、等于白留，
+ * 所以抬高量要先把它扣掉，否则输入条和键盘之间会多出一条空白。
+ */
+const keyboardLift = computed(() => {
+  if (!isMpWeixin || keyboardHeight.value <= 0)
+    return 0
+  return Math.max(0, keyboardHeight.value - (50 + getPlatformInfo().safeAreaBottom))
+})
+
+const bodyStyle = computed<Record<string, string>>(() => {
+  if (keyboardLift.value <= 0)
+    return {}
+  return { paddingBottom: `${keyboardLift.value}px` }
+})
+
+/** 「回到底部」是绝对定位在消息区外层的，键盘弹起时要跟着一起上移 */
+const toBottomButtonStyle = computed<Record<string, string>>(() => {
+  if (keyboardLift.value <= 0)
+    return {}
+  return { bottom: `calc(248rpx + ${keyboardLift.value}px)` }
+})
+
+function measureMessagesOverflow() {
+  if (keyboardHeight.value > 0 || isComposerActive.value)
+    return
+  const query = uni.createSelectorQuery().in(pageInstance?.proxy)
+  query.select('.assistant-page__messages').boundingClientRect()
+  query.select('.assistant-page__messages-inner').boundingClientRect()
+  query.exec((result) => {
+    if (keyboardHeight.value > 0 || isComposerActive.value)
+      return
+    const rects = Array.isArray(result) ? result : []
+    const viewport = rects[0]
+    const content = rects[1]
+    if (!viewport || !content || Array.isArray(viewport) || Array.isArray(content))
+      return
+    if (viewport.height <= 0 || content.height <= 0)
+      return
+    const next = content.height > viewport.height + 2
+    if (next !== listScrollable.value)
+      listScrollable.value = next
+    if (viewport.height !== messagesViewportHeight.value)
+      messagesViewportHeight.value = viewport.height
+    if (content.height !== messagesContentHeight.value)
+      messagesContentHeight.value = content.height
+  })
+}
+
+onReady(() => {
+  nextTick(measureMessagesOverflow)
+})
 
 /** 分享选择模式 */
 /** 报告名称确认弹窗 */
@@ -90,7 +149,6 @@ const selectedIds = ref<string[]>([])
 const sharePanelVisible = ref(false)
 const shareToken = ref('')
 const shareTitle = ref('')
-const SHARE_LIMIT = 20
 
 /** 点踩反馈弹窗 */
 const feedbackPanelVisible = ref(false)
@@ -103,7 +161,7 @@ const shareableMessages = computed(() =>
 )
 const shareableCount = computed(() => shareableMessages.value.length)
 const allSelected = computed(
-  () => shareableCount.value > 0 && selectedIds.value.length === Math.min(shareableCount.value, SHARE_LIMIT),
+  () => shareableCount.value > 0 && selectedIds.value.length === shareableCount.value,
 )
 const shareDefaultTitle = computed(() => assistantStore.conversation?.title?.trim() || '筑小格 AI 对话分享')
 
@@ -247,11 +305,27 @@ function openSolutionSource(candidate: SolutionCandidate) {
     router.push(knowledgeSourceLocation(solutionSourceQuery(candidate)))
 }
 
-function openGeneratedReport(report: SessionReport) {
-  if (!requireLogin() || !report.id) {
+/** 打开中的报告 ID：连点两下不要重复签发地址 */
+const openingReportId = ref<string | null>(null)
+
+/**
+ * 点「查看报告」直接打开 PDF，不再跳报告详情页。
+ * 详情页在小程序上也只是一个「打开 PDF」按钮，多跳一次没有信息增量。
+ */
+async function openGeneratedReport(report: SessionReport) {
+  if (!requireLogin() || !report.id || openingReportId.value) {
     return
   }
-  router.push({ name: 'report-detail', params: { id: report.id } })
+  openingReportId.value = report.id
+  try {
+    await openReportPdf(report.id)
+  }
+  catch (error) {
+    showError(error instanceof Error ? error.message : '打开报告失败，请重试')
+  }
+  finally {
+    openingReportId.value = null
+  }
 }
 
 async function retryGeneratedReport() {
@@ -264,20 +338,11 @@ async function retryGeneratedReport() {
   }
 }
 
-const messageViewportStyle = computed(() => {
-  if (messageViewportHeight.value <= 0) {
-    return {}
-  }
-  return {
-    height: `${messageViewportHeight.value}px`,
-    flex: 'none',
-  }
-})
-
 async function scrollToLatest(force = false) {
-  if (!force && !followLatest.value) {
+  if (!force && (isComposerActive.value || keyboardHeight.value > 0))
     return
-  }
+  if (!force && !followLatest.value)
+    return
   followLatest.value = true
   await nextTick()
   messageScrollTarget.value = ''
@@ -285,57 +350,9 @@ async function scrollToLatest(force = false) {
   messageScrollTarget.value = 'assistant-message-end'
 }
 
-function measureMessageWrap() {
-  return new Promise<number>((resolve) => {
-    uni.createSelectorQuery()
-      .in(pageInstance?.proxy)
-      .select('.assistant-page__messages-wrap')
-      .boundingClientRect()
-      .exec((result) => {
-        const rect = Array.isArray(result) ? result[0] : result
-        resolve(rect && !Array.isArray(rect) && typeof rect.height === 'number' ? rect.height : 0)
-      })
-  })
-}
-
-/**
- * 消息变长后，小程序 scroll-view 不会跟着键盘把可视高度缩短，旧内容会画到输入框下面。
- * 把列表锁成输入框上方的实际高度，并在原本贴底时拉回最新一条。
- */
-async function syncMessageViewport(stick: boolean) {
-  viewportSyncAt = Date.now()
-  messageScrollAnimated.value = false
-  if (keyboardHeight.value <= 0 && !isComposerActive.value) {
-    messageViewportHeight.value = 0
-  }
-  else {
-    await nextTick()
-    const height = await measureMessageWrap()
-    if (height >= 80) {
-      messageViewportHeight.value = Math.floor(height)
-    }
-  }
-  await nextTick()
-  if (stick) {
-    await scrollToLatest(true)
-  }
-  messageScrollAnimated.value = true
-}
-
-function scheduleMessageViewportSync() {
-  viewportSyncAt = Date.now()
-  const stick = followLatest.value
-  for (const timer of viewportSyncTimers) {
-    clearTimeout(timer)
-  }
-  viewportSyncTimers = [60, 360].map(delay => setTimeout(() => {
-    void syncMessageViewport(stick)
-  }, delay))
-}
-
 function handleMessageScroll(event: { detail: { scrollTop: number } }) {
   const nextScrollTop = event.detail.scrollTop
-  if (Date.now() - viewportSyncAt < 700) {
+  if (isComposerActive.value || keyboardHeight.value > 0) {
     lastMessageScrollTop = nextScrollTop
     return
   }
@@ -407,15 +424,44 @@ function openReferenceTable(page: AiReferencePage, messageId: string | undefined
 
 watch(latestMessageFingerprint, () => {
   void scrollToLatest()
+  nextTick(measureMessagesOverflow)
 })
 
-watch(keyboardHeight, scheduleMessageViewportSync)
-watch(isComposerActive, scheduleMessageViewportSync, { flush: 'sync' })
+watch(isComposerActive, (active) => {
+  if (!active)
+    nextTick(measureMessagesOverflow)
+})
 
-onUnmounted(() => {
-  for (const timer of viewportSyncTimers) {
-    clearTimeout(timer)
-  }
+function dismissKeyboard() {
+  if (!isComposerActive.value && keyboardHeight.value <= 0)
+    return
+  uni.hideKeyboard()
+}
+
+watch(keyboardHeight, (height) => {
+  if (height <= 0 || !followLatest.value || messagesViewportHeight.value <= 0 || messagesContentHeight.value <= 0)
+    return
+  const lift = Math.max(0, height - (50 + getPlatformInfo().safeAreaBottom))
+  const gap = Math.max(0, messagesViewportHeight.value - messagesContentHeight.value)
+  if (lift - gap <= 0)
+    return
+  messageScrollTarget.value = ''
+  nextTick(() => {
+    messageScrollTarget.value = 'assistant-message-end'
+  })
+})
+
+/**
+ * 键盘弹起后消息区被输入条挤掉一截，滚一次最新，避免最后一条被压在输入框下面。
+ * 占位已经由 composerPlaceholderStyle 承担，不要再叠加 AiKeyboardSpacer。
+ */
+watch(keyboardHeight, (height) => {
+  if (height <= 0)
+    return
+  setTimeout(() => {
+    if (keyboardHeight.value > 0)
+      void scrollToLatest(true)
+  }, 200)
 })
 
 async function loadProjectName(projectId: string) {
@@ -435,6 +481,10 @@ async function loadConversationSafely(id: string) {
   failedConversationId.value = undefined
   try {
     await assistantStore.loadConversation(id)
+    // 会话切过来之后立刻对齐选型任务：历史卡片要靠它回显勾选、判断能不能点
+    void useSelectionTaskStore().align(id)
+    // 会话切过来之后立刻对齐选型任务：历史卡片要靠它回显勾选、判断能不能点
+    void useSelectionTaskStore().align(id)
     const linkedProjectId = assistantStore.projectId
     if (linkedProjectId && !assistantStore.pendingProjectName) {
       void loadProjectName(linkedProjectId)
@@ -522,6 +572,7 @@ onShow(() => {
   }
 
   refreshQuickPrompts()
+  nextTick(measureMessagesOverflow)
 })
 
 onHide(() => {
@@ -595,11 +646,21 @@ function startNewConversation() {
   resetConversation()
 }
 
+/**
+ * 系统选项卡点击：把总系统名当一句话发出去。
+ * 后端按「总系统 → 默认型号（I 型优先）」收敛成一套，客户全程不用选型号。
+ */
+async function pickSystem(label: string) {
+  if (!label || assistantStore.isStreaming)
+    return
+  input.value = label
+  await sendMessage()
+}
+
 async function sendMessage() {
   const content = input.value.trim()
   if (!content && !pendingImages.value.length) {
-    return
-  }
+    return  }
   if (!requireLogin()) {
     return
   }
@@ -686,7 +747,8 @@ function enterSelectMode() {
     return
   }
   isSelecting.value = true
-  selectedIds.value = []
+  // 默认全选：客户点分享通常是「整段对话都发过去」，让他自己取消比逐条勾省事
+  selectedIds.value = shareableMessages.value.map(message => message.id)
 }
 
 function toggleSelect(messageId: string) {
@@ -695,22 +757,13 @@ function toggleSelect(messageId: string) {
     selectedIds.value.splice(index, 1)
     return
   }
-  if (selectedIds.value.length >= SHARE_LIMIT) {
-    showError(`一次最多分享 ${SHARE_LIMIT} 条消息`)
-    return
-  }
   selectedIds.value.push(messageId)
 }
 
 function toggleAll() {
-  if (allSelected.value) {
-    selectedIds.value = []
-    return
-  }
-  selectedIds.value = shareableMessages.value.slice(0, SHARE_LIMIT).map(message => message.id)
-  if (shareableCount.value > SHARE_LIMIT) {
-    showError(`一次最多分享 ${SHARE_LIMIT} 条，已为你选中前 ${SHARE_LIMIT} 条`)
-  }
+  selectedIds.value = allSelected.value
+    ? []
+    : shareableMessages.value.map(message => message.id)
 }
 
 function cancelSelect() {
@@ -739,7 +792,7 @@ onShareAppMessage(() => {
 
 <template>
   <view class="app-page app-page--immersive assistant-page box-border flex flex-col">
-    <wd-navbar custom-class="!bg-transparent ai-navbar" safe-area-inset-top :title="navbarTitle">
+    <wd-navbar custom-class="!bg-transparent ai-navbar" safe-area-inset-top placeholder fixed :title="navbarTitle">
       <template #left>
         <view class="assistant-navbar-actions flex items-center">
           <view class="assistant-navbar-action flex items-center justify-center" aria-label="查看历史会话" @click="openConversationHistory">
@@ -752,7 +805,7 @@ onShareAppMessage(() => {
       </template>
     </wd-navbar>
 
-    <view class="assistant-page__body relative min-h-0 flex flex-1 flex-col px-3">
+    <view class="assistant-page__body relative min-h-0 flex flex-1 flex-col px-3" :style="bodyStyle">
       <view v-if="activeProjectId" class="assistant-project-bar app-panel-flat mb-3 flex items-center gap-2 rounded-3 px-3 py-2">
         <wd-icon name="home" size="30rpx" color="var(--app-action-primary)" />
         <text class="assistant-project-bar__label app-muted min-w-0 flex-1 truncate text-2.5">
@@ -765,15 +818,19 @@ onShareAppMessage(() => {
 
       <view class="assistant-page__messages-wrap">
         <scroll-view
-          scroll-y
-          :scroll-with-animation="messageScrollAnimated"
+          :scroll-y="listScrollable"
+          enhanced
+          :bounces="false"
+          :show-scrollbar="false"
+          :scroll-with-animation="listScrollable"
           :scroll-into-view="messageScrollTarget"
           :lower-threshold="40"
           class="assistant-page__messages"
-          :style="messageViewportStyle"
+          @tap="dismissKeyboard"
           @scroll="handleMessageScroll"
           @scrolltolower="handleMessageScrollToLower"
         >
+        <view class="assistant-page__messages-inner">
         <view v-if="loadingConversation" class="assistant-page__loading flex flex-col items-center justify-center">
           <wd-loading size="44rpx" color="var(--app-action-primary)" />
           <text class="app-muted mt-3 text-3">
@@ -813,8 +870,21 @@ onShareAppMessage(() => {
           @open-source="openKnowledgeSource"
           @open-reference="openReferencePage"
           @open-table="openReferenceTable"
+          @pick-system="pickSystem"
         />
-        <!-- 候选卡片区已按需求下线：改为客户直接说构造编号（外墙A3-4）或「全都」来生成方案 -->
+        <!--
+          候选参考表：回答里写着「具体数值见上方表格」，表格必须挂出来，否则客户点进来只看到
+          一句「见上方表格」却什么都没有（2026-12-01 客户两个分层对话都卡在这）。
+          之前按「让客户直接说构造编号」下线过，但文案没同步改，反而更糟——先恢复展示。
+        -->
+        <AiQueryCandidates
+          v-if="assistantStore.referenceCandidates && !loadingConversation && !failedConversationId"
+          :result="assistantStore.referenceCandidates"
+          :selected-ids="[]"
+          :disabled="!assistantStore.canSend"
+          :notice="''"
+          class="mx-1 mb-3"
+        />
         <AiSolutionWorkspace
           v-if="assistantStore.solutionState && !loadingConversation && !failedConversationId"
           :state="assistantStore.solutionState"
@@ -878,19 +948,21 @@ onShareAppMessage(() => {
           @retry="retryGeneratedReport"
         />
         <view id="assistant-message-end" class="h-1" />
+        </view>
         </scroll-view>
       </view>
 
       <view
         v-if="messages.length && !followLatest"
         class="assistant-page__to-bottom app-panel-flat flex items-center gap-1.5 rounded-full px-3 py-2 text-2.5"
+        :style="toBottomButtonStyle"
         @click="scrollToLatest(true)"
       >
         <wd-icon name="arrow-down" size="26rpx" />
         <text>回到底部</text>
       </view>
 
-      <view class="assistant-page__composer pt-2">
+      <AiComposerDock>
         <AiShareSelectBar
           v-if="isSelecting"
           :selected-count="selectedIds.length"
@@ -922,12 +994,8 @@ onShareAppMessage(() => {
             @stop="assistantStore.stopStreaming()"
           />
         </template>
-      </view>
+      </AiComposerDock>
     </view>
-
-    <!-- #ifdef MP-WEIXIN -->
-    <view class="assistant-page__keyboard-spacer" :style="{ height: `${keyboardHeight}px` }" />
-    <!-- #endif -->
 
     <AiSharePanel
       v-model="sharePanelVisible"
@@ -1002,6 +1070,10 @@ onShareAppMessage(() => {
   overscroll-behavior: contain;
 }
 
+.assistant-page__messages-inner {
+  box-sizing: border-box;
+}
+
 .assistant-project-bar {
   border-color: var(--app-border-default);
   background: var(--app-bg-drawer, var(--app-bg-surface));
@@ -1041,15 +1113,4 @@ onShareAppMessage(() => {
   box-shadow: var(--app-shadow-card);
 }
 
-.assistant-page__composer {
-  position: relative;
-  z-index: 2;
-  flex-shrink: 0;
-  padding-bottom: 24rpx;
-  background: linear-gradient(180deg, transparent 0%, var(--app-bg-surface) 20%);
-}
-
-.assistant-page__keyboard-spacer {
-  flex-shrink: 0;
-}
 </style>

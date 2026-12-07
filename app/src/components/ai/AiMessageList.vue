@@ -5,11 +5,12 @@ import type { LocalMessage } from '@/store/assistant'
 import { fileApi } from '@/api/modules/files'
 import AiAgentStatus from '@/components/ai/AiAgentStatus.vue'
 import AiComparisonCard from '@/components/ai/AiComparisonCard.vue'
-import AiMaterialComparisonCard from '@/components/ai/AiMaterialComparisonCard.vue'
+import AiMaterialComparisonList from '@/components/ai/AiMaterialComparisonList.vue'
 import AiKnowledgeCompare from '@/components/ai/AiKnowledgeCompare.vue'
 import AiProductCard from '@/components/ai/AiProductCard.vue'
 import AiReferenceAnswer from '@/components/ai/AiReferenceAnswer.vue'
 import AiSourceCard from '@/components/ai/AiSourceCard.vue'
+import AiSystemChoice from '@/components/ai/AiSystemChoice.vue'
 import { CHAT_IMAGE_ONLY_CONTENT, VISION_FAILURE_MESSAGE } from '@/constants/chatImage'
 import MpHtml from '@/uni_modules/mp-html/components/mp-html/mp-html.vue'
 import { useSelectionTaskStore } from '@/store/selectionTask'
@@ -38,6 +39,8 @@ const emit = defineEmits<{
   openSource: [source: AiSourceRef]
   openReference: [page: AiReferencePage, messageId: string, match?: ReferenceHighlight]
   openTable: [page: AiReferencePage, messageId: string, match: ReferenceHighlight | undefined, highlightEnabled: boolean]
+  /** 客户点了系统选项卡：把总系统名当一句话发出去 */
+  pickSystem: [label: string]
 }>()
 
 const { info: toastInfo } = useGlobalToast()
@@ -65,6 +68,101 @@ function recommendationLeadFor(message: LocalMessage) {
   if (hasSystem)
     return '按你前面选定的系统，有下面这些推荐。'
   return ''
+}
+
+/**
+ * 系统卡片选过一次就锁住。
+ *
+ * 以前只靠组件内部的 pickedKey：消息重新渲染（流式结束、切会话回来）时组件重建，
+ * pickedKey 丢失，卡片又变成可点状态，客户能重复选、也能把已定的系统再点一次。
+ * 这里按「任务里是否所有部位都已选系统」+「是否还有更新的助手消息」双重判断：
+ * 客户明确说换系统时后端会清空 scope，卡片自然重新可点。
+ */
+const lastAssistantMessageId = computed(() => {
+  for (let index = props.messages.length - 1; index >= 0; index -= 1) {
+    const item = props.messages[index]!
+    if (!isUser(item)) return item.id
+  }
+  return ''
+})
+
+/**
+ * 只认「和当前消息同一会话」的选型任务。
+ *
+ * 切换或新建会话时，store 里的旧任务要等 align 的网络请求回来才被换掉；
+ * 这几秒里卡片会按上一个会话的系统去回显、并且因为那边已经选完而整组锁死——
+ * 客户看到的就是「刚问我要选哪个系统，却已经勾了一个、还点不动」。
+ */
+const currentConversationId = computed(() => {
+  const first = props.messages[0]
+  return first?.conversationId ?? ''
+})
+
+const activeTask = computed(() => {
+  const task = selectionTask.task
+  if (!task) return null
+  const conversationId = currentConversationId.value
+  if (conversationId && task.conversationId !== conversationId) return null
+  return task
+})
+
+
+/**
+ * 表格顺序按「客户勾选系统的顺序 + 构造编号」重排。
+ *
+ * 后端块顺序受页面绑定影响，实际会跳成「复合Ⅱ → 薄抹灰Ⅰ → 薄抹灰Ⅱ → 复合Ⅰ」。
+ * 构造编号本身是可靠的（A1/A2 薄抹灰、A4/A5 超低能耗、C 装饰板、D 外模板…），
+ * 所以前端按编号归族、族再对到 systemScopeNames 里的位置来排。
+ */
+function referencePageFamily(code: string): string {
+  const value = String(code || "").replace(/^外墙/, "").trim()
+  if (/^A[1-3]-/.test(value)) return "薄抹灰"
+  if (/^A[4-6]-/.test(value)) return "超低能耗薄抹灰"
+  if (/^C/.test(value)) return "装饰板"
+  if (/^D/.test(value)) return "外模板"
+  if (/^E/.test(value)) return "CB"
+  if (/^F/.test(value)) return "预制"
+  if (/^G/.test(value)) return "加气"
+  if (/^屋面/.test(value)) return "屋面"
+  return ""
+}
+
+function referencePageCode(page: AiReferencePage): string {
+  const fromMatch = page.matches?.find(item => item.summary?.constructionCode)?.summary?.constructionCode
+  if (fromMatch) return String(fromMatch)
+  const first = (page.renderModel?.constructions ?? [])[0] as { constructionCode?: string, code?: string } | undefined
+  return String(first?.constructionCode ?? first?.code ?? "")
+}
+
+function orderReferencePages(pages: AiReferencePage[]): AiReferencePage[] {
+  if (pages.length <= 1) return pages
+  const scopeNames = (activeTask.value?.parts ?? []).flatMap(part => part.systemScopeNames ?? [])
+  if (!scopeNames.length) return pages
+  const rankOf = (page: AiReferencePage) => {
+    const family = referencePageFamily(referencePageCode(page))
+    if (!family) return scopeNames.length
+    const index = scopeNames.findIndex(name => name.includes(family))
+    return index < 0 ? scopeNames.length : index
+  }
+  return pages
+    .map((page, index) => ({ page, index, rank: rankOf(page), code: referencePageCode(page) }))
+    .sort((left, right) => left.rank - right.rank || left.code.localeCompare(right.code) || left.index - right.index)
+    .map(item => item.page)
+}
+
+const referencePagesFor = (message: LocalMessage): AiReferencePage[] => orderReferencePages(message.referencePages ?? [])
+
+
+
+/** 任务里已定的系统名，用来在历史卡片上回显勾选 */
+const chosenSystemNames = computed(() => (activeTask.value?.parts ?? [])
+  .flatMap(part => part.systemScopeNames ?? []))
+
+function systemChoiceLocked(message: LocalMessage) {
+  const task = activeTask.value
+  const everyPartChosen = Boolean(task && task.parts.length
+    && task.parts.every(part => (part.systemScope?.length ?? 0) > 0))
+  return everyPartChosen || (Boolean(lastAssistantMessageId.value) && message.id !== lastAssistantMessageId.value)
 }
 
 /** AI 消息渲染缓存：messageId → html（流式消息除外，完成态只解析一次） */
@@ -334,7 +432,7 @@ function openMessageSource(message: LocalMessage, source: AiSourceRef) {
               @click.stop="previewAttachments(message, item)"
             />
           </view>
-          <text v-if="userText(message)" class="whitespace-pre-wrap break-words" :class="messageAttachments(message).length ? 'mt-2 block' : ''">
+          <text v-if="userText(message)" class="whitespace-pre-wrap break-words" :class="messageAttachments(message).length ? 'mt-2 block' : ''" :user-select="true">
             {{ userText(message) }}
           </text>
         </view>
@@ -364,7 +462,8 @@ function openMessageSource(message: LocalMessage, source: AiSourceRef) {
               :comparison="message.comparison"
               :explanation="message.content"
             />
-            <AiMaterialComparisonCard
+            <!-- 客户选了几套体系就出几张表：每套的基准热阻不同，材料厚度不能共用一列 -->
+            <AiMaterialComparisonList
               v-if="message.materialComparison"
               :comparison="message.materialComparison"
             />
@@ -372,17 +471,18 @@ function openMessageSource(message: LocalMessage, source: AiSourceRef) {
               v-if="message.referencePages?.length"
               :answer="isStreaming && message.id === streamingMessageId ? streamingReferenceText : message.content"
               :lead="recommendationLeadFor(message)"
-              :pages="message.referencePages"
+              :pages="referencePagesFor(message)"
               @open="(page, match) => emit('openReference', page, message.id, match)"
               @open-table="(page, match, enabled) => emit('openTable', page, message.id, match, enabled)"
             />
-            <AiKnowledgeCompare v-if="message.referencePages?.length" :pages="message.referencePages" />
+            <AiKnowledgeCompare v-if="message.referencePages?.length" :pages="referencePagesFor(message)" />
             <template v-else-if="getHtml(message, 'summary')">
               <mp-html
                 :content="getHtml(message, 'summary')"
                 :tag-style="markdownTagStyle"
                 scroll-table
                 preview-img
+                selectable
                 container-style="font-size: 28rpx; line-height: 1.7; overflow-wrap: break-word; word-break: break-word;"
               />
               <view
@@ -399,9 +499,20 @@ function openMessageSource(message: LocalMessage, source: AiSourceRef) {
                 :tag-style="markdownTagStyle"
                 scroll-table
                 preview-img
+                selectable
                 container-style="font-size: 28rpx; line-height: 1.7; overflow-wrap: break-word; word-break: break-word;"
               />
             </template>
+            <!-- 停在「选系统」的这一轮：直接给单选卡，客户不用照着菜单打字 -->
+            <AiSystemChoice
+              v-if="message.systemChoices?.length"
+              class="mt-2"
+              :disabled="isStreaming"
+              :locked="systemChoiceLocked(message)"
+              :selected-names="chosenSystemNames"
+              :options="message.systemChoices"
+              @select="(label) => emit('pickSystem', label)"
+            />
           </view>
         </template>
 

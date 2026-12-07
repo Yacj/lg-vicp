@@ -10,7 +10,9 @@ type _LocationUrl =
   "/pages/appearance-settings/index" |
   "/pages/assistant/index" |
   "/pages/conversation-history/index" |
+  "/pages/identity-bind/index" |
   "/pages/knowledge-source/index" |
+  "/pages/legal/index" |
   "/pages/library/index" |
   "/pages/library-detail/index" |
   "/pages/password/index" |

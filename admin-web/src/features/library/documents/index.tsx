@@ -66,7 +66,7 @@ import {
   DataTableState,
 } from '@/components/data-table/data-table-state'
 import { DataTablePagination } from '@/components/data-table/pagination'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { LibraryDocumentDialog } from './components/library-document-dialog'
 
 const PAGE_SIZE = 20
@@ -222,33 +222,6 @@ export function LibraryDocumentsPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='公开文库'
-        actions={
-          <>
-            <Button
-              disabled={query.isFetching}
-              variant='outline'
-              onClick={() => void query.refetch()}
-            >
-              <RotateCcw />
-              刷新
-            </Button>
-            {canAdd && (
-              <Button
-                onClick={() => {
-                  setEditing(null)
-                  setDialogOpen(true)
-                }}
-              >
-                <Plus />
-                新增资料
-              </Button>
-            )}
-          </>
-        }
-      />
-
       <PageCard className='flex flex-wrap items-end gap-3 p-4'>
         <div className='grid gap-1.5'>
           <span className='text-sm leading-5 font-medium text-foreground'>
@@ -341,7 +314,28 @@ export function LibraryDocumentsPage() {
         </Button>
       </PageCard>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <PageToolbar>
+          <Button
+            disabled={query.isFetching}
+            variant='outline'
+            onClick={() => void query.refetch()}
+          >
+            <RotateCcw />
+            刷新
+          </Button>
+          {canAdd && (
+            <Button
+              onClick={() => {
+                setEditing(null)
+                setDialogOpen(true)
+              }}
+            >
+              <Plus />
+              新增资料
+            </Button>
+          )}
+        </PageToolbar>
         <Table
           className='min-w-5xl'
           containerClassName='max-h-(--table-max-height) overflow-y-auto'
@@ -381,7 +375,7 @@ export function LibraryDocumentsPage() {
                 return (
                   <TableRow key={document.id}>
                     <TableCell>
-                      <div className='flex min-w-0 items-start gap-2'>
+                      <div className='flex min-w-0 items-start gap-2 mt-1 mb-1'>
                         <span className='mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-sm border border-input bg-fill'>
                           <FileText className='size-4 text-muted-foreground' />
                         </span>

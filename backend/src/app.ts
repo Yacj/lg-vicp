@@ -15,6 +15,7 @@ import { solutionRoutes } from "./modules/ai/solution.routes.js";
 import { aiKnowledgeRoutes } from "./modules/ai/ai-knowledge.routes.js";
 import { aiVoiceRoutes } from "./modules/ai/ai-voice.routes.js";
 import { aiAdminRoutes } from "./modules/ai/ai-admin.routes.js";
+import { aiUsageRoutes } from "./modules/ai/ai-usage.routes.js";
 import { aiDebugRoutes } from "./modules/ai/ai-debug.routes.js";
 import { aiBusinessPromptRoutes } from "./modules/ai-config/ai-business-prompt.routes.js";
 import { aiConfigRoutes } from "./modules/ai-config/ai-config.routes.js";
@@ -187,6 +188,7 @@ export async function buildApp() {
   await app.register(platformAiFeedbackRoutes, { prefix: "/api/v1/platform/ai" });
   await app.register(notificationRoutes, { prefix: "/api/v1/platform" });
   await app.register(aiAdminRoutes, { prefix: "/api/v1/platform/ai" });
+  await app.register(aiUsageRoutes, { prefix: "/api/v1/platform/ai" });
   await app.register(aiDebugRoutes, { prefix: "/api/v1/platform/ai" });
   await app.register(aiRoutes, { prefix: "/api/v1/ai" });
   await app.register(solutionRoutes, { prefix: "/api/v1/ai" });

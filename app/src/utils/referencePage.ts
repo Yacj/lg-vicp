@@ -45,6 +45,22 @@ export function referencePageCitation(page: { pageLabel?: string | null, pageLab
   return page?.pageLabel?.trim() ? `印刷页码 ${page.pageLabel.trim()}` : '未提供印刷页码，可查看原页'
 }
 
+/**
+ * 标题可能被 URL 编码过一次再进页面（跳转参数里的中文），
+ * 直接显示就是「%E6%B5%8B%E8%AF%95…」。这里只在看起来是编码时才解码，解不开就原样返回。
+ */
+export function decodeReferenceTitle(value: string): string {
+  if (!/%[0-9A-Fa-f]{2}/.test(value))
+    return value
+  try {
+    const decoded = decodeURIComponent(value)
+    return decoded === value ? value : decoded
+  }
+  catch {
+    return value
+  }
+}
+
 /** 仅对 Backend 页面标题做视觉分层，不从回答识别系统或参数。 */
 export function referencePageHeading(model: KnowledgePageRenderModel | null | undefined): { title: string, subtitle: string } {
   const title = model?.pageTitle?.trim() || ''
@@ -52,7 +68,20 @@ export function referencePageHeading(model: KnowledgePageRenderModel | null | un
   if (parts?.[1]?.trim() && parts[2]?.trim())
     return { title: parts[2].trim(), subtitle: parts[1].trim() }
   const systems = [...new Set(model?.constructions.map(item => item.systemName?.trim()).filter((name): name is string => !!name && name !== title && name.endsWith('系统')))]
-  return systems.length === 1 ? { title: systems[0]!, subtitle: title } : { title, subtitle: '' }
+  if (systems.length === 1)
+    return { title: systems[0]!, subtitle: title }
+  /**
+   * 页标题没识别出来时，至少把构造编号露出来（「外墙D4-1 / 外墙D4-2」）。
+   * 以前这里返回空标题，表格顶上什么都没有，客户不知道这是哪一套的选用表。
+   */
+  if (!title) {
+    const codes = [...new Set(model?.constructions.map(item => item.constructionCode?.trim()).filter((code): code is string => Boolean(code)))]
+    if (codes.length) {
+      const shown = codes.slice(0, 3).join(' / ')
+      return { title: codes.length > 3 ? `${shown} 等 ${codes.length} 个构造` : shown, subtitle: '' }
+    }
+  }
+  return { title, subtitle: '' }
 }
 
 export function referencePageInitialView(view: unknown): '原始页面' | '页面内容' {

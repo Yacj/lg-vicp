@@ -28,6 +28,11 @@ const constructions = ref<ClientConstructionOption[]>([])
 const constructionsLoading = ref(false)
 
 const systemId = ref('')
+const systemKeyword = ref('')
+const systemListScrollTop = ref(0)
+/** 等弹层滑到位再挂输入框，避免小程序原生 input 不跟 transform，关闭时停在半空 */
+const systemSearchReady = ref(false)
+const systemSearchFocus = ref(false)
 const schemeId = ref('')
 /** 各可变保温层的厚度输入，长度与 variableLayers 对齐 */
 const thicknessInputs = ref<string[]>([])
@@ -38,6 +43,25 @@ const errorText = ref('')
 const PART_LABEL: Record<Part, string> = { EXTERNAL_WALL: '外墙', ROOF: '屋面' }
 
 const currentSystem = computed(() => systems.value.find(item => item.id === systemId.value) ?? null)
+const filteredSystems = computed(() => {
+  const keyword = systemKeyword.value.trim().toLowerCase()
+  if (!keyword)
+    return systems.value
+  return systems.value.filter(item =>
+    item.name.toLowerCase().includes(keyword) || item.code.toLowerCase().includes(keyword),
+  )
+})
+/** 标题和搜索栏大约 230rpx，剩下的高度交给列表，避免和弹层自己抢滚动 */
+const systemListHeight = computed(() => {
+  try {
+    const windowHeight = uni.getSystemInfoSync().windowHeight || 667
+    const chrome = uni.upx2px(230)
+    return `${Math.max(Math.floor(windowHeight * 0.7 - chrome), 240)}px`
+  }
+  catch {
+    return '60vh'
+  }
+})
 const currentScheme = computed(() => constructions.value.find(item => item.schemeId === schemeId.value) ?? null)
 const variableLayers = computed(() => result.value?.variableLayers ?? [])
 const isMultiLayer = computed(() => variableLayers.value.length > 1)
@@ -90,9 +114,49 @@ async function loadSystems() {
   }
 }
 
+function openSystemPicker() {
+  systemKeyword.value = ''
+  systemPickerVisible.value = true
+}
+
+function closeSystemPicker() {
+  systemPickerVisible.value = false
+}
+
+watch(systemKeyword, () => {
+  systemListScrollTop.value = systemListScrollTop.value === 0 ? 0.01 : 0
+})
+
+let systemSearchTimer: ReturnType<typeof setTimeout> | undefined
+watch(systemPickerVisible, (visible) => {
+  if (systemSearchTimer) {
+    clearTimeout(systemSearchTimer)
+    systemSearchTimer = undefined
+  }
+  if (!visible) {
+    systemSearchReady.value = false
+    systemSearchFocus.value = false
+    return
+  }
+  systemSearchTimer = setTimeout(() => {
+    systemSearchTimer = undefined
+    if (systemPickerVisible.value)
+      systemSearchReady.value = true
+  }, 320)
+})
+
+function activateSystemSearch() {
+  if (systemSearchTimer) {
+    clearTimeout(systemSearchTimer)
+    systemSearchTimer = undefined
+  }
+  systemSearchReady.value = true
+  systemSearchFocus.value = true
+}
+
 function chooseSystem(system: ThermalSystemOption | null) {
   systemId.value = system?.id ?? ''
-  systemPickerVisible.value = false
+  closeSystemPicker()
   void loadConstructions(systemId.value)
 }
 
@@ -226,7 +290,7 @@ onShow(() => {
 
       <view class="thermal-calc__field mt-3">
         <text class="thermal-calc__label">保温系统</text>
-        <view class="thermal-calc__select mt-2" @click="systemPickerVisible = true">
+        <view class="thermal-calc__select mt-2" @click="openSystemPicker">
           <text :class="currentSystem ? 'thermal-calc__select-value' : 'thermal-calc__select-placeholder'">
             {{ systemsLoading ? '正在加载体系…' : (currentSystem?.name || '请选择保温系统') }}
           </text>
@@ -368,32 +432,76 @@ onShow(() => {
         这个体系下还没有可选构造，换一个体系试试。
       </view>
 
-      <wd-popup v-model="systemPickerVisible" position="bottom" safe-area-inset-bottom :z-index="1900" custom-style="height: 70vh;">
-        <view class="thermal-calc__picker">
-          <view class="thermal-calc__picker-head">
-            <text class="text-3.5 font-semibold">选择保温系统</text>
-            <view class="thermal-calc__picker-close" @click="systemPickerVisible = false">
-              <wd-icon name="close" size="28rpx" color="var(--app-text-tertiary)" />
+    </view>
+
+    <!-- 必须放在 app-enter 外面：入场动画会留下 transform，fixed 弹层会被它收成局部定位，滑动和关闭都会错位 -->
+    <wd-popup
+      v-model="systemPickerVisible"
+      position="bottom"
+      round
+      :z-index="1900"
+      custom-style="box-sizing: border-box; display: flex; flex-direction: column; height: 70vh; overflow: hidden; background: var(--app-bg-surface);"
+      @after-leave="systemKeyword = ''"
+    >
+      <view class="thermal-calc__picker">
+        <view class="thermal-calc__picker-head">
+          <text class="thermal-calc__picker-title">选择保温系统</text>
+          <view class="thermal-calc__picker-close" @click="closeSystemPicker">
+            <wd-icon name="close" size="28rpx" color="var(--app-text-tertiary)" />
+          </view>
+        </view>
+        <view class="thermal-calc__picker-search">
+          <view class="thermal-calc__picker-search-field">
+            <wd-icon name="search-line" size="28rpx" color="var(--app-text-tertiary)" />
+            <text
+              v-if="!systemSearchReady"
+              class="thermal-calc__picker-search-input"
+              :class="{ 'thermal-calc__picker-search-placeholder': !systemKeyword }"
+              @click="activateSystemSearch"
+            >
+              {{ systemKeyword || '搜索保温系统' }}
+            </text>
+            <input
+              v-else
+              v-model="systemKeyword"
+              class="thermal-calc__picker-search-input"
+              type="text"
+              confirm-type="search"
+              :adjust-position="false"
+              :focus="systemSearchFocus"
+              placeholder="搜索保温系统"
+              @blur="systemSearchFocus = false"
+              placeholder-class="thermal-calc__placeholder"
+            >
+            <view v-if="systemKeyword" class="thermal-calc__picker-search-clear" @click="systemKeyword = ''">
+              <wd-icon name="close-circle-fill" size="28rpx" color="var(--app-text-disabled)" />
             </view>
           </view>
-          <scroll-view scroll-y class="thermal-calc__picker-list">
-            <view
-              v-for="system in systems"
-              :key="system.id"
-              class="thermal-calc__picker-item"
-              :class="{ 'thermal-calc__picker-item--on': system.id === systemId }"
-              @click="chooseSystem(system)"
-            >
-              <text class="min-w-0 flex-1 truncate text-3">{{ system.name }}</text>
-              <wd-icon v-if="system.id === systemId" name="check" size="28rpx" color="var(--app-action-primary)" />
-            </view>
-            <view v-if="!systems.length" class="py-8 text-center app-muted text-3">
-              没有可选体系
-            </view>
-          </scroll-view>
         </view>
-      </wd-popup>
-    </view>
+        <scroll-view scroll-y class="thermal-calc__picker-list" :style="{ height: systemListHeight }" :scroll-top="systemListScrollTop" :show-scrollbar="false">
+          <view class="thermal-calc__picker-list-inner">
+            <view v-if="systemsLoading" class="thermal-calc__picker-empty">
+              <wd-loading size="32rpx" color="var(--app-action-primary)" />
+            </view>
+            <view v-else-if="!filteredSystems.length" class="thermal-calc__picker-empty">
+              {{ systemKeyword.trim() ? '没有匹配的保温系统' : '没有可选体系' }}
+            </view>
+            <template v-else>
+              <view
+                v-for="system in filteredSystems"
+                :key="system.id"
+                class="thermal-calc__picker-item"
+                :class="{ 'thermal-calc__picker-item--on': system.id === systemId }"
+                @click="chooseSystem(system)"
+              >
+                <text class="thermal-calc__picker-name">{{ system.name }}</text>
+                <wd-icon v-if="system.id === systemId" name="check" size="28rpx" color="var(--app-action-primary)" />
+              </view>
+            </template>
+          </view>
+        </scroll-view>
+      </view>
+    </wd-popup>
   </view>
 </template>
 
@@ -627,15 +735,26 @@ onShow(() => {
 
 .thermal-calc__picker {
   display: flex;
+  flex: 1;
   flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
   background: var(--app-bg-surface);
 }
 
 .thermal-calc__picker-head {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  padding: 28rpx 32rpx 16rpx;
+  padding: 28rpx 32rpx 12rpx;
+}
+
+.thermal-calc__picker-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: var(--app-text-primary);
 }
 
 .thermal-calc__picker-close {
@@ -646,9 +765,61 @@ onShow(() => {
   height: 56rpx;
 }
 
+.thermal-calc__picker-search {
+  flex-shrink: 0;
+  padding: 8rpx 24rpx 16rpx;
+}
+
+.thermal-calc__picker-search-field {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  height: 88rpx;
+  padding: 0 20rpx;
+  border-radius: 16rpx;
+  background: var(--app-bg-drawer, #f7f8fa);
+}
+
+.thermal-calc__picker-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 72rpx;
+  overflow: hidden;
+  font-size: 28rpx;
+  line-height: 72rpx;
+  color: var(--app-text-primary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: transparent;
+}
+
+.thermal-calc__picker-search-placeholder {
+  color: var(--app-text-disabled);
+}
+
+.thermal-calc__picker-search-clear {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 48rpx;
+  height: 48rpx;
+}
+
 .thermal-calc__picker-list {
-  height: 60vh;
-  padding: 0 16rpx 16rpx;
+  flex: 1 1 0px;
+  min-height: 0;
+}
+
+.thermal-calc__picker-list-inner {
+  padding: 0 16rpx calc(24rpx + env(safe-area-inset-bottom));
+}
+
+.thermal-calc__picker-empty {
+  padding: 64rpx 0;
+  text-align: center;
+  font-size: 26rpx;
+  color: var(--app-text-tertiary);
 }
 
 .thermal-calc__picker-item {
@@ -657,6 +828,17 @@ onShow(() => {
   gap: 12rpx;
   padding: 24rpx 20rpx;
   border-radius: 12rpx;
+}
+
+.thermal-calc__picker-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 28rpx;
+  line-height: 1.5;
+  color: var(--app-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .thermal-calc__picker-item--on {

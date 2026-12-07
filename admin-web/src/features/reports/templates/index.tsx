@@ -28,7 +28,7 @@ import {
   DataTableState,
 } from '@/components/data-table/data-table-state'
 import { DataTablePagination } from '@/components/data-table/pagination'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -252,28 +252,6 @@ export function ReportTemplatesPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='报告模板'
-        actions={
-          <>
-            <Button
-              disabled={listQuery.isFetching}
-              variant='outline'
-              onClick={() => void listQuery.refetch()}
-            >
-              <RotateCcw />
-              刷新
-            </Button>
-            {canAdd ? (
-              <Button onClick={openCreate}>
-                <Plus />
-                新增模板
-              </Button>
-            ) : null}
-          </>
-        }
-      />
-
       <Alert>
         <AlertTriangle />
         <AlertTitle>高级配置</AlertTitle>
@@ -327,7 +305,23 @@ export function ReportTemplatesPage() {
         </Button>
       </PageCard>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <PageToolbar>
+          <Button
+            disabled={listQuery.isFetching}
+            variant='outline'
+            onClick={() => void listQuery.refetch()}
+          >
+            <RotateCcw />
+            刷新
+          </Button>
+          {canAdd ? (
+            <Button onClick={openCreate}>
+              <Plus />
+              新增模板
+            </Button>
+          ) : null}
+        </PageToolbar>
         <Table
           fixed
           className='min-w-5xl'

@@ -45,6 +45,11 @@ export const referenceLookupCandidateSchema = z.object({
   referenceKind: z.enum(["THERMAL_ROW", "KNOWLEDGE_PAGE"]).optional(),
   constructionCode: z.string().optional(), productName: z.string().optional(),
   calculationId: z.string().optional(), calcMode: z.string().optional(), ruleVersion: z.unknown().optional(),
+  /**
+   * 分层档在出候选时 thicknessMm 已换成成品板厚，这里留库里的原始芯材厚度，
+   * 供 referenceRowsStillCurrent 校验用（否则分层对话刷新后候选被判来源变化、表格消失）。
+   */
+  sourceThicknessMm: z.number().finite().nullable().optional(),
   inputSnapshot: z.record(z.string(), z.unknown()).optional(), resultSnapshot: z.record(z.string(), z.unknown()).optional(),
   provenanceSnapshot: z.record(z.string(), z.unknown()).optional(),
   constraintMatch: constraintMatchSchema.optional(),

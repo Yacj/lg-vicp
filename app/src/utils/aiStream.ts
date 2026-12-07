@@ -1,4 +1,4 @@
-import type { AiStreamEventPayload } from '@/api/types'
+import type { AiStreamEventPayload, SystemChoiceOption } from '@/api/types'
 import { mergeProcessingSources } from './aiProcessing'
 import { isSolutionState, parseReferenceCandidates, parseSolutionUpdate } from './aiSolution'
 import { parseSelectionTask } from './selectionTask'
@@ -259,6 +259,8 @@ export function parseStreamEvent(event: string, data: Record<string, unknown>): 
           finishReason: typeof data.finishReason === 'string' ? data.finishReason : 'COMPLETED',
           sources: normalizeAiSources(data.sources),
           ...(Array.isArray(data.referencePages) ? { referencePages: normalizeReferencePages(data.referencePages) } : {}),
+          /** 停在「选系统」这一轮带出的总系统选项卡 */
+          ...(Array.isArray(data.systemChoices) ? { systemChoices: data.systemChoices as SystemChoiceOption[] } : {}),
           model: data.model && typeof data.model === 'object' ? (data.model as { id: string }) : null,
           regeneratedMessageId: typeof data.regeneratedMessageId === 'string' ? data.regeneratedMessageId : undefined,
           ...(isSolutionState(data.solutionState) ? { solutionState: data.solutionState } : {}),

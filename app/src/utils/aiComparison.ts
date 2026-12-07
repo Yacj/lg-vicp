@@ -75,12 +75,32 @@ export interface ProductCardItem {
   id: string
   name: string
   summary: string
+  /** 产品类别（如「复合保温板」），列出来才能一眼看出这是哪一类 */
+  productType: string
+  /** 型号（I / II / III），目录里同名不同型的靠它区分 */
+  specClass: string
+  thermalConductivity: number | null
+  correctionFactor: number | null
+  /** 可供货的板厚档位，mm */
+  thicknessOptionsMm: number[]
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null
+}
+
+function asNumber(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(String(value ?? '').trim())
+  return Number.isFinite(parsed) && String(value ?? '').trim() !== '' ? parsed : null
+}
+
+function asNumberList(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  return value.map(item => asNumber(item)).filter((item): item is number => item !== null)
 }
 
 function asText(value: unknown) {
@@ -120,6 +140,8 @@ export function parseProductCards(value: unknown): ProductCardItem[] {
       : []
   const result: ProductCardItem[] = []
   const seen = new Set<string>()
+  /** 同名同参数的记录合并成一张：目录里确实存在两条完全一样的 VICP复合保温板，卡片全空时根本分不清 */
+  const seenContent = new Set<string>()
   for (const item of records) {
     const record = asRecord(item)
     const id = asText(record?.id) || asText(record?.productId)
@@ -128,11 +150,23 @@ export function parseProductCards(value: unknown): ProductCardItem[] {
       continue
     }
     seen.add(id)
-    result.push({
+    const card: ProductCardItem = {
       id,
       name,
       summary: asText(record?.summary) || asText(record?.description) || asText(record?.keyFeatures),
-    })
+      productType: asText(record?.productType),
+      specClass: asText(record?.specClass),
+      thermalConductivity: asNumber(record?.thermalConductivity),
+      correctionFactor: asNumber(record?.correctionFactor),
+      thicknessOptionsMm: asNumberList(record?.thicknessOptionsMm),
+    }
+    const contentKey = [card.name, card.productType, card.specClass, card.thermalConductivity, card.correctionFactor,
+      card.thicknessOptionsMm.join('/')].join('|')
+    if (seenContent.has(contentKey)) {
+      continue
+    }
+    seenContent.add(contentKey)
+    result.push(card)
   }
   return result
 }

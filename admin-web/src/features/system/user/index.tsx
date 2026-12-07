@@ -52,9 +52,10 @@ import {
   DataTableSkeleton,
   DataTableState,
 } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DepartmentTree } from './components/department-tree'
+import { UserStatsPanel } from './components/user-stats-panel'
 import { createUserColumns } from './components/user-columns'
 import { UserDetailSheet } from './components/user-detail-sheet'
 import { UserFormDialog } from './components/user-form-dialog'
@@ -265,30 +266,7 @@ export function SystemUserPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='用户管理'
-        actions={
-          <>
-          <Button
-            variant='outline'
-            disabled={exporting}
-            onClick={() => void handleExport()}
-          >
-            {exporting ? <Loader2 className='animate-spin' /> : <Download />}
-            导出
-          </Button>
-          <Button variant='outline' onClick={() => setImportOpen(true)}>
-            <Upload />
-            导入
-          </Button>
-          <Button onClick={openCreate}>
-            <Plus />
-            新建用户
-          </Button>
-          </>
-        }
-      />
-
+      <UserStatsPanel />
       <div className='flex min-h-0 flex-1 items-start gap-4'>
         <aside className='sticky top-0 hidden w-56 shrink-0 rounded-lg border bg-card p-2 lg:block'>
           <DepartmentTree
@@ -410,7 +388,25 @@ export function SystemUserPage() {
             </Button>
           </PageCard>
 
-          <PageCard className='overflow-hidden p-0'>
+          <PageCard className='flex flex-col gap-4 p-4'>
+            <PageToolbar>
+              <Button
+                variant='outline'
+                disabled={exporting}
+                onClick={() => void handleExport()}
+              >
+                {exporting ? <Loader2 className='animate-spin' /> : <Download />}
+                导出
+              </Button>
+              <Button variant='outline' onClick={() => setImportOpen(true)}>
+                <Upload />
+                导入
+              </Button>
+              <Button onClick={openCreate}>
+                <Plus />
+                新建用户
+              </Button>
+            </PageToolbar>
             <Table
               fixed
               className='min-w-4xl'

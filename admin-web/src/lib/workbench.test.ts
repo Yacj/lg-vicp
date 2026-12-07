@@ -115,6 +115,7 @@ describe('buildMetricViews', () => {
     ])
     expect(views.find((view) => view.id === 'projects')?.clickable).toBe(true)
     expect(views.find((view) => view.id === 'ai')?.clickable).toBe(false)
+    expect(views.find((view) => view.id === 'tokens')?.path).toBe('/ai-ops/usage')
     expect(views.find((view) => view.id === 'reports')?.path).toBe(
       '/reports/center'
     )

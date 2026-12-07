@@ -36,8 +36,20 @@ export async function referenceRowsStillCurrent(db: DbExecutor, candidates: read
         substrateMaterial: current.scheme.substrateMaterial, substrateThickness: current.scheme.substrateThickness,
         systemId: current.system.id, systemCode: current.system.code, systemName: current.system.name,
         specVersion: current.spec.version, specCode: current.spec.specCode })?.contentHash !== candidate.publishedReferenceSource.contentHash)) return false;
-    return Boolean(current && (["schemeId", "productSpecId", "catalogProductId", "thicknessMm", "kValue", "productThermalResistance", "totalThermalResistance", "sourceDocumentId", "sourcePageId"] as const)
-      .every(key => (current.row[key] ?? null) === (candidate[key] ?? null))
+    /**
+     * 只比业务字段。`sourcePageId` / `sourceDocumentId` 是溯源信息（图集第几页），
+     * 补齐页次后 DB 有值、而候选对象构建时并不带这两个字段，一律 null，
+     * 逐字段相等就会判「来源已变」把候选全丢掉——实测 2026-11-30 补完页次后
+     * 薄抹灰当量 63 档、装饰板 48 档全被过滤成 0 候选。
+     */
+        return Boolean(current && ["schemeId", "productSpecId", "catalogProductId", "thicknessMm", "kValue", "productThermalResistance", "totalThermalResistance"]
+          .every(key => {
+            if (key === "thicknessMm") {
+              const expected = candidate.sourceThicknessMm ?? candidate.thicknessMm;
+              return (current.row.thicknessMm ?? null) === (expected ?? null);
+            }
+            return ((current.row as unknown as Record<string, unknown>)[key] ?? null) === ((candidate as unknown as Record<string, unknown>)[key] ?? null);
+          })
       && current.scheme.systemId === candidate.systemId && current.scheme.schemeCode === candidate.schemeCode
       && (candidate.schemeName === undefined || current.scheme.name === candidate.schemeName)
       && current.scheme.substrateMaterial === candidate.substrateMaterial && current.scheme.substrateThickness === (candidate.substrateThickness ?? null)

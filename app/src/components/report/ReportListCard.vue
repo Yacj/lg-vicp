@@ -31,7 +31,7 @@ const emit = defineEmits<{
       <text class="min-w-0 truncate">
         {{ item.project.name }}
       </text>
-      <wd-icon name="arrow-right" size="24rpx" color="var(--app-action-primary)" />
+      <wd-icon name="right" size="24rpx" color="var(--app-action-primary)" />
     </view>
   </view>
 </template>

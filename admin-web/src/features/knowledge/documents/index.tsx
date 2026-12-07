@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { FileText, Plus, RotateCcw } from 'lucide-react'
+import { FileText, Plus, RotateCcw, Wand2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   deleteKnowledgeDocument,
@@ -20,7 +20,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTablePagination } from '@/components/data-table/pagination'
 import { DataTableState } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -32,6 +32,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { KnowledgeCreateDialog } from './components/knowledge-create-dialog'
+import { KnowledgePageTitleFillDialog } from './components/knowledge-page-title-fill-dialog'
 
 const PAGE_SIZE = 20
 
@@ -68,6 +69,7 @@ export function KnowledgeDocumentsPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(PAGE_SIZE)
   const [createOpen, setCreateOpen] = useState(false)
+  const [titleFillOpen, setTitleFillOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<KnowledgeDocument | null>(
     null
   )
@@ -165,18 +167,6 @@ export function KnowledgeDocumentsPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='知识库'
-        actions={
-          canAdd && (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus />
-              新建知识库
-            </Button>
-          )
-        }
-      />
-
       <PageCard className='flex flex-wrap items-end gap-3 p-4'>
         <div className='grid gap-1.5'>
           <span className='text-sm leading-5 font-medium text-foreground'>
@@ -271,7 +261,24 @@ export function KnowledgeDocumentsPage() {
         </Button>
       </PageCard>
 
-      <PageCard className='p-4'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        {canAdd || canViewDetail ? (
+          <PageToolbar>
+            {canAdd ? (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus />
+                新建知识库
+              </Button>
+            ) : null}
+            {canViewDetail ? (
+              <Button variant='outline' onClick={() => setTitleFillOpen(true)}>
+                <Wand2 />
+                补全页面标题
+              </Button>
+            ) : null}
+          </PageToolbar>
+        ) : null}
+        <div>
         {listQuery.isPending ? (
           <div className='grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'>
             {Array.from({ length: 8 }).map((_, index) => (
@@ -382,6 +389,7 @@ export function KnowledgeDocumentsPage() {
             />
           </div>
         )}
+        </div>
       </PageCard>
 
       <KnowledgeCreateDialog
@@ -394,6 +402,12 @@ export function KnowledgeDocumentsPage() {
           })
         }}
         onOpenChange={setCreateOpen}
+      />
+
+      <KnowledgePageTitleFillDialog
+        open={titleFillOpen}
+        onOpenChange={setTitleFillOpen}
+        onApplied={() => void refresh()}
       />
 
       <ConfirmDialog

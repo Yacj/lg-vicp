@@ -131,6 +131,7 @@ const detailsHtml = computed(() => explanationLayers.value.details ? renderMarkd
       <view class="mt-2">
         <mp-html
           v-if="summaryHtml"
+          selectable
           :content="summaryHtml"
           :tag-style="markdownTagStyle"
           scroll-table

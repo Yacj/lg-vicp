@@ -21,7 +21,7 @@ import {
   DataTableSkeleton,
   DataTableState,
 } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -171,29 +171,11 @@ export function StandardLimitsPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='标准限值'
-        actions={
-          canCreate ? (
-            <Button
-              onClick={() => {
-                setEditing(null)
-                setFormOpen(true)
-              }}
-            >
-              <Plus className='mr-1 size-4' />
-              新增限值
-            </Button>
-          ) : null
-        }
-      >
-        <p className='text-muted-foreground text-sm'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <p className='text-sm text-muted-foreground'>
           限值必须按「城市 + 标准 + 部位 + 建筑类型」录入；未核验的限值不会参与达标判定。
         </p>
-      </PageHeader>
-
-      <PageCard>
-        <div className='mb-3 flex flex-wrap items-center gap-2'>
+        <div className='flex flex-wrap items-center gap-2'>
           <Input
             className='w-52'
             placeholder='搜索城市 / 标准 / 条款'
@@ -260,6 +242,20 @@ export function StandardLimitsPage() {
           </Button>
           <span className='text-muted-foreground ml-auto text-sm'>共 {total} 条</span>
         </div>
+
+        {canCreate ? (
+          <PageToolbar>
+            <Button
+              onClick={() => {
+                setEditing(null)
+                setFormOpen(true)
+              }}
+            >
+              <Plus className='mr-1 size-4' />
+              新增限值
+            </Button>
+          </PageToolbar>
+        ) : null}
 
         <Table>
           <TableHeader>

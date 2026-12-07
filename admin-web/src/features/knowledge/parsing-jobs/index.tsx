@@ -15,7 +15,7 @@ import {
   DataTableSkeleton,
   DataTableState,
 } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -67,10 +67,6 @@ export function KnowledgeParsingJobsPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='解析异常'
-      />
-
       <PageCard className='flex flex-wrap items-end gap-3 p-4'>
         <div className='grid gap-1.5'>
           <span className='text-sm leading-5 font-medium text-foreground'>
@@ -118,7 +114,7 @@ export function KnowledgeParsingJobsPage() {
         </span>
       </PageCard>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
         <Table
           fixed
           className='min-w-7xl'

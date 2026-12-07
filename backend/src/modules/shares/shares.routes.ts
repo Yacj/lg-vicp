@@ -31,7 +31,8 @@ const shareTargetValues = [
 
 const createShareBodySchema = z.object({
   targetType: z.enum(shareTargetValues),
-  messageIds: z.array(z.uuid("消息 ID 格式不正确")).max(20, "一次最多分享 20 条消息").optional(),
+  /** 不限条数：客户分享整段对话时可能几十上百条，逐条截断反而会漏内容 */
+  messageIds: z.array(z.uuid("消息 ID 格式不正确")).optional(),
   reportId: z.uuid("报告 ID 格式不正确").optional(),
   artifactType: z.enum(["HTML", "IMAGE", "WORD", "PDF"]).optional(),
   title: z.string().trim().min(1, "请输入分享标题").max(160, "分享标题不能超过 160 个字符").optional(),
@@ -44,6 +45,29 @@ const publicShareParamsSchema = z.object({ token: z.string().min(16, "分享链�
 
 function createShareToken() {
   return randomBytes(24).toString("base64url");
+}
+
+/**
+ * 分享要带上「这条回答原本挂了哪些表」。
+ *
+ * 以前只存 content 一段文字，而对话里客户看到的推荐档位表、材质对比表、
+ * 产品卡都是消息 metadata 里的结构化数据，分享页自然就只剩几句话。
+ * 这里只挑纯展示、无内部诊断的字段；backendDecision、processingSteps 这类
+ * 内部记录一律不出现在公开分享里。
+ */
+const SHARE_ATTACHMENT_KEYS = ["products", "comparison", "materialComparison", "referencePages"] as const;
+
+export function shareMessageAttachments(metadata: unknown): Record<string, unknown> | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const source = metadata as Record<string, unknown>;
+  const attachments: Record<string, unknown> = {};
+  for (const key of SHARE_ATTACHMENT_KEYS) {
+    const value = source[key];
+    if (value == null) continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+    attachments[key] = value;
+  }
+  return Object.keys(attachments).length ? attachments : null;
 }
 
 function uniqueIds(ids: string[] | undefined) {
@@ -137,14 +161,18 @@ export async function shareRoutes(app: FastifyInstance) {
         type: SHARE_TARGET_TYPES.AI_MESSAGES,
         conversationId: firstConversationId,
         scene: orderedRows[0]!.conversation.scene,
-        messages: orderedRows.map((row, index) => ({
-          index: index + 1,
-          id: row.message.id,
-          role: row.message.role,
-          content: row.message.content,
-          model: row.message.model,
-          createdAt: row.message.createdAt
-        }))
+        messages: orderedRows.map((row, index) => {
+          const attachments = shareMessageAttachments(row.message.metadata);
+          return {
+            index: index + 1,
+            id: row.message.id,
+            role: row.message.role,
+            content: row.message.content,
+            model: row.message.model,
+            createdAt: row.message.createdAt,
+            ...(attachments ? { attachments } : {})
+          };
+        })
       };
     } else if (request.body.targetType === SHARE_TARGET_TYPES.REPORT) {
       if (!request.body.reportId) throw new NotFoundError("请选择要分享的报告");

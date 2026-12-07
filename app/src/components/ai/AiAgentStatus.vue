@@ -54,7 +54,7 @@ const paragraphs = computed(() => processingNarrative(props.steps, props.active)
       <text class="ai-agent-status__title">
         {{ title }}
       </text>
-      <wd-icon v-if="steps.length" :name="expanded ? 'arrow-up' : 'arrow-down'" size="22rpx" />
+      <wd-icon v-if="steps.length" :name="expanded ? 'caret-up' : 'caret-down'" size="22rpx" />
     </view>
     <view v-if="expanded && paragraphs.length" class="ai-agent-status__summary">
       <view v-for="paragraph in paragraphs" :key="paragraph" class="ai-agent-status__paragraph">

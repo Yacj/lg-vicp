@@ -7,13 +7,11 @@ withDefaults(defineProps<{
   title: string
   status: SectionStatus
   empty?: boolean
-  emptyIcon?: string
   emptyTip?: string
   moreLabel?: string
   skeletonRowCol?: SkeletonBlock[]
 }>(), {
   empty: false,
-  emptyIcon: 'empty',
   emptyTip: '暂无内容',
   moreLabel: '全部',
   skeletonRowCol: () => [{ width: '40%' }, 1, { width: '60%' }],
@@ -33,16 +31,13 @@ const emit = defineEmits<{
       </view>
       <view v-if="moreLabel" class="app-section-more flex items-center gap-0.5" @click="emit('more')">
         <text>{{ moreLabel }}</text>
-        <wd-icon name="arrow-right" size="22rpx" />
+        <wd-icon name="right" size="22rpx" />
       </view>
     </view>
-    <view v-if="status === 'loading'" class="home-section__state px-4 pb-4 pt-2">
-      <wd-skeleton :row-col="skeletonRowCol" animation="gradient" />
-    </view>
-    <wd-empty v-else-if="status === 'error'" icon="no-content" tip="暂无内容" />
+    <AppEmpty v-if="status === 'error'" tip="暂无内容" />
     <view v-else-if="empty" class="home-section__state">
       <slot name="empty">
-        <wd-empty :icon="emptyIcon" :tip="emptyTip" />
+        <AppEmpty :tip="emptyTip" />
       </slot>
     </view>
 

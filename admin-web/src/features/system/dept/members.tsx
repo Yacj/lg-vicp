@@ -11,7 +11,7 @@ import {
 import { BusinessError, HttpRequestError } from '@/types/error'
 import type { DepartmentMemberItem } from '@/types/system-org'
 import type { SystemUserStatus } from '@/types/system-user'
-import { userRoleLabels, userStatusLabels } from '@/lib/system-user'
+import { resolveAccountTypeLabel, userStatusLabels } from '@/lib/system-user'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useGoBack } from '@/hooks/use-go-back'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -284,7 +284,7 @@ export function SystemDeptMembersPage({
                   <TableCell className='tabular-nums'>
                     {member.phone || '—'}
                   </TableCell>
-                  <TableCell>{userRoleLabels[member.role] ?? member.role}</TableCell>
+                  <TableCell>{resolveAccountTypeLabel(member.role)}</TableCell>
                   <TableCell>
                     <Badge
                       variant={member.isPrimary ? 'success' : 'secondary'}

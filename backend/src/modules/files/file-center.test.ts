@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import { AppError } from "../../shared/errors.js";
 import {
   assertFileNotReferenced,
+  assertRenameKeepsExtension,
+  classifyStoredFile,
   fileExtension,
   findReusableFile,
   previewCenterFile,
   type FileCenterItem
 } from "./file-center.service.js";
+import { resolveStoredMime } from "./file.schemas.js";
 import { FILE_CENTER_PERMISSIONS, FILE_CENTER_PERMISSION_SEEDS } from "../../shared/file-permissions.js";
 
 vi.mock("./file-reference.service.js", () => ({
@@ -81,6 +84,16 @@ describe("文件预览模式", () => {
     expect(image.mode).toBe("INLINE");
   });
 
+  it("HTML 与文本返回内联预览，即使 MIME 不是 text/html", async () => {
+    const html = await previewCenterFile(app, {
+      ...readyFile,
+      originalName: "方案.html",
+      mimeType: "application/octet-stream"
+    });
+    expect(html.mode).toBe("INLINE");
+    expect(html.url).toContain("https://signed/");
+  });
+
   it("Word/CAD 等类型返回下载模式，不生成预览 URL", async () => {
     const word = await previewCenterFile(app, {
       ...readyFile,
@@ -117,6 +130,26 @@ describe("回收引用保护", () => {
     const { getFileReferences } = await import("./file-reference.service.js");
     vi.mocked(getFileReferences).mockResolvedValue([] as never);
     await expect(assertFileNotReferenced({ db: stubDb() } as any, "file-2")).resolves.toBeUndefined();
+  });
+});
+
+describe("文件分类与重命名", () => {
+  it("按类型归类，图片优先于文档", () => {
+    expect(classifyStoredFile("image/png", "封面.png")).toBe("image");
+    expect(classifyStoredFile("text/csv", "汇总.csv")).toBe("document");
+    expect(classifyStoredFile("video/mp4", "介绍.mp4")).toBe("video");
+    expect(classifyStoredFile("application/zip", "资料.zip")).toBe("archive");
+    expect(classifyStoredFile("application/octet-stream", "未知.bin")).toBe("other");
+  });
+
+  it("重命名必须保留扩展名", () => {
+    expect(() => assertRenameKeepsExtension("封面.png", "新封面.png")).not.toThrow();
+    expect(() => assertRenameKeepsExtension("封面.png", "新封面.jpg")).toThrow(/扩展名/);
+  });
+
+  it("文本文件识别成 text/plain 时保留 csv 声明", () => {
+    expect(resolveStoredMime("text/csv", "text/plain", ["text/csv", "text/plain"])).toBe("text/csv");
+    expect(resolveStoredMime("image/png", "application/x-msdownload", ["image/png"])).toBeNull();
   });
 });
 

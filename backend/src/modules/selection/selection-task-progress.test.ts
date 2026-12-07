@@ -78,7 +78,8 @@ describe("五步进度与缺失字段", () => {
     const progress = task({ parts: [part({ calculationMode: null, modeCandidates: ["EQUIVALENT", "LAYERED"] })] });
     expect(progress.currentStep).toBe(3);
     expect(progress.nextAsk?.kind).toBe("calculationMode");
-    expect(progress.nextAsk?.text).toMatch(/当量计算，还是分层计算/);
+    expect(progress.nextAsk?.text).toMatch(/当量/);
+    expect(progress.nextAsk?.text).toMatch(/分层/);
     expect(progress.nextAsk?.text).not.toMatch(/传热阻是多少/);
     expect(isPartRequirementsComplete(part({ calculationMode: null, modeCandidates: ["EQUIVALENT", "LAYERED"] }))).toBe(false);
     expect(isPartRequirementsComplete(part({ calculationMode: null, modeCandidates: ["LAYERED"] }))).toBe(false);

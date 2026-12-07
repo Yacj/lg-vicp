@@ -302,7 +302,7 @@ function formatDate(value: string | null) {
       </view>
 
       <view v-else-if="!items.length" class="library-page__state">
-        <wd-empty icon="content" :tip="emptyText" />
+        <AppEmpty :tip="emptyText" />
       </view>
 
       <template v-else>

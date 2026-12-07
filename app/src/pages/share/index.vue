@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import type { ApiEnvelope, PublicShareResult, ShareMessageSnapshot } from '@/api/types'
+import AiComparisonCard from '@/components/ai/AiComparisonCard.vue'
+import AiKnowledgeCompare from '@/components/ai/AiKnowledgeCompare.vue'
+import AiMaterialComparisonList from '@/components/ai/AiMaterialComparisonList.vue'
+import AiProductCard from '@/components/ai/AiProductCard.vue'
+import AiReferenceAnswer from '@/components/ai/AiReferenceAnswer.vue'
 import { shareApi } from '@/api/modules/shares'
 import { openOriginalFile } from '@/services/files/openOriginalFile'
 import MpHtml from '@/uni_modules/mp-html/components/mp-html/mp-html.vue'
@@ -13,7 +18,7 @@ definePage({
   },
 })
 
-const router = useRouter()
+const { goBack } = useBackNavigation()
 
 const token = ref('')
 const loading = ref(true)
@@ -96,16 +101,15 @@ onLoad((options) => {
   loadShare()
 })
 
-function goBack() {
-  if (getCurrentPages().length > 1) {
-    router.back()
-    return
-  }
-  router.replace({ name: 'index' })
-}
-
 function messageHtml(message: ShareMessageSnapshot) {
   return message.role === 'USER' ? '' : renderMarkdown(message.content)
+}
+
+const { info: toastInfo } = useGlobalToast()
+
+/** 分享是只读快照，没有原页详情接口；点图时明确说一声，避免客户以为点击失效 */
+function handleOpenSource() {
+  toastInfo('分享页为只读，原图请在 App 内查看')
 }
 </script>
 
@@ -176,8 +180,35 @@ function messageHtml(message: ShareMessageSnapshot) {
               </text>
             </view>
 
+            <!-- 和对话里同一套卡片：产品卡 → 产品对比 → 材质对比 → 参考页表格；只存正文时这些块会全部消失 -->
             <view v-else class="share-message__assistant flex-1 px-3.5 py-3">
+              <AiProductCard
+                v-if="message.attachments?.products?.length && !message.attachments?.comparison"
+                :products="message.attachments.products"
+              />
+              <AiComparisonCard
+                v-if="message.attachments?.comparison"
+                :comparison="message.attachments.comparison"
+                :explanation="message.content"
+              />
+              <AiMaterialComparisonList
+                v-if="message.attachments?.materialComparison"
+                :comparison="message.attachments.materialComparison"
+              />
+              <AiReferenceAnswer
+                v-if="message.attachments?.referencePages?.length"
+                :answer="message.content"
+                :pages="message.attachments.referencePages"
+                @open="handleOpenSource"
+                @open-table="handleOpenSource"
+              />
+              <AiKnowledgeCompare
+                v-if="message.attachments?.referencePages?.length"
+                :pages="message.attachments.referencePages"
+              />
               <mp-html
+                v-else-if="messageHtml(message)"
+                selectable
                 :content="messageHtml(message)"
                 :tag-style="markdownTagStyle"
                 scroll-table
@@ -291,16 +322,19 @@ function messageHtml(message: ShareMessageSnapshot) {
   height: 38rpx;
 }
 
+/* 气泡配色与对话页保持一致：用户浅色底 + 深色字，助手用画布底色而不是白卡片 */
 .share-message__user {
-  color: var(--app-text-inverse);
-  background: var(--app-action-primary);
+  color: var(--app-text-primary);
+  background: var(--app-action-primary-soft);
   border-bottom-right-radius: 8rpx;
 }
 
 .share-message__assistant {
-  max-width: calc(100% - 72rpx);
-  border-radius: 8rpx 28rpx 28rpx;
-  background: var(--app-bg-elevated);
-  border: 1px solid var(--app-border-default);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--app-space-2);
+  border-radius: var(--app-radius-sm);
+  background: var(--app-bg-canvas);
 }
 </style>

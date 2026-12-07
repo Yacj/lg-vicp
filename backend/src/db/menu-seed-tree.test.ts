@@ -108,6 +108,7 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
     expect(parentByRoutePath.get("/ai-config/filters")).toBe("/ai-config");
     expect(parentByRoutePath.get("/ai-ops")).toBe(null);
     expect(parentByRoutePath.get("/ai-ops/conversations")).toBe("/ai-ops");
+    expect(parentByRoutePath.get("/ai-ops/usage")).toBe("/ai-ops");
     expect(parentByRoutePath.get("/ai-ops/feedbacks")).toBe("/ai-ops");
     expect(parentByRoutePath.get("/ai-ops/debug")).toBe("/ai-ops");
     // 计算记录从项目详情进入；审核队列从报告管理/工作台待办进入
@@ -317,6 +318,7 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ["/ai-config/filters", "system:ai:filter:list"],
       // AI 运营（独立一级）
       ["/ai-ops/conversations", "system:ai:conversation:list"],
+      ["/ai-ops/usage", "system:ai:conversation:list"],
       ["/ai-ops/feedbacks", "system:ai:feedback:list"],
       ["/ai-ops/feedbacks/handle", "system:ai:feedback:handle"],
       ["/ai-ops/debug", "system:ai:debug:use"],
@@ -340,6 +342,12 @@ describe("buildMenuSeedTree（B 端菜单信息架构 2026-09 瘦身）", () => 
       ["/system/dept", "system:dept:list"],
       ["/system/post", "system:post:list"],
       ["/system/dict", "system:dict:list"],
+      ["/system/files", "file:center:view"],
+      ["/system/files/upload", "file:center:upload"],
+      ["/system/files/rename", "file:center:manage"],
+      ["/system/files/recycle", "file:center:manage"],
+      ["/system/files/restore", "file:center:manage"],
+      ["/system/files/remove", "file:center:manage"],
       // 地区与标准（V1 新增）：城市主数据与气候区维护
       ["/system/region", "system:md:region:list"],
       ...(["add", "edit", "remove", "approve", "publish"] as const).map((action) =>

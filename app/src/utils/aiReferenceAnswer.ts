@@ -72,5 +72,13 @@ export function referenceAnswerPageContent(answer: string, references: AiReferen
     seen.add(key)
     return pages.filter(page => page.page.documentId === placement.page.documentId && page.page.pageId === placement.page.pageId)
   })
-  return { leadingPages: project(content.leadingPages), blocks: content.blocks.map(block => ({ ...block, pages: project(block.pages) })) }
+  const leadingPages = project(content.leadingPages)
+  const blocks = content.blocks.map(block => ({ ...block, pages: project(block.pages) }))
+  /**
+   * 没被正文任何段落「引用到」的页面不能丢。
+   * 多套体系一起推荐时，话术只提最薄那套，其余体系的参考页没有锚点，
+   * 以前会被静默吞掉——客户选了 6 套，表格只剩 2 张，看着像没算。
+   */
+  const missing = pages.filter(page => !seen.has(JSON.stringify([page.page.documentId, page.page.pageId])))
+  return { leadingPages: [...leadingPages, ...missing], blocks }
 }

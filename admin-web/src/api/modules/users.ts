@@ -1,4 +1,5 @@
 import type { PageResult } from '@/types/api'
+import type { UserStats, UserStatsDays } from '@/types/user-stats'
 import type {
   CreateSystemUserInput,
   MutationMessage,
@@ -28,6 +29,16 @@ export function fetchUsers(
       signal,
     }
   )
+}
+
+export function fetchUserStats(
+  days: UserStatsDays,
+  signal?: AbortSignal
+): Promise<UserStats> {
+  return api.get<UserStats>(`${PLATFORM_PREFIX}/users/stats`, {
+    params: { days },
+    signal,
+  })
 }
 
 export function fetchUserDetail(id: string): Promise<SystemUserDetail> {

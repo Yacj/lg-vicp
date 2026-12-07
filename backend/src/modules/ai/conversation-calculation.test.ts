@@ -84,7 +84,7 @@ describe("计算输入与层角色门禁", () => {
     mocks.history.mockResolvedValue([]); mocks.current.mockResolvedValue(variant !== "withdrawn");
     const result = await calculateConversationModel(ctx);
     expect(result.valid).toBe(false); expect(mocks.execute).not.toHaveBeenCalled(); expect(mocks.publish).not.toHaveBeenCalled();
-    if (variant === "current") { expect(result.answer).toContain("24mm"); expect(result.answer).toContain("0.25"); expect(result.answer).toContain("厚度作用层"); }
+    if (variant === "current") { expect(result.answer).toContain("24mm"); expect(result.answer).toContain("0.25"); expect(result.answer).toContain("厚度加在哪一层"); }
     else expect(result.answer).not.toContain("24mm");
   });
   it("缺模型或目标层不能执行，也不发布空候选覆盖旧上下文", async () => {

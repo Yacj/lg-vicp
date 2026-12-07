@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { ApiEnvelope, ApiPage, ConversationRecord } from '@/api/types'
+import type { ApiEnvelope, ApiPage, ConversationListItem } from '@/api/types'
 import { aiApi } from '@/api/modules/ai'
 import { useAuthGate } from '@/composables/useAuthGate'
 import { useBackNavigation } from '@/composables/useBackNavigation'
+import { getPlatformInfo } from '@/services/platform'
 import { useAssistantStore } from '@/store/assistant'
 
 definePage({
@@ -16,7 +17,15 @@ definePage({
 
 type ConversationAction = 'rename' | 'pin' | 'delete'
 
+interface ConversationGroup {
+  key: string
+  label: string
+  pinned: boolean
+  items: ConversationListItem[]
+}
+
 const PAGE_SIZE = 20
+const SEARCH_DELAY = 300
 
 const route = useRoute()
 const { goBack } = useBackNavigation()
@@ -27,10 +36,17 @@ const globalDialog = useGlobalDialog()
 const assistantStore = useAssistantStore()
 const filterProjectId = computed(() => String(route.query.projectId || route.params.projectId || ''))
 const pageTitle = computed(() => filterProjectId.value ? '项目对话' : '对话记录')
-const emptyTip = computed(() => filterProjectId.value
-  ? '该项目还没有对话，可以从项目详情发起'
-  : '暂无 AI 对话记录，开始一次新的分析吧')
-const items = ref<ConversationRecord[]>([])
+const keyword = ref('')
+const queryKeyword = ref('')
+const emptyTip = computed(() => {
+  if (queryKeyword.value) {
+    return '没有找到相关对话'
+  }
+  return filterProjectId.value
+    ? '该项目还没有对话，可以从项目详情发起'
+    : '暂无 AI 对话记录，开始一次新的分析吧'
+})
+const items = ref<ConversationListItem[]>([])
 const status = ref<'idle' | 'loading' | 'success' | 'error'>('loading')
 const page = ref(1)
 const total = ref(0)
@@ -39,8 +55,44 @@ const loadMoreFailed = ref(false)
 const actionSheetVisible = ref(false)
 const actionConversationId = ref<string>()
 const actionProcessing = ref(false)
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let listRequestId = 0
+
+const platformInfo = getPlatformInfo()
+const searchTop = ref(`${(platformInfo.statusBarHeight || 0) + 44}px`)
+const pageInstance = getCurrentInstance()
+
+const searchStyle = [
+  '--wot-search-padding: 0',
+  '--wot-search-light-bg: transparent',
+  '--wot-search-light-block-bg: var(--app-bg-surface)',
+  '--wot-search-light-cover-bg: var(--app-bg-surface)',
+  '--wot-search-input-height: 72rpx',
+  '--wot-search-field-padding: 0 24rpx',
+  '--wot-search-block-margin-right: 0',
+  '--wot-search-input-font-size: 26rpx',
+  '--wot-search-input-color: var(--app-text-primary)',
+  '--wot-search-placeholder-color: var(--app-text-tertiary)',
+  '--wot-search-placeholder-font-size: 26rpx',
+  '--wot-search-icon-color: var(--app-text-tertiary)',
+  '--wot-search-clear-icon-color: var(--app-text-tertiary)',
+].join(';')
+
+const searchBarStyle = computed(() => ({
+  top: searchTop.value,
+  '--history-search-top': searchTop.value,
+}))
+const searchScrolled = ref(false)
+
+onPageScroll((event) => {
+  const next = event.scrollTop > 8
+  if (next !== searchScrolled.value) {
+    searchScrolled.value = next
+  }
+})
 
 const canLoadMore = computed(() => items.value.length < total.value)
+const groups = computed(() => groupConversations(items.value))
 const actionConversation = computed(() => items.value.find(item => item.id === actionConversationId.value))
 const actionItems = computed(() => {
   const conversation = actionConversation.value
@@ -52,8 +104,28 @@ const actionItems = computed(() => {
 })
 
 onMounted(() => {
+  nextTick(() => syncSearchTop())
   if (requireLogin({ showToast: false })) {
     void reloadConversations()
+  }
+})
+
+function syncSearchTop() {
+  uni.createSelectorQuery()
+    .in(pageInstance?.proxy as never)
+    .select('.wd-navbar')
+    .boundingClientRect((rect) => {
+      const node = Array.isArray(rect) ? rect[0] : rect
+      if (node?.height) {
+        searchTop.value = `${node.height}px`
+      }
+    })
+    .exec()
+}
+
+onUnmounted(() => {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
   }
 })
 
@@ -61,6 +133,23 @@ watch(filterProjectId, () => {
   if (requireLogin({ showToast: false })) {
     void reloadConversations()
   }
+})
+
+watch(keyword, (value) => {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+  }
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined
+    const normalized = value.trim()
+    if (normalized === queryKeyword.value) {
+      return
+    }
+    queryKeyword.value = normalized
+    if (requireLogin({ showToast: false })) {
+      void reloadConversations()
+    }
+  }, SEARCH_DELAY)
 })
 
 onPullDownRefresh(async () => {
@@ -89,14 +178,20 @@ async function requestConversations(targetPage: number) {
     page: targetPage,
     pageSize: PAGE_SIZE,
     projectId: filterProjectId.value || undefined,
-  }).send() as ApiEnvelope<ApiPage<ConversationRecord>>
+    keyword: queryKeyword.value || undefined,
+  }).send() as ApiEnvelope<ApiPage<ConversationListItem>>
 }
 
 async function reloadConversations() {
+  const requestId = ++listRequestId
   status.value = 'loading'
+  loadingMore.value = false
   loadMoreFailed.value = false
   try {
     const response = await requestConversations(1)
+    if (requestId !== listRequestId) {
+      return
+    }
     const data = response.data
     items.value = sortConversations(data?.items || [])
     total.value = data?.total || 0
@@ -104,6 +199,9 @@ async function reloadConversations() {
     status.value = 'success'
   }
   catch {
+    if (requestId !== listRequestId) {
+      return
+    }
     status.value = 'error'
   }
 }
@@ -113,11 +211,15 @@ async function loadMoreConversations() {
     return
   }
 
+  const requestId = listRequestId
   loadingMore.value = true
   loadMoreFailed.value = false
   const nextPage = page.value + 1
   try {
     const response = await requestConversations(nextPage)
+    if (requestId !== listRequestId) {
+      return
+    }
     const nextItems = response.data?.items || []
     const indexed = new Map(items.value.map(item => [item.id, item]))
     nextItems.forEach(item => indexed.set(item.id, item))
@@ -126,11 +228,20 @@ async function loadMoreConversations() {
     page.value = nextPage
   }
   catch {
+    if (requestId !== listRequestId) {
+      return
+    }
     loadMoreFailed.value = true
   }
   finally {
-    loadingMore.value = false
+    if (requestId === listRequestId) {
+      loadingMore.value = false
+    }
   }
+}
+
+function clearSearch() {
+  keyword.value = ''
 }
 
 function enterConversation(id: string) {
@@ -285,30 +396,82 @@ async function deleteConversation(id: string) {
   }
 }
 
-function conversationMeta(item: ConversationRecord) {
-  const labels = [formatTime(item.updatedAt)]
-  if (item.projectId) {
-    labels.push('项目会话')
+function groupConversations(conversations: ConversationListItem[]) {
+  const pinned = conversations.filter(item => item.isPinned)
+  const rest = conversations.filter(item => !item.isPinned)
+  const sections: ConversationGroup[] = []
+  if (pinned.length) {
+    sections.push({ key: 'pinned', label: '置顶', pinned: true, items: pinned })
   }
-  return labels.join(' · ')
+  for (const item of rest) {
+    const label = dateGroupLabel(item.updatedAt)
+    const last = sections[sections.length - 1]
+    if (last && !last.pinned && last.label === label) {
+      last.items.push(item)
+    }
+    else {
+      sections.push({ key: `${label}-${item.id}`, label, pinned: false, items: [item] })
+    }
+  }
+  return sections
 }
 
-function formatTime(value: string) {
+function conversationSummary(item: ConversationListItem) {
+  const preview = item.lastMessage?.preview?.replace(/\s+/g, ' ').trim()
+  const projectName = item.project?.name
+  if (projectName && preview) {
+    return `${projectName} · ${preview}`
+  }
+  return preview || projectName || ''
+}
+
+function rowTime(item: ConversationListItem, pinned: boolean) {
+  return pinned ? formatPinnedTime(item.updatedAt) : formatClock(item.updatedAt)
+}
+
+function formatClock(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+  return date.toTimeString().slice(0, 5)
+}
+
+function formatPinnedTime(value: string) {
+  const clock = formatClock(value)
+  if (!clock) {
     return '最近更新'
   }
+  return `${dateGroupLabel(value)} ${clock}`
+}
 
-  const today = new Date()
-  if (date.toDateString() === today.toDateString()) {
-    return `今天 ${date.toTimeString().slice(0, 5)}`
+function dateGroupLabel(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return '更早'
   }
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${date.toTimeString().slice(0, 5)}`
+  const today = new Date()
+  const dayDiff = Math.round((startOfLocalDay(today) - startOfLocalDay(date)) / 86400000)
+  if (dayDiff === 0) {
+    return '今天'
+  }
+  if (dayDiff === 1) {
+    return '昨天'
+  }
+  const monthDay = `${date.getMonth() + 1}月${date.getDate()}日`
+  if (date.getFullYear() === today.getFullYear()) {
+    return monthDay
+  }
+  return `${date.getFullYear()}年${monthDay}`
+}
+
+function startOfLocalDay(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
 }
 </script>
 
 <template>
-  <view class="app-page app-page--immersive min-h-screen">
+  <view class="app-page conversation-page min-h-screen">
     <wd-navbar
 
       safe-area-inset-top left-arrow placeholder fixed
@@ -316,67 +479,72 @@ function formatTime(value: string) {
       @click-left="goBack"
     />
 
-    <view class="app-enter conversation-history box-border px-4 py-4 pb-8">
+    <view class="history-search" :class="{ 'history-search--scrolled': searchScrolled }" :style="searchBarStyle">
+      <view class="history-search__inner box-border px-4">
+        <wd-search
+          v-model="keyword"
+          hide-cancel
+          placeholder-left
+          variant="light"
+          placeholder="搜索对话标题或项目名"
+          :custom-style="searchStyle"
+          @clear="clearSearch"
+        />
+      </view>
+    </view>
+
+    <view class="app-enter conversation-history box-border px-4 pb-8">
+      <view class="history-search-spacer" />
+
       <view v-if="status === 'loading'" class="flex flex-col items-center justify-center py-16">
         <wd-loading size="48rpx" color="var(--app-action-primary)" />
         <view class="app-muted mt-3 text-3">
-          正在加载对话记录
+          {{ queryKeyword ? '正在搜索对话' : '正在加载对话记录' }}
         </view>
       </view>
       <view v-else-if="status === 'error'" class="py-10">
-        <wd-empty icon="no-result" tip="对话记录加载失败，点击重试" @click="reloadConversations" />
+        <AppEmpty tip="对话记录加载失败，点击重试" @click="reloadConversations" />
       </view>
 
       <view v-else-if="status === 'success' && !items.length" class="conversation-history__empty app-panel-flat py-12">
-        <wd-empty icon="no-message" :tip="emptyTip" />
+        <AppEmpty :tip="emptyTip" />
       </view>
 
       <template v-else>
         <view class="conversation-history__list">
-          <view
-            v-for="item in items"
-            :key="item.id"
-            class="conversation-card app-panel-flat app-pressable"
-            :class="{ 'conversation-card--active': item.id === assistantStore.conversationId }"
-            @click="openConversation(item.id)"
-          >
-            <view class="flex items-start gap-3">
-              <view class="conversation-card__icon flex shrink-0 items-center justify-center rounded-2xl">
-                <wd-icon name="message" size="38rpx" color="var(--app-action-primary)" />
-              </view>
-              <view class="min-w-0 flex-1">
-                <view class="min-w-0 flex items-center gap-2">
-                  <text class="conversation-card__title min-w-0 flex-1 truncate">
-                    {{ item.title || '未命名对话' }}
-                  </text>
-                  <view v-if="item.id === assistantStore.conversationId" class="conversation-card__current flex shrink-0 items-center">
-                    <text>
-                      当前会话
-                    </text>
-                  </view>
-                  <view v-if="item.isPinned" class="conversation-card__pin flex shrink-0 items-center gap-1">
-                    <wd-icon name="pushpin" size="22rpx" />
-                    <text>
-                      已置顶
-                    </text>
-                  </view>
+          <view v-for="group in groups" :key="group.key" class="history-group">
+            <text class="history-group__label">
+              {{ group.label }}
+            </text>
+            <view
+              v-for="item in group.items"
+              :key="item.id"
+              class="history-row app-pressable"
+              :class="{ 'history-row--active': item.id === assistantStore.conversationId }"
+              @click="openConversation(item.id)"
+            >
+                <view v-if="item.id === assistantStore.conversationId" class="history-row__current">
+                  <text>当前</text>
                 </view>
-                <text class="conversation-card__meta app-muted mt-1 block truncate">
-                  {{ conversationMeta(item) }}
-                </text>
+                <view class="min-w-0 flex-1">
+                  <view class="min-w-0 flex items-center gap-2">
+                    <text class="history-row__title min-w-0 flex-1 truncate">
+                      {{ item.title || '未命名对话' }}
+                    </text>
+                    <text v-if="rowTime(item, group.pinned)" class="history-row__time shrink-0">
+                      {{ rowTime(item, group.pinned) }}
+                    </text>
+                  </view>
+                  <text v-if="conversationSummary(item)" class="history-row__summary mt-1 block truncate">
+                    {{ conversationSummary(item) }}
+                  </text>
+                </view>
+                <view class="history-row__menu flex shrink-0 items-center justify-center" aria-label="会话操作" @click.stop="openActions(item.id)">
+                  <wd-icon name="more" size="34rpx" color="var(--app-text-tertiary)" />
+                </view>
               </view>
-              <view class="conversation-card__menu flex shrink-0 items-center justify-center" aria-label="会话操作" @click.stop="openActions(item.id)">
-                <wd-icon name="more" size="34rpx" color="var(--app-text-tertiary)" />
-              </view>
-            </view>
-            <view class="conversation-card__footer mt-3 flex items-center justify-between">
-              <text class="app-tertiary text-2.5">
-                {{ item.id === assistantStore.conversationId ? '当前正在使用' : '点击继续对话' }}
-              </text>
-              <wd-icon name="arrow-right" size="28rpx" color="var(--app-text-tertiary)" />
             </view>
           </view>
-        </view>
 
         <view class="app-muted flex items-center justify-center py-5 text-2.5">
           <template v-if="loadingMore">
@@ -411,14 +579,65 @@ function formatTime(value: string) {
 </template>
 
 <style lang="scss" scoped>
+.conversation-page {
+  --history-search-height: 112rpx;
+}
+
 .conversation-history {
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
 }
 
-.conversation-history__intro {
-  padding: 8rpx 4rpx 4rpx;
+.history-search {
+  position: fixed;
+  z-index: 9;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  height: var(--history-search-height);
+  background: transparent;
+  transition: box-shadow var(--app-transition-base) ease;
+}
+
+.history-search--scrolled {
+  box-shadow: 0 8rpx 20rpx rgba(20, 43, 69, 0.06);
+}
+
+:global(.page-wraper.dark) .history-search--scrolled {
+  box-shadow: 0 8rpx 20rpx rgba(0, 0, 0, 0.28);
+}
+
+.history-search::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  top: calc(-1 * var(--history-search-top, 44px));
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  background:
+    radial-gradient(circle at 90% 0%, var(--app-bg-soft) 0, transparent 34%),
+    var(--app-bg-canvas);
+  pointer-events: none;
+}
+
+.history-search :deep(.wd-search) {
+  background: transparent;
+}
+
+.history-search__inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.history-search-spacer {
+  height: var(--history-search-height);
 }
 
 .conversation-history__empty {
@@ -426,71 +645,85 @@ function formatTime(value: string) {
   background: var(--app-bg-surface);
 }
 
-.conversation-card {
-  padding: 28rpx;
-  border-radius: var(--app-radius-md);
-  background: var(--app-bg-surface);
-  transition: transform var(--app-transition-fast) ease, border-color var(--app-transition-fast) ease, background-color var(--app-transition-fast) ease;
+.history-group + .history-group {
+  margin-top: 36rpx;
 }
 
-.conversation-card + .conversation-card {
+.history-group__label {
+  display: block;
+  padding: 4rpx 8rpx 16rpx;
+  color: var(--app-text-tertiary);
+  font-size: 24rpx;
+  font-weight: 650;
+  line-height: 34rpx;
+}
+
+.history-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 28rpx 12rpx 28rpx 28rpx;
+  border-radius: var(--app-radius-md);
+  background: var(--app-bg-surface);
+}
+
+.history-row + .history-row {
   margin-top: 20rpx;
 }
 
-.conversation-card--active {
-  border-color: var(--app-action-primary);
-  background: var(--app-action-primary-soft);
+.history-row--active {
+  padding-top: 40rpx;
+  border: 1px solid var(--app-action-primary);
 }
 
-.conversation-card__icon {
-  width: 80rpx;
-  height: 80rpx;
-  background: var(--app-action-primary-soft);
+.history-row--active .history-row__menu {
+  margin-top: 20rpx;
 }
 
-.conversation-card__title {
+.history-row:active {
+  background: var(--app-bg-drawer);
+}
+
+.history-row__title {
   color: var(--app-text-primary);
   font-size: 30rpx;
   font-weight: 650;
   line-height: 42rpx;
 }
 
-.conversation-card__meta {
-  font-size: 23rpx;
+.history-row__time {
+  color: var(--app-text-tertiary);
+  font-size: 22rpx;
+  line-height: 32rpx;
+}
+
+.history-row__summary {
+  color: var(--app-text-tertiary);
+  font-size: 24rpx;
   line-height: 34rpx;
 }
 
-.conversation-card__current,
-.conversation-card__pin {
-  padding: 4rpx 10rpx;
-  border-radius: var(--app-radius-pill);
+.history-row__current {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  padding: 4rpx 16rpx 6rpx;
+  border-radius: 0 var(--app-radius-md) 0 12rpx;
+  color: var(--app-action-primary);
+  background: var(--app-action-primary-soft);
   font-size: 20rpx;
   line-height: 28rpx;
 }
 
-.conversation-card__current {
-  color: var(--app-action-primary);
-  background: var(--app-action-primary-soft);
-}
-
-.conversation-card__pin {
-  color: var(--app-energy);
-  background: var(--app-energy-soft);
-}
-
-.conversation-card__menu {
+.history-row__menu {
   width: 64rpx;
   height: 64rpx;
-  margin: -10rpx -10rpx 0 0;
   color: var(--app-text-tertiary);
 }
 
-.conversation-card__menu:active {
+.history-row__menu:active {
   color: var(--app-action-primary);
-}
-
-.conversation-card__footer {
-  padding-top: 18rpx;
-  border-top: 1px solid var(--app-border-default);
 }
 </style>

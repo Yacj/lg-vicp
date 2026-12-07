@@ -29,7 +29,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTablePagination } from '@/components/data-table/pagination'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { SiteFilterBar } from './components/site-filter-bar'
 import {
   createSiteFilterValue,
@@ -229,36 +229,33 @@ export default function CollectionSitePage() {
     tasksQuery.isError ||
     enabledCount === 0
 
+  const pageActions = (
+    <PageToolbar>
+      {canRun ? (
+        <Button
+          disabled={runAllDisabled}
+          onClick={() => runAllMutation.mutate()}
+        >
+          {runAllMutation.isPending ? (
+            <Loader2 className='animate-spin' />
+          ) : (
+            <Download />
+          )}
+          立即采集
+        </Button>
+      ) : null}
+      <Button variant='outline' onClick={() => setSourceOpen(true)}>
+        <Settings2 />
+        配置数据源
+        {tasksQuery.isSuccess ? (
+          <Badge variant='secondary'>{tasks.length} 个数据源</Badge>
+        ) : null}
+      </Button>
+    </PageToolbar>
+  )
+
   return (
     <Page>
-      <PageHeader
-        title='网站采集'
-        actions={
-          <>
-            {canRun ? (
-              <Button
-                disabled={runAllDisabled}
-                onClick={() => runAllMutation.mutate()}
-              >
-                {runAllMutation.isPending ? (
-                  <Loader2 className='animate-spin' />
-                ) : (
-                  <Download />
-                )}
-                立即采集
-              </Button>
-            ) : null}
-            <Button variant='outline' onClick={() => setSourceOpen(true)}>
-              <Settings2 />
-              配置数据源
-              {tasksQuery.isSuccess ? (
-                <Badge variant='secondary'>{tasks.length} 个数据源</Badge>
-              ) : null}
-            </Button>
-          </>
-        }
-      />
-
       <Tabs
         value={view}
         onValueChange={(value) => setView(value as 'records' | 'stats')}
@@ -270,7 +267,10 @@ export default function CollectionSitePage() {
       </Tabs>
 
       {view === 'stats' ? (
-        <SiteStatsPanel />
+        <>
+          <PageCard className='p-4'>{pageActions}</PageCard>
+          <SiteStatsPanel />
+        </>
       ) : (
         <>
           <SiteFilterBar
@@ -290,7 +290,8 @@ export default function CollectionSitePage() {
             onRetry={() => void tasksQuery.refetch()}
           />
 
-          <PageCard className='flex flex-col overflow-hidden p-0'>
+          <PageCard className='flex flex-col gap-4 p-4'>
+            {pageActions}
             {canReview || canDelete ? (
               <div className='flex flex-wrap items-center justify-between gap-2 border-b border-split px-4 py-2'>
                 <label className='flex items-center gap-2 text-xs text-muted-foreground'>

@@ -146,11 +146,7 @@ function formatTime(value: string) {
       </view>
 
       <view v-else-if="!items.length" class="app-panel-flat flex flex-col items-center justify-center px-6 py-16 text-center">
-        <wd-empty tip="暂无公开或部门可见项目">
-          <template #icon>
-            <wd-icon name="search" size="48rpx" color="var(--app-action-primary)" />
-          </template>
-        </wd-empty>
+        <AppEmpty tip="暂无公开或部门可见项目" />
       </view>
 
       <template v-else>
@@ -184,7 +180,7 @@ function formatTime(value: string) {
               </text>
             </view>
           </view>
-          <wd-icon name="arrow-right" size="30rpx" color="var(--app-text-tertiary)" />
+          <wd-icon name="right" size="30rpx" color="var(--app-text-tertiary)" />
         </view>
 
         <view class="mt-3 py-3 text-center">

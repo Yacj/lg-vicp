@@ -18,7 +18,7 @@ import {
   DataTableState,
 } from '@/components/data-table/data-table-state'
 import { DataTablePagination } from '@/components/data-table/pagination'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -92,9 +92,12 @@ export function AiScenesPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='场景配置'
-        actions={
+      <PageCard className='px-4 py-3 text-sm text-muted-foreground'>
+        场景由系统内置，无法新增或删除。停用场景后，该能力的新请求会返回配置未启用。
+      </PageCard>
+
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <PageToolbar>
           <Button
             disabled={bindingsQuery.isFetching}
             variant='outline'
@@ -103,14 +106,7 @@ export function AiScenesPage() {
             <RotateCcw />
             刷新
           </Button>
-        }
-      />
-
-      <PageCard className='px-4 py-3 text-sm text-muted-foreground'>
-        场景由系统内置，无法新增或删除。停用场景后，该能力的新请求会返回配置未启用。
-      </PageCard>
-
-      <PageCard className='overflow-hidden p-0'>
+        </PageToolbar>
         <Table
           fixed
           className='min-w-5xl'

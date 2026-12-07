@@ -9,7 +9,7 @@ import { useReferencePageImage } from '@/composables/useReferencePageImage'
 import { useReferencePageResource } from '@/composables/useReferencePageResource'
 import { openOriginalFile } from '@/services/files/openOriginalFile'
 import { useAssistantStore } from '@/store/assistant'
-import { normalizeReferencePages, referencePageCitation, referencePageImageTitle } from '@/utils/referencePage'
+import { decodeReferenceTitle, normalizeReferencePages, referencePageCitation, referencePageImageTitle } from '@/utils/referencePage'
 
 definePage({
   name: 'knowledge-source',
@@ -36,7 +36,7 @@ const resource = useReferencePageResource(() => ({ locator: locator.value, conte
 const { detail, status, errorMessage, pageImageUrl, imageRevision, refreshingImage } = resource
 const image = useReferencePageImage()
 const { source: imageSource, status: imageStatus } = image
-const pageTitle = computed(() => referencePageImageTitle(
+const pageTitle = computed(() => decodeReferenceTitle(referencePageImageTitle(
   detail.value?.page?.renderModel?.pageTitle
   || detail.value?.location.pageTitle
   || detail.value?.page?.pageTitle
@@ -44,7 +44,7 @@ const pageTitle = computed(() => referencePageImageTitle(
   || fallbackTitle.value
   || detail.value?.document.title
   || '参考页',
-))
+)))
 const originalFileId = computed(() => detail.value?.original.fileId || fallbackOriginalFileId.value || '')
 const physicalPageNumber = computed(() => detail.value?.location.physicalPageNumber ?? detail.value?.page?.physicalPageNumber ?? fallbackPhysicalPage.value)
 const canOpenFile = computed(() => Boolean(detail.value?.original.previewUrl || originalFileId.value))
@@ -143,7 +143,7 @@ onUnload(() => {
         </text>
       </view>
       <view v-else-if="status === 'error'" class="px-6 py-20">
-        <wd-empty icon="no-result" tip="参考页加载失败">
+        <AppEmpty tip="参考页加载失败">
           <template #bottom>
             <view class="flex flex-col items-center text-center">
               <text class="app-muted mt-2 text-2.5">
@@ -157,12 +157,9 @@ onUnload(() => {
               </wd-button>
             </view>
           </template>
-        </wd-empty>
+        </AppEmpty>
       </view>
       <view v-else class="knowledge-source__content">
-        <view class="app-muted mb-3 text-3">
-          {{ referencePageCitation(detail ? { pageLabel: detail.location.pageLabel || detail.page?.pageLabel } : context?.page) }} · 完整原始页面
-        </view>
         <wd-button v-if="canOpenFile && imageStatus === 'ready'" size="small" variant="plain" custom-class="mb-3!" :loading="opening" @click="handleOpenOriginal">
           打开原文件
         </wd-button>

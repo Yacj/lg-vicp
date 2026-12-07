@@ -1,8 +1,9 @@
-import { and, count, eq, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNull } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
 import type { DbExecutor } from "../../db/client.js";
-import { aiConversations, departments, projects, users } from "../../db/schema.js";
+import { aiConversations, departments, files, projects, users } from "../../db/schema.js";
 import { CLIENT_APPS, PROJECT_VISIBILITY } from "../../shared/constants.js";
-import { BusinessError } from "../../shared/errors.js";
+import { BusinessError, NotFoundError } from "../../shared/errors.js";
 import { buildDepartmentAncestorMap, departmentPathName } from "../../shared/department-tree.js";
 import type { AuthUser } from "../../shared/auth-user.js";
 
@@ -114,9 +115,19 @@ function mapDepartmentOptions(
   });
 }
 
+/**
+ * 用户身份（普通用户 / 设计师）**一次性绑定**：
+ * - 未绑定：允许写入，单位名称选填（设计师也不再强制，见迁移 0070）；
+ * - 已绑定：再次提交同一身份只允许补/改单位名称，身份本身不可变更。
+ */
 export async function updateClientBusinessProfile(db: DbExecutor, userId: string, input: { businessIdentity: "GENERAL" | "DESIGNER"; companyName?: string | null }) {
   const companyName = input.companyName?.trim() || null;
-  if (input.businessIdentity === "DESIGNER" && !companyName) throw new BusinessError("设计师必须填写单位名称");
+  const [current] = await db.select({ businessIdentity: users.businessIdentity }).from(users)
+    .where(and(eq(users.id, userId), isNull(users.deletedAt))).limit(1);
+  if (!current) throw new BusinessError("用户不存在");
+  if (current.businessIdentity && current.businessIdentity !== input.businessIdentity) {
+    throw new BusinessError("身份已绑定，不能修改");
+  }
   const [updated] = await db.update(users).set({
     businessIdentity: input.businessIdentity,
     companyName,
@@ -127,4 +138,88 @@ export async function updateClientBusinessProfile(db: DbExecutor, userId: string
   });
   if (!updated) throw new BusinessError("用户不存在");
   return updated;
+}
+
+export const CLIENT_AVATAR_MIME_TYPES = ["image/jpeg", "image/png"] as const;
+
+/** 预签名有效期：与 company/company.service.ts 保持一致，读 process.env 避免服务层强依赖 env 校验。 */
+function previewUrlExpiresSeconds() {
+  return Number(process.env.STORAGE_PRESIGN_EXPIRES_SECONDS) || 900;
+}
+
+/** 头像展示地址按需签名，不落库：预签名地址有有效期，写入用户表会过期失效。 */
+export async function signClientAvatarUrl(
+  app: FastifyInstance,
+  avatarFileId: string | null | undefined
+): Promise<string | null> {
+  if (!avatarFileId) return null;
+  const map = await signClientAvatarUrls(app, [avatarFileId]);
+  return map.get(avatarFileId) ?? null;
+}
+
+/** 批量签名：列表页按页一次查 files，避免逐行 N+1。 */
+export async function signClientAvatarUrls(
+  app: FastifyInstance,
+  avatarFileIds: ReadonlyArray<string | null | undefined>
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (!app.storage?.createPreviewUrl) return result;
+  const ids = [...new Set(avatarFileIds.filter((id): id is string => Boolean(id)))];
+  if (ids.length === 0) return result;
+  const rows = await app.db.select({ id: files.id, objectKey: files.objectKey, status: files.status }).from(files)
+    .where(and(inArray(files.id, ids), isNull(files.deletedAt)));
+  const expires = previewUrlExpiresSeconds();
+  await Promise.all(rows.map(async (row) => {
+    if (row.status !== "READY") return;
+    result.set(row.id, await app.storage.createPreviewUrl(row.objectKey, expires));
+  }));
+  return result;
+}
+
+/** C 端资料：昵称 + 头像。头像只接受本人上传、已就绪的 JPG/PNG 文件。 */
+export async function updateClientBasicProfile(app: FastifyInstance, userId: string, input: {
+  displayName?: string;
+  avatarFileId?: string | null;
+}) {
+  const patch: { displayName?: string; avatarFileId?: string | null; updatedAt: Date } = { updatedAt: new Date() };
+
+  if (typeof input.displayName === "string") {
+    const displayName = input.displayName.trim();
+    if (!displayName) throw new BusinessError("昵称不能为空");
+    if (displayName.length > 30) throw new BusinessError("昵称不能超过 30 个字符");
+    patch.displayName = displayName;
+  }
+
+  if (input.avatarFileId !== undefined) {
+    if (input.avatarFileId === null) {
+      patch.avatarFileId = null;
+    } else {
+      const [file] = await app.db.select({
+        ownerUserId: files.ownerUserId,
+        mimeType: files.mimeType,
+        status: files.status
+      }).from(files).where(and(eq(files.id, input.avatarFileId), isNull(files.deletedAt))).limit(1);
+      if (!file || file.ownerUserId !== userId) throw new NotFoundError("头像文件不存在，请重新上传");
+      if (!(CLIENT_AVATAR_MIME_TYPES as readonly string[]).includes(file.mimeType)) {
+        throw new BusinessError("头像仅支持 JPG、PNG 图片");
+      }
+      if (file.status !== "READY") throw new BusinessError("头像还未上传完成，请稍后重试");
+      patch.avatarFileId = input.avatarFileId;
+    }
+  }
+
+  const [updated] = await app.db.update(users).set(patch)
+    .where(and(eq(users.id, userId), isNull(users.deletedAt)))
+    .returning({
+      displayName: users.displayName,
+      avatarFileId: users.avatarFileId,
+      businessIdentity: users.businessIdentity,
+      companyName: users.companyName
+    });
+  if (!updated) throw new BusinessError("用户不存在");
+
+  return {
+    ...updated,
+    avatarUrl: await signClientAvatarUrl(app, updated.avatarFileId)
+  };
 }

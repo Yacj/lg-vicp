@@ -100,7 +100,7 @@ async function setup(request: (page: number) => Promise<ApiPage<MyReportItem>> =
     },
   })
   const app = renderer.createApp(exports.default)
-  for (const name of ['wd-navbar', 'wd-loading', 'wd-empty', 'wd-icon', 'wd-button'])
+  for (const name of ['wd-navbar', 'wd-loading', 'wd-empty', 'AppEmpty', 'wd-icon', 'wd-button'])
     app.component(name, { render: () => vue.h('div') })
   app.mount(node())
   return { show, hide, bottom, pull, queries, details, route, auth, unmount: () => app.unmount(), refreshStops: () => refreshStops }

@@ -1,6 +1,6 @@
 const AUTH_REDIRECT_STORAGE_KEY = 'auth:login-redirect'
 const AUTH_REDIRECT_TTL_MS = 30 * 60 * 1000
-const AUTH_PAGE_PATHS = new Set(['/pages/login', '/pages/register/index', '/pages/password/index'])
+const AUTH_PAGE_PATHS = new Set(['/pages/login', '/pages/register/index', '/pages/password/index', '/pages/identity-bind/index'])
 // 与 src/constants/navigation.ts 的 TABBAR_ITEMS.pagePath 保持同步
 const TABBAR_PATHS = new Set([
   '/pages/index/index',

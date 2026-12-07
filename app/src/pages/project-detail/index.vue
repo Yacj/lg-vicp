@@ -503,7 +503,7 @@ function formatRelativeTime(value?: string | null) {
 
         <view class="project-tabs app-panel-flat mt-3 overflow-hidden">
           <wd-tabs v-model="activeTab">
-            <wd-tab title="档案">
+            <wd-tab title="信息">
               <view class="py-1">
                 <view class="project-field flex items-start gap-4 px-4 py-3.5">
                   <text class="app-tertiary w-18 shrink-0 text-3">
@@ -619,7 +619,7 @@ function formatRelativeTime(value?: string | null) {
                     @click="openProjectAssistant"
                   >
                     去项目对话生成
-                    <wd-icon name="arrow-right" size="26rpx" color="var(--app-action-primary)" />
+                    <wd-icon name="right" size="26rpx" color="var(--app-action-primary)" />
                   </view>
                 </view>
 
@@ -638,15 +638,6 @@ function formatRelativeTime(value?: string | null) {
 
             <wd-tab :title="conversationTabTitle">
               <view class="px-4 pb-4 pt-3">
-                <view class="mb-3 flex items-center justify-between gap-2">
-                  <text class="app-tertiary min-w-0 flex-1 text-2.5">
-                    历史对话是原始聊天记录，项目记忆是跨对话共享的已确认事实
-                  </text>
-                  <text class="app-primary-text app-pressable shrink-0 text-2.5" @click="openProjectMemory">
-                    项目记忆
-                  </text>
-                </view>
-
                 <view v-if="conversationStatus === 'loading'" class="flex items-center justify-center gap-2 py-10">
                   <wd-loading size="30rpx" color="var(--app-action-primary)" />
                   <text class="app-muted text-3">
@@ -682,7 +673,7 @@ function formatRelativeTime(value?: string | null) {
                   </view>
                   <view class="app-primary-text app-pressable mt-4 flex items-center justify-center gap-1 rounded-3 bg-[var(--app-action-primary-soft)] py-3 text-3 font-semibold" @click="openProjectAssistant">
                     开始项目对话
-                    <wd-icon name="arrow-right" size="28rpx" color="var(--app-action-primary)" />
+                    <wd-icon name="right" size="28rpx" color="var(--app-action-primary)" />
                   </view>
                 </view>
 
@@ -722,7 +713,7 @@ function formatRelativeTime(value?: string | null) {
                         <text>{{ formatRelativeTime(conversation.lastMessage?.createdAt || conversation.updatedAt) }}</text>
                       </view>
                     </view>
-                    <wd-icon name="arrow-right" size="28rpx" color="var(--app-text-tertiary)" />
+                    <wd-icon name="right" size="28rpx" color="var(--app-text-tertiary)" />
                   </view>
                 </view>
               </view>
@@ -748,17 +739,6 @@ function formatRelativeTime(value?: string | null) {
             <text>{{ conversationTotal ? '继续最近对话' : '开始项目对话' }}</text>
           </view>
         </wd-button>
-        <view class="project-detail__actions mt-2 flex items-center justify-between">
-          <text class="app-pressable px-2 py-2 text-2.5" @click="startNewProjectConversation">
-            新建对话
-          </text>
-          <text class="app-pressable px-2 py-2 text-2.5" @click="goConversations">
-            历史对话
-          </text>
-          <text class="app-pressable px-2 py-2 text-2.5" @click="openProjectMemory">
-            项目记忆
-          </text>
-        </view>
       </view>
     </view>
   </view>

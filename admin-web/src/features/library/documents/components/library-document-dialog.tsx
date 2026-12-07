@@ -241,10 +241,6 @@ function LibraryDocumentDialogBody({
     <>
       <DialogHeader className='border-b border-split px-5 py-3'>
         <DialogTitle>{isEdit ? '编辑文库资料' : '新增文库资料'}</DialogTitle>
-        <DialogDescription>
-          公开文库是独立资料域：上架不会生成知识库文档、分块或向量，也不会被 AI
-          检索。
-        </DialogDescription>
       </DialogHeader>
 
       <Form {...form}>
@@ -310,7 +306,7 @@ function LibraryDocumentDialogBody({
                   </FormItem>
                 )}
               />
-              <FormField
+              {/* <FormField
                 control={form.control}
                 name='region'
                 render={({ field }) => (
@@ -344,28 +340,8 @@ function LibraryDocumentDialogBody({
                     <FormMessage />
                   </FormItem>
                 )}
-              />
+              /> */}
             </div>
-
-            <FormField
-              control={form.control}
-              name='summary'
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>简介</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      className='min-h-20'
-                      maxLength={2000}
-                      placeholder='用于 C 端列表展示的简要说明'
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
             <div className='grid gap-1.5'>
               <FormLabel>资料文件</FormLabel>
               {isEdit && document ? (
@@ -404,12 +380,11 @@ function LibraryDocumentDialogBody({
                 onError={(file) => toast.error(file.error ?? '资料上传失败')}
               />
               <FormDescription>
-                仅支持 PDF / DOCX，单个不超过 100MB；上传成功后 fileId
-                随表单一并提交。
+                仅支持 PDF / DOCX，单个不超过 100MB；
               </FormDescription>
             </div>
 
-            <div className='grid gap-1.5'>
+            {/* <div className='grid gap-1.5'>
               <FormLabel>封面（可选）</FormLabel>
               {currentCoverId && coverFiles.length === 0 ? (
                 <div className='flex items-center justify-between gap-3 rounded-md border border-input bg-fill px-3 py-2'>
@@ -452,7 +427,7 @@ function LibraryDocumentDialogBody({
               <FormDescription>
                 支持 PNG / JPG，不超过 5MB；用于 C 端列表卡片展示。
               </FormDescription>
-            </div>
+            </div> */}
 
             <div className='grid gap-4 sm:grid-cols-2'>
               <FormField
@@ -498,6 +473,28 @@ function LibraryDocumentDialogBody({
                         ? '保存后立即出现在 C 端文库，可被浏览与下载。'
                         : '仅 B 端可见，可在列表里随时上架。'}
                     </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='summary'
+                render={({ field }) => (
+                  <FormItem className='sm:col-span-2'>
+                    <FormLabel>简介</FormLabel>
+                    <div className='relative w-full'>
+                      <FormControl>
+                        <Textarea
+                          className='min-h-20 w-full pb-6'
+                          maxLength={2000}
+                          {...field}
+                        />
+                      </FormControl>
+                      <span className='pointer-events-none absolute end-2.5 bottom-1.5 text-xs text-muted-foreground tabular-nums'>
+                        {field.value.length} / 2000
+                      </span>
+                    </div>
                     <FormMessage />
                   </FormItem>
                 )}

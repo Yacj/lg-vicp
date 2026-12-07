@@ -47,7 +47,7 @@ export function renderConfirmedPageComparison(pages: ReferencePageBlock[], compa
       return `${own && own !== header ? `${own}：` : ""}${option[field] ?? "未提供"}`;
     };
     lines.push(`| ${constructionLabelForRead(construction)}${construction.baseMaterial ? ` / ${construction.baseMaterial}` : ""} | ${option.thicknessMm ?? "未提供"} | ${resistance} | ${cell("totalThermalResistance", totalHeader)} | ${cell("kValue", kHeader)} | ${page.page.documentTitle}，${page.page.pageLabel ?? "未提供印刷页码"} |`);
-    if (layers.length) notes.push(`\n${constructionLabelForRead(construction)}的${layers.join("；")}来自逐档构造层证据（原表“热阻”列），不等于产品整体热阻。产品整体热阻${option.productThermalResistance == null ? "未提供，保持缺失" : "按独立字段保留"}。`);
+    if (layers.length) notes.push(`\n${constructionLabelForRead(construction)}：${layers.join("；")}（材料层热阻${option.productThermalResistance == null ? "，整板热阻未提供" : "，整板热阻单列"}）。`);
   }
   lines.push(...notes);
   const columns = (construction: Construction) => construction.sourceDisplayColumns ?? construction.sourceColumns;
@@ -56,7 +56,7 @@ export function renderConfirmedPageComparison(pages: ReferencePageBlock[], compa
     return labels.some(label => !label || label !== labels[0]);
   })) lines.push("\n资料说明：各来源的表头不完全相同，已分别保留能够查到的列名；未注明的名称或符号不作补写。请查看对应原页了解含义。");
   if (rows.some(row => columns(row.construction)?.some(column => column.scope === "UNKNOWN")))
-    lines.push("\n资料没有说明部分热阻对应哪一部分，以上仅保留原表名称和数值，不能直接当作整块板或整个构造的热阻用于计算。");
+    lines.push("\n部分热阻未注明归属，按原列名保留，不可直接当作整板热阻使用。");
   if (comparison && rows.length) {
     const key = comparison.metric === "K" ? "kValue" : comparison.metric === "TOTAL_R" ? "totalThermalResistance" : "productThermalResistance";
     const complete = rows.every(row => row.option[key] != null);

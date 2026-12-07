@@ -7,6 +7,8 @@ export interface SelectionTaskPart {
   partId: string
   applicationPart: SelectionPartCode
   systemScope: string[]
+  /** 体系名快照：历史卡片回显、零命中提示都要用 */
+  systemScopeNames?: string[]
   targetK: number | null
   targetKComparator: SelectionComparator | null
   targetKSource: 'USER_INPUT' | 'STANDARD_DERIVED' | 'UNVERIFIED_STANDARD' | null

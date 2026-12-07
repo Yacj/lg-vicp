@@ -1450,6 +1450,9 @@ export const useAssistantStore = defineStore('assistant', {
             message.sources = normalizeAiSources([...(message.sources || []), ...payload.data.sources])
             this.recordProcessingSources(message.sources)
             message.model = payload.data.model?.id ?? null
+            // 停在「选系统」的这一轮：把选项卡带进消息，客户当场就能点
+            if (payload.data.systemChoices)
+              message.systemChoices = payload.data.systemChoices
             if (payload.data.referencePages) {
               message.referencePages = normalizeReferencePages([...(message.referencePages || []), ...payload.data.referencePages])
               this.recordProcessingSources(message.referencePages.map(item => ({ title: item.page.documentTitle, pageLabel: item.page.pageLabel || undefined })))

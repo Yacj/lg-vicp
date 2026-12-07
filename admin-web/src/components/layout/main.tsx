@@ -13,7 +13,7 @@ export function Main({ fixed, className, ...props }: MainProps) {
     <main
       data-layout={fixed ? 'fixed' : 'auto'}
       className={cn(
-        'p-4 lg:p-6',
+        'p-4',
 
         // If layout is fixed, make the main container flex and grow
         fixed && 'flex grow flex-col overflow-hidden',

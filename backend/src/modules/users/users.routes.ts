@@ -16,6 +16,8 @@ import { assertDepartmentIdsWithinActor, assertPostIdsAssignable, assertRoleIdsA
 import { isPhoneLoginIdentifier, normalizeLoginIdentifier, normalizeOptionalEmail, normalizePhone } from "../../shared/login-identifier.js";
 import { assertAdminCreateRole, assertChannelAccountHidden, assertDepartmentMemberRole, assertUserPatchAllowed } from "./user-admin.policy.js";
 import { ensureAdminAppAccess, listAppAccessByUserIds, listAppAccessForUser, serializeAppAccess } from "../auth/user-app-access.service.js";
+import { signClientAvatarUrl, signClientAvatarUrls } from "../client-profile/client-profile.service.js";
+import { USER_STATS_DAY_OPTIONS, getUserStats, type UserStatsDays } from "./user-stats.service.js";
 
 /**
  * 登录账号：取该用户最早一条身份凭证的 identifier（创建时仅写入一条），
@@ -30,6 +32,12 @@ const loginIdentifierExpr = sql<string>`(
 )`.as("loginIdentifier");
 
 const userParamsSchema = z.object({ id: z.uuid("用户 ID 格式不正确") });
+const userStatsQuerySchema = z.object({
+  days: z.coerce.number().int().refine(
+    (value): value is UserStatsDays => (USER_STATS_DAY_OPTIONS as readonly number[]).includes(value),
+    { message: "days 只支持 7 或 30" }
+  ).default(30)
+});
 
 const roleEnum = z.enum([USER_ROLES.SUPER_ADMIN, USER_ROLES.CHANNEL_USER, USER_ROLES.NORMAL_USER]);
 const channelEnum = z.enum([CHANNEL_TYPES.DEALER, CHANNEL_TYPES.SALESPERSON]);
@@ -188,6 +196,18 @@ export async function userRoutes(app: FastifyInstance) {
     });
   });
 
+  route.get("/users/stats", {
+    preHandler: [app.authenticate],
+    schema: {
+      tags: ["B端 / 平台 / 用户管理"],
+      summary: "用户注册与登录统计",
+      querystring: userStatsQuerySchema
+    }
+  }, async (request) => {
+    await requireUserPermission(request, "system:user:list");
+    return ok(request, await getUserStats(app, getCurrentUser(request), request.query.days));
+  });
+
   route.get("/users", { preHandler: [app.authenticate], schema: { tags: ["B端 / 平台 / 用户管理"], summary: "获取用户列表（支持包含下级部门筛选）", querystring: listQuerySchema } }, async (request) => {
     await requireUserPermission(request, "system:user:list");
     const { skip, take } = getPagination(request.query.page, request.query.pageSize);
@@ -198,11 +218,14 @@ export async function userRoutes(app: FastifyInstance) {
       return sql`(${users.displayName} ilike ${pattern} or ${users.phone} ilike ${pattern} or ${users.email} ilike ${pattern})`;
     })() : undefined;
     const filters = [userScopeWhere(request), request.query.includeDeleted ? undefined : isNull(users.deletedAt), request.query.status ? eq(users.status, request.query.status) : undefined, request.query.role ? eq(users.role, request.query.role) : undefined, keywordFilter, departmentUserIds ? inArray(users.id, departmentUserIds) : undefined, roleUserIds ? inArray(users.id, roleUserIds) : undefined];
-    const base = app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, businessIdentity: users.businessIdentity, companyName: users.companyName, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(...filters));
+    const base = app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, businessIdentity: users.businessIdentity, companyName: users.companyName, avatarFileId: users.avatarFileId, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(...filters));
     const rows = await base.orderBy(desc(users.createdAt)).offset(skip).limit(take);
     const [totalRow] = await app.db.select({ value: count() }).from(users).where(and(...filters));
-    const accessMap = await listAppAccessByUserIds(app.db, rows.map((row) => row.id));
-    const items = rows.map((row) => ({ ...row, appAccess: accessMap.get(row.id) ?? [] }));
+    const [accessMap, avatarMap] = await Promise.all([
+      listAppAccessByUserIds(app.db, rows.map((row) => row.id)),
+      signClientAvatarUrls(app, rows.map((row) => row.avatarFileId))
+    ]);
+    const items = rows.map((row) => ({ ...row, avatarUrl: row.avatarFileId ? avatarMap.get(row.avatarFileId) ?? null : null, appAccess: accessMap.get(row.id) ?? [] }));
     return ok(request, { items, total: totalRow?.value ?? 0, page: request.query.page, pageSize: request.query.pageSize });
   });
 
@@ -316,15 +339,18 @@ export async function userRoutes(app: FastifyInstance) {
 
   route.get("/users/:id", { preHandler: [app.authenticate], schema: { tags: ["B端 / 平台 / 用户管理"], summary: "获取用户详情", params: userParamsSchema } }, async (request) => {
     await requireUserPermission(request, "system:user:list");
-    const [user] = await app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, businessIdentity: users.businessIdentity, companyName: users.companyName, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(eq(users.id, request.params.id), isNull(users.deletedAt), userScopeWhere(request))).limit(1);
+    const [user] = await app.db.select({ id: users.id, loginIdentifier: loginIdentifierExpr, phone: users.phone, email: users.email, displayName: users.displayName, businessIdentity: users.businessIdentity, companyName: users.companyName, avatarFileId: users.avatarFileId, gender: users.gender, remark: users.remark, role: users.role, channelType: users.channelType, adminLoginEnabled: users.adminLoginEnabled, status: users.status, deletedAt: users.deletedAt, createdAt: users.createdAt, updatedAt: users.updatedAt }).from(users).where(and(eq(users.id, request.params.id), isNull(users.deletedAt), userScopeWhere(request))).limit(1);
     if (!user) throw new NotFoundError("用户不存在");
     const [departmentRows, postRows, roleRows] = await Promise.all([
       app.db.select({ id: userDepartments.departmentId, isPrimary: userDepartments.isPrimary }).from(userDepartments).where(eq(userDepartments.userId, user.id)),
       app.db.select({ id: posts.id, name: posts.name, code: posts.code }).from(userPosts).innerJoin(posts, eq(posts.id, userPosts.postId)).where(eq(userPosts.userId, user.id)),
       app.db.select({ id: roles.id, name: roles.name, code: roles.code }).from(userRoles).innerJoin(roles, eq(roles.id, userRoles.roleId)).where(eq(userRoles.userId, user.id)),
     ]);
-    const appAccess = serializeAppAccess(await listAppAccessForUser(app.db, user.id));
-    return ok(request, { user: { ...user, appAccess }, departments: departmentRows, posts: postRows, roles: roleRows });
+    const [appAccess, avatarUrl] = await Promise.all([
+      listAppAccessForUser(app.db, user.id).then(serializeAppAccess),
+      signClientAvatarUrl(app, user.avatarFileId)
+    ]);
+    return ok(request, { user: { ...user, avatarUrl, appAccess }, departments: departmentRows, posts: postRows, roles: roleRows });
   });
 
   route.patch("/users/:id", { preHandler: [app.authenticate], schema: { tags: ["B端 / 平台 / 用户管理"], summary: "修改用户资料及关联配置", params: userParamsSchema, body: updateUserBodySchema } }, async (request) => {

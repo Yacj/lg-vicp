@@ -142,14 +142,7 @@ function handleAskAssistant() {
         @retry="loadConversations"
       >
         <template #empty>
-          <view class="flex flex-col items-center gap-3 px-4 pb-6 pt-2">
-            <view class="app-tertiary text-2.5">
-              暂无会话，向筑小格提第一个问题吧
-            </view>
-            <view class="home-empty-action app-pressable" @click="handleAskAssistant">
-              去问问筑小格
-            </view>
-          </view>
+          <AppEmpty tip="暂无会话" />
         </template>
 
         <view class="home-rows">
@@ -170,15 +163,15 @@ function handleAskAssistant() {
                   size="20rpx"
                   color="var(--app-action-primary)"
                 />
-                <view class="truncate text-3 font-medium">
+                <view class="truncate text-3.8 font-medium">
                   {{ item.title || '未命名对话' }}
                 </view>
               </view>
-              <view class="app-tertiary mt-1 text-2.5">
+              <view class="app-tertiary mt-1 text-2.8">
                 {{ formatRelativeTime(item.updatedAt) || '最近更新' }}
               </view>
             </view>
-            <wd-icon name="arrow-right" size="28rpx" color="var(--app-text-disabled)" />
+            <wd-icon name="right" size="28rpx" color="var(--app-text-disabled)" />
           </view>
         </view>
       </HomeSectionShell>
@@ -201,7 +194,6 @@ function handleAskAssistant() {
 }
 
 .home-row + .home-row {
-  border-top: 1px solid var(--app-border-default);
 }
 
 .home-row__icon {

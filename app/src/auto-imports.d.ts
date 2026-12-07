@@ -49,6 +49,7 @@ declare global {
   const autoSelectWhenSingleOption: typeof import('./utils/aiUserSelection')['autoSelectWhenSingleOption']
   const buildAuthPageLocation: typeof import('./utils/authRedirect')['buildAuthPageLocation']
   const buildClientPasswordSmsBody: typeof import('./utils/clientPassword')['buildClientPasswordSmsBody']
+  const buildIdentityBindLocation: typeof import('./composables/useBusinessIdentityGate')['buildIdentityBindLocation']
   const buildProjectVisibilityPayload: typeof import('./utils/projectVisibility')['buildProjectVisibilityPayload']
   const buildRegisterPasswordBody: typeof import('./utils/clientRegister')['buildRegisterPasswordBody']
   const buildSendPasswordSmsBody: typeof import('./utils/clientPassword')['buildSendPasswordSmsBody']
@@ -57,6 +58,7 @@ declare global {
   const canOpenOriginal: typeof import('./utils/aiSource')['canOpenOriginal']
   const canSelectDepartmentVisibility: typeof import('./utils/projectVisibility')['canSelectDepartmentVisibility']
   const candidateConstructions: typeof import('./utils/candidateConstructions')['candidateConstructions']
+  const checkMiniProgramUpdate: typeof import('./utils/updateManager.wx')['checkMiniProgramUpdate']
   const clearLoginRedirect: typeof import('./utils/authRedirect')['clearLoginRedirect']
   const clearQuickPromptCache: typeof import('./composables/useQuickPrompts')['clearQuickPromptCache']
   const compactQuery: typeof import('./utils/aiSource')['compactQuery']
@@ -97,6 +99,7 @@ declare global {
   const customerText: typeof import('./utils/customerDisplay')['customerText']
   const debouncedRef: typeof import('@vueuse/core')['debouncedRef']
   const debouncedWatch: typeof import('@vueuse/core')['debouncedWatch']
+  const decodeReferenceTitle: typeof import('./utils/referencePage')['decodeReferenceTitle']
   const dedupeAiSources: typeof import('./utils/aiAgentUi')['dedupeAiSources']
   const defaultConfirmAction: typeof import('./utils/aiUserSelection')['defaultConfirmAction']
   const defaultSelectionTitle: typeof import('./utils/aiUserSelection')['defaultSelectionTitle']
@@ -165,9 +168,12 @@ declare global {
   const markRaw: typeof import('vue')['markRaw']
   const markdownTagStyle: typeof import('./utils/markdown')['markdownTagStyle']
   const markdownToPlainText: typeof import('./utils/markdown')['markdownToPlainText']
+  const materialComparisonCards: typeof import('./utils/materialComparison')['materialComparisonCards']
+  const materialComparisonSharedNotes: typeof import('./utils/materialComparison')['materialComparisonSharedNotes']
   const memoryStatusLabel: typeof import('./utils/aiAgentUi')['memoryStatusLabel']
   const mergeProcessingSources: typeof import('./utils/aiProcessing')['mergeProcessingSources']
   const mountApis: typeof import('./api/createApis')['mountApis']
+  const needsBusinessIdentity: typeof import('./composables/useBusinessIdentityGate')['needsBusinessIdentity']
   const nextSelectedIds: typeof import('./utils/aiUserSelection')['nextSelectedIds']
   const nextTick: typeof import('vue')['nextTick']
   const normalizeAiSource: typeof import('./utils/aiSource')['normalizeAiSource']
@@ -367,7 +373,6 @@ declare global {
   const unref: typeof import('vue')['unref']
   const unrefElement: typeof import('@vueuse/core')['unrefElement']
   const until: typeof import('@vueuse/core')['until']
-  const updateManagerWx: typeof import('./utils/updateManager.wx')['default']
   const updateProcessingStep: typeof import('./utils/aiProcessing')['updateProcessingStep']
   const useActiveElement: typeof import('@vueuse/core')['useActiveElement']
   const useAnimate: typeof import('@vueuse/core')['useAnimate']
@@ -400,6 +405,7 @@ declare global {
   const useBreakpoints: typeof import('@vueuse/core')['useBreakpoints']
   const useBroadcastChannel: typeof import('@vueuse/core')['useBroadcastChannel']
   const useBrowserLocation: typeof import('@vueuse/core')['useBrowserLocation']
+  const useBusinessIdentityGate: typeof import('./composables/useBusinessIdentityGate')['useBusinessIdentityGate']
   const useCached: typeof import('@vueuse/core')['useCached']
   const useChatImageUpload: typeof import('./composables/useChatImageUpload')['useChatImageUpload']
   const useClientAuthSession: typeof import('./composables/useClientAuthSession')['useClientAuthSession']
@@ -458,6 +464,7 @@ declare global {
   const useInterval: typeof import('@vueuse/core')['useInterval']
   const useIntervalFn: typeof import('@vueuse/core')['useIntervalFn']
   const useKeyModifier: typeof import('@vueuse/core')['useKeyModifier']
+  const useKeyboardInset: typeof import('./composables/useKeyboardVisibility')['useKeyboardInset']
   const useKeyboardVisibility: typeof import('./composables/useKeyboardVisibility')['useKeyboardVisibility']
   const useLastChanged: typeof import('@vueuse/core')['useLastChanged']
   const useLocalStorage: typeof import('@vueuse/core')['useLocalStorage']
@@ -646,6 +653,7 @@ declare module 'vue' {
     readonly autoSelectWhenSingleOption: UnwrapRef<typeof import('./utils/aiUserSelection')['autoSelectWhenSingleOption']>
     readonly buildAuthPageLocation: UnwrapRef<typeof import('./utils/authRedirect')['buildAuthPageLocation']>
     readonly buildClientPasswordSmsBody: UnwrapRef<typeof import('./utils/clientPassword')['buildClientPasswordSmsBody']>
+    readonly buildIdentityBindLocation: UnwrapRef<typeof import('./composables/useBusinessIdentityGate')['buildIdentityBindLocation']>
     readonly buildProjectVisibilityPayload: UnwrapRef<typeof import('./utils/projectVisibility')['buildProjectVisibilityPayload']>
     readonly buildRegisterPasswordBody: UnwrapRef<typeof import('./utils/clientRegister')['buildRegisterPasswordBody']>
     readonly buildSendPasswordSmsBody: UnwrapRef<typeof import('./utils/clientPassword')['buildSendPasswordSmsBody']>
@@ -654,6 +662,7 @@ declare module 'vue' {
     readonly canOpenOriginal: UnwrapRef<typeof import('./utils/aiSource')['canOpenOriginal']>
     readonly canSelectDepartmentVisibility: UnwrapRef<typeof import('./utils/projectVisibility')['canSelectDepartmentVisibility']>
     readonly candidateConstructions: UnwrapRef<typeof import('./utils/candidateConstructions')['candidateConstructions']>
+    readonly checkMiniProgramUpdate: UnwrapRef<typeof import('./utils/updateManager.wx')['checkMiniProgramUpdate']>
     readonly clearLoginRedirect: UnwrapRef<typeof import('./utils/authRedirect')['clearLoginRedirect']>
     readonly clearQuickPromptCache: UnwrapRef<typeof import('./composables/useQuickPrompts')['clearQuickPromptCache']>
     readonly compactQuery: UnwrapRef<typeof import('./utils/aiSource')['compactQuery']>
@@ -694,6 +703,7 @@ declare module 'vue' {
     readonly customerText: UnwrapRef<typeof import('./utils/customerDisplay')['customerText']>
     readonly debouncedRef: UnwrapRef<typeof import('@vueuse/core')['debouncedRef']>
     readonly debouncedWatch: UnwrapRef<typeof import('@vueuse/core')['debouncedWatch']>
+    readonly decodeReferenceTitle: UnwrapRef<typeof import('./utils/referencePage')['decodeReferenceTitle']>
     readonly dedupeAiSources: UnwrapRef<typeof import('./utils/aiAgentUi')['dedupeAiSources']>
     readonly defaultConfirmAction: UnwrapRef<typeof import('./utils/aiUserSelection')['defaultConfirmAction']>
     readonly defaultSelectionTitle: UnwrapRef<typeof import('./utils/aiUserSelection')['defaultSelectionTitle']>
@@ -762,9 +772,12 @@ declare module 'vue' {
     readonly markRaw: UnwrapRef<typeof import('vue')['markRaw']>
     readonly markdownTagStyle: UnwrapRef<typeof import('./utils/markdown')['markdownTagStyle']>
     readonly markdownToPlainText: UnwrapRef<typeof import('./utils/markdown')['markdownToPlainText']>
+    readonly materialComparisonCards: UnwrapRef<typeof import('./utils/materialComparison')['materialComparisonCards']>
+    readonly materialComparisonSharedNotes: UnwrapRef<typeof import('./utils/materialComparison')['materialComparisonSharedNotes']>
     readonly memoryStatusLabel: UnwrapRef<typeof import('./utils/aiAgentUi')['memoryStatusLabel']>
     readonly mergeProcessingSources: UnwrapRef<typeof import('./utils/aiProcessing')['mergeProcessingSources']>
     readonly mountApis: UnwrapRef<typeof import('./api/createApis')['mountApis']>
+    readonly needsBusinessIdentity: UnwrapRef<typeof import('./composables/useBusinessIdentityGate')['needsBusinessIdentity']>
     readonly nextSelectedIds: UnwrapRef<typeof import('./utils/aiUserSelection')['nextSelectedIds']>
     readonly nextTick: UnwrapRef<typeof import('vue')['nextTick']>
     readonly normalizeAiSource: UnwrapRef<typeof import('./utils/aiSource')['normalizeAiSource']>
@@ -964,7 +977,6 @@ declare module 'vue' {
     readonly unref: UnwrapRef<typeof import('vue')['unref']>
     readonly unrefElement: UnwrapRef<typeof import('@vueuse/core')['unrefElement']>
     readonly until: UnwrapRef<typeof import('@vueuse/core')['until']>
-    readonly updateManagerWx: UnwrapRef<typeof import('./utils/updateManager.wx')['default']>
     readonly updateProcessingStep: UnwrapRef<typeof import('./utils/aiProcessing')['updateProcessingStep']>
     readonly useActiveElement: UnwrapRef<typeof import('@vueuse/core')['useActiveElement']>
     readonly useAnimate: UnwrapRef<typeof import('@vueuse/core')['useAnimate']>
@@ -997,6 +1009,7 @@ declare module 'vue' {
     readonly useBreakpoints: UnwrapRef<typeof import('@vueuse/core')['useBreakpoints']>
     readonly useBroadcastChannel: UnwrapRef<typeof import('@vueuse/core')['useBroadcastChannel']>
     readonly useBrowserLocation: UnwrapRef<typeof import('@vueuse/core')['useBrowserLocation']>
+    readonly useBusinessIdentityGate: UnwrapRef<typeof import('./composables/useBusinessIdentityGate')['useBusinessIdentityGate']>
     readonly useCached: UnwrapRef<typeof import('@vueuse/core')['useCached']>
     readonly useChatImageUpload: UnwrapRef<typeof import('./composables/useChatImageUpload')['useChatImageUpload']>
     readonly useClientAuthSession: UnwrapRef<typeof import('./composables/useClientAuthSession')['useClientAuthSession']>
@@ -1055,6 +1068,7 @@ declare module 'vue' {
     readonly useInterval: UnwrapRef<typeof import('@vueuse/core')['useInterval']>
     readonly useIntervalFn: UnwrapRef<typeof import('@vueuse/core')['useIntervalFn']>
     readonly useKeyModifier: UnwrapRef<typeof import('@vueuse/core')['useKeyModifier']>
+    readonly useKeyboardInset: UnwrapRef<typeof import('./composables/useKeyboardVisibility')['useKeyboardInset']>
     readonly useKeyboardVisibility: UnwrapRef<typeof import('./composables/useKeyboardVisibility')['useKeyboardVisibility']>
     readonly useLastChanged: UnwrapRef<typeof import('@vueuse/core')['useLastChanged']>
     readonly useLocalStorage: UnwrapRef<typeof import('@vueuse/core')['useLocalStorage']>

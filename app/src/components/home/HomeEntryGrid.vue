@@ -19,37 +19,32 @@ const emit = defineEmits<{
 }>()
 
 const baseEntries: HomeEntry[] = [
-  { key: 'projects', label: '我的项目', description: '查看与跟进项目', icon: 'folder', tone: 'primary' },
-  { key: 'create', label: '新建项目', description: '创建节能项目', icon: 'plus', tone: 'energy' },
-  { key: 'thermal', label: '传热计算', description: '按厚度算 K 值', icon: 'formula', tone: 'ai' },
-  { key: 'library', label: '公开文库', description: '查阅公开资料', icon: 'book', tone: 'warning' },
+  { key: 'projects', label: '我的项目', description: '查看与跟进项目', icon: 'i-my-icons-home-projects', tone: 'primary' },
+  { key: 'create', label: '新建项目', description: '创建节能项目', icon: 'i-my-icons-home-create', tone: 'energy' },
+  { key: 'thermal', label: '传热计算', description: '按厚度算 K 值', icon: 'i-my-icons-home-thermal', tone: 'ai' },
+  { key: 'library', label: '公开文库', description: '查阅公开资料', icon: 'i-my-icons-home-library', tone: 'warning' },
 ]
 
 const entries = computed(() =>
   props.hideCreate ? baseEntries.filter(entry => entry.key !== 'create') : baseEntries,
 )
-
-// 仅剩 3 个入口时切换为一行三列的紧凑模式（图标 + 标题，去掉描述）
-const isCompact = computed(() => entries.value.length === 3)
 </script>
 
 <template>
-  <view class="home-tools grid" :class="isCompact ? 'grid-cols-3' : 'grid-cols-2'">
+  <view class="home-tools grid grid-cols-2">
     <view
       v-for="entry in entries"
       :key="entry.key"
-      class="home-tool app-pressable flex"
-      :class="isCompact ? 'home-tool--compact flex-col items-center gap-2' : 'items-center gap-2.5'"
+      class="home-tool app-pressable flex items-center"
+      :class="`is-${entry.tone}`"
       @click="emit('select', entry.key)"
     >
-      <view class="home-tool__icon app-tone flex shrink-0 items-center justify-center" :class="`is-${entry.tone}`">
-        <wd-icon :name="entry.icon" size="34rpx" />
-      </view>
-      <view class="min-w-0" :class="isCompact ? '' : 'flex-1'">
-        <view class="truncate text-3 font-semibold" :class="isCompact ? 'text-center' : ''">
+      <text class="home-tool__glyph shrink-0" :class="[entry.icon, `is-${entry.tone}`]" />
+      <view class="min-w-0 flex-1">
+        <view class="home-tool__label truncate font-semibold">
           {{ entry.label }}
         </view>
-        <view v-if="!isCompact" class="app-tertiary mt-0.5 truncate text-2.5">
+        <view class="home-tool__desc truncate">
           {{ entry.description }}
         </view>
       </view>
@@ -59,23 +54,74 @@ const isCompact = computed(() => entries.value.length === 3)
 
 <style lang="scss" scoped>
 .home-tools {
-  overflow: hidden;
-  border-radius: var(--app-radius-sm);
-  background: var(--app-bg-surface);
+  gap: 16rpx;
 }
 
 .home-tool {
-  min-height: 108rpx;
-  padding: 22rpx 24rpx;
+  gap: 16rpx;
+  min-height: 128rpx;
+  padding: 22rpx 20rpx;
+  border-radius: var(--app-radius-md);
+  background:
+    radial-gradient(180rpx 140rpx at 100% 0%, var(--app-bg-soft) 0%, transparent 72%),
+    var(--app-bg-surface);
 }
 
-.home-tool--compact {
-  padding: 24rpx 12rpx;
+.home-tool.is-primary {
+  background:
+    radial-gradient(180rpx 140rpx at 100% 0%, var(--app-action-primary-soft) 0%, transparent 72%),
+    var(--app-bg-surface);
 }
 
-.home-tool__icon {
-  width: 64rpx;
-  height: 64rpx;
-  border-radius: 16rpx;
+.home-tool.is-energy {
+  background:
+    radial-gradient(180rpx 140rpx at 100% 0%, var(--app-energy-soft) 0%, transparent 72%),
+    var(--app-bg-surface);
+}
+
+.home-tool.is-ai {
+  background:
+    radial-gradient(180rpx 140rpx at 100% 0%, var(--app-ai-soft) 0%, transparent 72%),
+    var(--app-bg-surface);
+}
+
+.home-tool.is-warning {
+  background:
+    radial-gradient(180rpx 140rpx at 100% 0%, var(--app-warning-soft) 0%, transparent 72%),
+    var(--app-bg-surface);
+}
+
+.home-tool:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.home-tool__glyph {
+  font-size: 48rpx;
+  color: var(--app-action-primary);
+}
+
+.home-tool__glyph.is-energy {
+  color: var(--app-energy);
+}
+
+.home-tool__glyph.is-ai {
+  color: var(--app-ai);
+}
+
+.home-tool__glyph.is-warning {
+  color: var(--app-warning);
+}
+
+.home-tool__label {
+  color: var(--app-text-primary);
+  font-size: var(--app-font-size-md);
+  line-height: 40rpx;
+}
+
+.home-tool__desc {
+  margin-top: 4rpx;
+  color: var(--app-text-tertiary);
+  font-size: 24rpx;
+  line-height: 32rpx;
 }
 </style>

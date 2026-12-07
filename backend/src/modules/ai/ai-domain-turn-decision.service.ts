@@ -1,3 +1,4 @@
+import { parseCustomLayers } from "../thermal/custom-construction-calculation.js";
 import { readRecentProductSubject, subjectProductQuery, reviewProductSubjectReference, canReadSubject } from "./product-subject-context.js";
 import { normalizeProductThickness } from "./product-thickness-filter.js";
 import { reviewSourceQuery, reviewMissingQuerySource, sourceReviewCacheKey } from "./source-query-review.js";
@@ -181,6 +182,7 @@ DOMAIN_SEMANTIC_RULES.push("previousProductQuery.parameterFilter非空表示已�
 DOMAIN_SEMANTIC_RULES.push("产品或正式规格的导热系数筛选可同时按发布规格板厚过滤：PRODUCT_PARAMETER_QUERY/READ_ONLY的parameterQuery.specThickness={operator:EXACT/LT/LTE/GT/GTE,valueMm,evidence}，无板厚限制填null。evidence只摘取板厚长度及比较方式的原话片段，不包含λ条件；板厚不是λ目标值。追加板厚且保留原导热条件用CONTINUE，Backend从previousParameterQuery绑定原λ数值、比较符、产品归属和名称，不能重建或删去它们。未提λ变更时parameterQuery.operator=READ/targetValue=null，厚度保留本轮真实证据；模型不编产品或规格身份，也不把构造层厚度当发布规格。明确产品板厚的要求不因为组合检索而额外澄清。");
 DOMAIN_SEMANTIC_RULES.push("当前集合按指标取前几名比较时，comparison.topCount保留用户明确要求的数量，范围1到10，evidence同时包含指标/方向及数量的连续原话；没有数量要求则省略topCount。不能把最低的两种变成全组展示，也不能把数量当厚度或工程值。Backend只按本轮实际引用的可核验记录排序，不表示全库排名、产品优势或正式方案授权。");
 DOMAIN_SEMANTIC_RULES.push("previousQuery非空时，参考查询是持续任务。独立成句地补充基层、厚度或目标仍是REFINE，未更改条件由Backend保留。用户明确改查另一任务或放弃旧范围时使用SWITCH_TOPIC，并完整提出新条件；NEW不能用来静默清空已明确条件。仅维持当前状态、暂不确认或不生成报告属于只读状态说明，不能当KEEP_CONFLICT；后者仅指明确保留已有冲突候选用于比较。");
+DOMAIN_SEMANTIC_RULES.push("客户说推荐/选一个/哪款合适/用什么好，本轮又没给部位或指标时，先按已发布目录用一两句话说明现有产品和可查的参数，再用一句话请客户补两项：用在哪个部位（外墙还是屋面）、希望达到多少传热系数K。不要只甩产品卡片，不要罗列全部条目，不要一轮连问多个问题；没有部位和指标时不得断言哪款更适合。客户已经说明部位或K值时按原条件继续，不用再问这两项。");
 const domainPrompt = (legacyRecovery = true) => [...DOMAIN_SEMANTIC_RULES,
   `JSON Schema：${JSON.stringify(z.toJSONSchema(legacyRecovery ? domainTurnSemanticSchema : domainTurnSemanticSchema.extend({ continuedGoal: z.null().default(null) })))}`
 ].join("\n");
@@ -346,9 +348,18 @@ export async function resolveDomainTurn(ctx: Pick<ToolRuntimeContext, "app" | "c
       if (parsed.intent === "THERMAL_CALCULATE" && parsed.requestedEffect === "CALCULATE" && parsed.calculationRequest) {
         calculationModeReview ??= reviewCalculationMode(runtime.primary.languageModel, message, abortSignal);
         const checked = bindCalculationMode(message, parsed, await calculationModeReview);
-        if (!checked) return { ...targetedDomainFallback(ctx.taskState, "LLM", "CALCULATION_METHOD_UNRESOLVED"), semantic: parsed,
-          unresolved: ["这次想按整块板的当量参数计算，还是按各材料层分别计算？已有厚度我会保留，方法确认后再继续。"] };
-        parsed = checked;
+        if (!checked) {
+          /**
+           * 客户直接给了各层 λ 和厚度时，本身就是分层口径，不必再问「当量还是分层」。
+           * 条件收得很窄（既有 λ 又有厚度），其他计算请求仍走原澄清。
+           */
+          const hasCustomLayers = parseCustomLayers(message)
+            .some(layer => layer.lambda != null && layer.thicknessMm != null);
+          if (!hasCustomLayers) return { ...targetedDomainFallback(ctx.taskState, "LLM", "CALCULATION_METHOD_UNRESOLVED"), semantic: parsed,
+            unresolved: ["这次想按整块板的当量参数计算，还是按各材料层分别计算？已有厚度我会保留，方法确认后再继续。"] };
+          parsed = { ...parsed, calculationRequest: { ...parsed.calculationRequest, mode: "LAYERED" } };
+        }
+        else parsed = checked;
       }
       if (parsed.intent === "REPORT_REQUEST" || parsed.reportRead) {
         reportReview ??= reviewReportAuthorization(runtime.primary.languageModel, message, abortSignal);

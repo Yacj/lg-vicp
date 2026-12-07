@@ -81,7 +81,8 @@ function pick(candidate: SolutionCandidate) {
             />
             <view class="cand-table__ident">
               <text class="cand-table__code">{{ code(candidate) }}</text>
-              <text v-if="name(candidate)" class="cand-table__sub">{{ name(candidate) }}</text>
+              <!-- 体系名和编号相同时不重复显示（图集里编号常直接写在体系名上） -->
+              <text v-if="name(candidate) && name(candidate) !== code(candidate)" class="cand-table__sub">{{ name(candidate) }}</text>
             </view>
           </view>
           <text class="cand-table__cell">{{ num(candidate.thicknessMm, 0) }}</text>
@@ -94,7 +95,7 @@ function pick(candidate: SolutionCandidate) {
 
     <view class="cand-table__foot">
       <text class="app-muted text-2.5">
-        厚度 mm；热阻、传热阻 R 为 (m²·K)/W；传热系数 K 为 W/(m²·K)。点行即可选择。
+        厚度为芯材（真空绝热板/保温芯板）厚度；当量口径的保温板总厚（含包覆浆料等）见上方结论。热阻、传热阻 R 为 (m²·K)/W；传热系数 K 为 W/(m²·K)。点行即可选择。
       </text>
     </view>
   </view>
@@ -176,11 +177,15 @@ function pick(candidate: SolutionCandidate) {
   display: block;
   margin-top: 4rpx;
   font-size: 19rpx;
-  line-height: 1.3;
+  line-height: 1.35;
   color: var(--app-text-secondary);
+  /* 编号列只有 210rpx：体系名一整行放不下，以前 ellipsis 把「超低能耗用Y型…」截成看不见，
+     客户会以为表格里没有系统名。这里允许折行，最多两行，超出才省略。 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  word-break: break-all;
 }
 .cand-table__foot {
   padding: 10rpx 16rpx 14rpx;

@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { X } from 'lucide-react'
-import { Logo } from '@/assets/logo'
+import logoUrl from '@/assets/logo.png'
 import { getAppTitle } from '@/lib/env'
 import { cn } from '@/lib/utils'
 import {
@@ -10,6 +10,11 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import { Button } from '../ui/button'
+
+/** 侧栏只留产品名，字标已经是品牌，不再重复「管理端」。 */
+function getSidebarTitle() {
+  return getAppTitle().replace(/管理端$/, '').trim()
+}
 
 export function AppTitle() {
   const { setOpenMobile } = useSidebar()
@@ -24,12 +29,16 @@ export function AppTitle() {
           <Link
             to='/'
             onClick={() => setOpenMobile(false)}
-            className='flex flex-1 items-center gap-2 text-sm leading-tight'
+            className='flex min-w-0 flex-1 items-center gap-2 text-sm leading-tight'
           >
-            <span className='grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground'>
-              <Logo className='size-4' />
+            <img
+              src={logoUrl}
+              alt='Longer'
+              className='h-6 w-auto shrink-0 object-contain object-left group-data-[collapsible=icon]:size-6'
+            />
+            <span className='truncate text-lg font-medium leading-none group-data-[collapsible=icon]:hidden'>
+              {getSidebarTitle()}
             </span>
-            <span className='truncate font-semibold'>{getAppTitle()}</span>
           </Link>
           <ToggleSidebar />
         </SidebarMenuButton>

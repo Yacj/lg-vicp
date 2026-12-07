@@ -15,6 +15,9 @@ import { useAuthStore } from '@/store/auth'
 /**
  * C 端公开文库详情：PDF 页内连续预览为主体，下载收进右上菜单。
  *
+ * 摘要常常很长。页头只留一小节选，全文放到底部弹层，避免把预览挤出首屏。
+ * H5 PDF 时页面锁在一屏里，预览区吃掉标题以下的剩余高度，不再和页头抢滚动。
+ *
  * 打开方式按平台分流（由 openOriginalFile 统一处理，不在本页写 H5 兜底）：
  * - H5 PDF：页内逐页渲染（GET /client/library/documents/:id/pages/:page）；
  * - H5 Word / 小程序 / App：签名地址 + 系统阅读器，保存仅发生在下载动作。
@@ -79,6 +82,10 @@ const tagLine = computed(() => {
     return ''
   return [doc.categoryName, doc.region, doc.year ? `${doc.year} 年` : null].filter(Boolean).join(' · ')
 })
+const SUMMARY_PREVIEW_LIMIT = 84
+const summarySheetVisible = ref(false)
+const summaryText = computed(() => detail.value?.summary?.trim() ?? '')
+const summaryPreview = computed(() => summaryExcerpt(summaryText.value))
 const openHint = computed(() => {
   if (platform === 'app')
     return '使用设备文档阅读器打开，保存后可在阅读器中导出。'
@@ -96,6 +103,7 @@ function stopPage() {
   fileRevision++
   fileAction.value = null
   moreVisible.value = false
+  summarySheetVisible.value = false
 }
 onHide(stopPage)
 onUnload(stopPage)
@@ -107,6 +115,7 @@ watch([documentId, () => auth.user?.id], () => {
   fileAction.value = null
   fileError.value = ''
   moreVisible.value = false
+  summarySheetVisible.value = false
   detail.value = null
   errorMessage.value = ''
   status.value = 'loading'
@@ -275,6 +284,31 @@ function handleMoreSelect(event: { item: { value?: string } }) {
     void handleDownload()
 }
 
+function summaryExcerpt(raw: string) {
+  const normalized = raw.replace(/\s+/g, ' ').trim()
+  if (normalized.length <= SUMMARY_PREVIEW_LIMIT)
+    return { text: normalized, truncated: false }
+  const slice = normalized.slice(0, SUMMARY_PREVIEW_LIMIT)
+  const breakAt = Math.max(
+    slice.lastIndexOf('。'),
+    slice.lastIndexOf('；'),
+    slice.lastIndexOf('，'),
+    slice.lastIndexOf('、'),
+    slice.lastIndexOf('.'),
+  )
+  const snapped = breakAt >= Math.floor(SUMMARY_PREVIEW_LIMIT * 0.55)
+    ? slice.slice(0, breakAt + 1)
+    : slice
+  const cut = snapped.replace(/[，、；.\s]+$/u, '')
+  const closed = /[。；.]$/u.test(cut)
+  return { text: closed ? cut : `${cut}…`, truncated: true }
+}
+
+function openSummary() {
+  if (summaryPreview.value.truncated)
+    summarySheetVisible.value = true
+}
+
 function formatSize(bytes: number) {
   if (!bytes || bytes <= 0)
     return ''
@@ -294,7 +328,7 @@ function formatDate(value: string | null) {
 </script>
 
 <template>
-  <view class="app-page library-detail box-border min-h-screen">
+  <view class="app-page library-detail box-border min-h-screen" :class="{ 'is-reader': inlineViewerActive }">
     <wd-navbar
       safe-area-inset-top left-arrow placeholder fixed
       title="资料详情"
@@ -316,14 +350,14 @@ function formatDate(value: string | null) {
       </view>
 
       <view v-else-if="status === 'unavailable'" class="library-detail__state">
-        <wd-empty icon="content" :tip="errorMessage || '该资料已下架或不存在'" />
+        <AppEmpty :tip="errorMessage || '该资料已下架或不存在'" />
         <wd-button size="small" variant="plain" custom-class="mt-4!" @click="goBack">
           返回文库
         </wd-button>
       </view>
 
       <view v-else-if="status === 'error'" class="library-detail__state">
-        <wd-empty icon="content" :tip="errorMessage || '资料加载失败'" />
+        <AppEmpty :tip="errorMessage || '资料加载失败'" />
         <wd-button size="small" custom-class="mt-4!" @click="load">
           重新加载
         </wd-button>
@@ -331,23 +365,34 @@ function formatDate(value: string | null) {
 
       <template v-else-if="detail">
         <view class="library-detail__header">
-          <view class="text-4.5 font-bold leading-6">
+          <view class="library-detail__title">
             {{ detail.title }}
           </view>
-          <view class="app-muted mt-1.5 text-2.5">
+          <view class="library-detail__meta">
             {{ metaLine }}
           </view>
-          <view v-if="tagLine" class="app-muted mt-1 text-2.5">
+          <view v-if="tagLine" class="library-detail__meta">
             {{ tagLine }}
           </view>
-          <view v-if="detail.summary" class="app-muted mt-2 text-3 leading-5.5">
-            {{ detail.summary }}
+          <view v-if="summaryText" class="library-detail__summary">
+            <text class="library-detail__summary-text">
+              {{ summaryPreview.text }}
+            </text>
+            <view v-if="summaryPreview.truncated" class="library-detail__summary-more app-pressable" @click="openSummary">
+              <text>查看全文</text>
+              <wd-icon name="right" size="22rpx" color="var(--app-action-primary)" />
+            </view>
           </view>
+        </view>
+
+        <view v-if="fileError" class="app-danger-text library-detail__error">
+          {{ fileError }}
         </view>
 
         <PdfPagesViewer
           v-if="isPdf && platform === 'h5'"
-          class="mt-3"
+          class="library-detail__viewer"
+          fill
           :active="inlineViewerActive"
           :resource-id="documentId"
           :user-id="auth.user?.id ?? null"
@@ -355,7 +400,7 @@ function formatDate(value: string | null) {
         />
         <view v-else class="library-detail__file-state">
           <template v-if="platform === 'h5' && !isPdf">
-            <wd-empty icon="no-result" tip="该格式暂不支持在线预览" />
+            <AppEmpty tip="该格式暂不支持在线预览" />
             <text class="app-muted mt-2 text-2.5 leading-4.5">
               可在右上角「更多」菜单中下载后查看
             </text>
@@ -373,11 +418,32 @@ function formatDate(value: string | null) {
             </wd-button>
           </template>
         </view>
-        <view v-if="fileError" class="app-danger-text mt-2 px-1 text-3">
-          {{ fileError }}
-        </view>
       </template>
     </view>
+
+    <wd-popup
+      v-model="summarySheetVisible"
+      position="bottom"
+      :z-index="2000"
+      custom-class="library-detail__sheet"
+      @close="summarySheetVisible = false"
+    >
+      <view class="library-summary-sheet">
+        <view class="library-summary-sheet__header">
+          <text class="library-summary-sheet__title">
+            资料摘要
+          </text>
+          <view class="library-summary-sheet__close app-pressable" aria-label="关闭" @click="summarySheetVisible = false">
+            <wd-icon name="close" size="32rpx" color="var(--app-text-tertiary)" />
+          </view>
+        </view>
+        <view class="library-summary-sheet__body">
+          <text class="library-summary-sheet__text">
+            {{ summaryText }}
+          </text>
+        </view>
+      </view>
+    </wd-popup>
 
     <wd-action-sheet
       v-model="moreVisible"
@@ -397,6 +463,13 @@ function formatDate(value: string | null) {
   background: var(--app-bg-canvas);
 }
 
+.library-detail.is-reader {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .library-detail__body {
   display: flex;
   flex: 1 1 auto;
@@ -406,6 +479,76 @@ function formatDate(value: string | null) {
   max-width: 960px;
   margin: 0 auto;
   padding: var(--app-space-3) var(--app-page-padding) calc(48rpx + env(safe-area-inset-bottom));
+}
+
+.library-detail.is-reader .library-detail__body {
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
+}
+
+.library-detail__header {
+  flex: none;
+}
+
+.library-detail__title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--app-text-primary);
+  font-size: 36rpx;
+  font-weight: 700;
+  line-height: 50rpx;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.library-detail__meta {
+  margin-top: 8rpx;
+  color: var(--app-text-tertiary);
+  font-size: 24rpx;
+  line-height: 36rpx;
+}
+
+.library-detail__summary {
+  margin-top: var(--app-space-3);
+  padding: 20rpx 24rpx;
+  border: 1px solid var(--app-border-default);
+  border-radius: var(--app-radius-md);
+  background: var(--app-bg-surface);
+}
+
+.library-detail__summary-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--app-text-secondary);
+  font-size: 26rpx;
+  line-height: 42rpx;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.library-detail__summary-more {
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
+  margin-top: 8rpx;
+  color: var(--app-action-primary);
+  font-size: 24rpx;
+  line-height: 36rpx;
+}
+
+.library-detail__error {
+  flex: none;
+  margin-top: var(--app-space-2);
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.library-detail__viewer {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: var(--app-space-3);
 }
 
 .library-detail__state {
@@ -438,5 +581,54 @@ function formatDate(value: string | null) {
   font-size: 26rpx;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+:deep(.library-detail__sheet) {
+  overflow: hidden;
+  border-radius: var(--app-radius-lg) var(--app-radius-lg) 0 0;
+  background: var(--app-bg-surface);
+}
+
+.library-summary-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 28rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
+}
+
+.library-summary-sheet__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--app-space-3);
+}
+
+.library-summary-sheet__title {
+  color: var(--app-text-primary);
+  font-size: 32rpx;
+  font-weight: 700;
+  line-height: 48rpx;
+}
+
+.library-summary-sheet__close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56rpx;
+  height: 56rpx;
+}
+
+.library-summary-sheet__body {
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+.library-summary-sheet__text {
+  display: block;
+  color: var(--app-text-secondary);
+  font-size: 28rpx;
+  line-height: 48rpx;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

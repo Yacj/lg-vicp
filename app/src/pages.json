@@ -245,12 +245,32 @@
       }
     },
     {
+      "path": "pages/legal/index",
+      "type": "page",
+      "name": "legal",
+      "layout": "default",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "协议与政策"
+      }
+    },
+    {
       "path": "pages/library-detail/index",
       "type": "page",
       "name": "library-detail",
       "layout": "default",
       "style": {
         "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/identity-bind/index",
+      "type": "page",
+      "name": "identity-bind",
+      "layout": "default",
+      "style": {
+        "navigationStyle": "custom",
+        "navigationBarTitleText": "身份绑定"
       }
     }
   ],

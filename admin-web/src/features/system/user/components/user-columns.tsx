@@ -10,6 +10,7 @@ import {
   userStatusLabels,
 } from '@/lib/system-user'
 import { cn } from '@/lib/utils'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -50,10 +51,23 @@ export function createUserColumns(
     {
       accessorKey: 'displayName',
       cell: ({ row }) => (
-        <div className='min-w-0'>
-          <div className='truncate font-medium'>{row.original.displayName}</div>
-          <div className='truncate text-xs text-muted-foreground'>
-            {row.original.loginIdentifier ?? '—'}
+        <div className='flex min-w-0 items-center gap-2.5'>
+          <Avatar className='size-8 shrink-0'>
+            {row.original.avatarUrl ? (
+              <AvatarImage
+                src={row.original.avatarUrl}
+                alt={row.original.displayName}
+              />
+            ) : null}
+            <AvatarFallback className='bg-muted text-xs font-medium text-muted-foreground'>
+              {row.original.displayName.slice(0, 1) || '·'}
+            </AvatarFallback>
+          </Avatar>
+          <div className='min-w-0'>
+            <div className='truncate font-medium'>{row.original.displayName}</div>
+            <div className='truncate text-xs text-muted-foreground'>
+              {row.original.loginIdentifier ?? '—'}
+            </div>
           </div>
         </div>
       ),

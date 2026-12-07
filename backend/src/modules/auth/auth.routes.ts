@@ -31,6 +31,7 @@ import { createSmsProvider } from "./sms.service.js";
 import { loginWithWechatPhone } from "./wechat-phone-login.service.js";
 import { createWechatMiniProgramService } from "./wechat.service.js";
 import { getMenuTree, getPermissionCodes, getRoleCodes, getRoleScopes } from "../menus/menu.service.js";
+import { signClientAvatarUrl } from "../client-profile/client-profile.service.js";
 import { normalizeLoginIdentifier, normalizePhone } from "../../shared/login-identifier.js";
 
 const loginBodySchema = z.object({
@@ -63,11 +64,8 @@ export const clientRegisterBodySchema = z.object({
   phone: z.string().trim().regex(/^\+?[0-9]{6,20}$/, "手机号格式不正确"),
   password: z.string().min(5, "密码至少需要 5 个字符").max(128, "密码不能超过 128 个字符"),
   businessIdentity: z.enum(["GENERAL", "DESIGNER"]).optional(),
+  /** 单位名称选填；设计师身份不再强制填写。 */
   companyName: z.string().trim().max(160, "单位名称不能超过 160 个字符").optional()
-}).superRefine((value, context) => {
-  if (value.businessIdentity === "DESIGNER" && !value.companyName) {
-    context.addIssue({ code: "custom", path: ["companyName"], message: "设计师必须填写单位名称" });
-  }
 });
 const clientWechatLoginBodySchema = z.object({
   clientType: clientTypeSchema,
@@ -448,6 +446,7 @@ export async function authRoutes(app: FastifyInstance) {
       isFirstLogin: outcome.isFirstLogin,
       phoneMerged: outcome.phoneMerged,
       wechatBound: outcome.wechatBound,
+      wechatRebound: outcome.wechatRebound,
       phoneMismatch: outcome.phoneMismatch
     }, "微信手机号登录成功");
     const issued = await issueLogin(
@@ -462,6 +461,7 @@ export async function authRoutes(app: FastifyInstance) {
         isFirstLogin: outcome.isFirstLogin,
         phoneMerged: outcome.phoneMerged,
         wechatBound: outcome.wechatBound,
+        wechatRebound: outcome.wechatRebound,
         phoneMismatch: outcome.phoneMismatch
       }
     );
@@ -644,13 +644,15 @@ export async function authRoutes(app: FastifyInstance) {
       channelType: users.channelType,
       status: users.status,
       businessIdentity: users.businessIdentity,
-      companyName: users.companyName
+      companyName: users.companyName,
+      avatarFileId: users.avatarFileId
     }).from(users).where(eq(users.id, current.id)).limit(1);
     if (!user) throw new UnauthorizedError("用户不存在或已被禁用");
     const appAccess = serializeAppAccess(await listAppAccessForUser(app.db, current.id));
     return ok(request, {
       user: {
         ...user,
+        avatarUrl: await signClientAvatarUrl(app, user.avatarFileId),
         role: current.role,
         channelType: current.channelType,
         clientType: current.clientType,
@@ -672,9 +674,20 @@ export async function authRoutes(app: FastifyInstance) {
   }, async (request) => {
     const current = getCurrentUser(request);
     const [row] = await app.db.select({
+      displayName: users.displayName,
       businessIdentity: users.businessIdentity,
-      companyName: users.companyName
+      companyName: users.companyName,
+      avatarFileId: users.avatarFileId
     }).from(users).where(eq(users.id, current.id)).limit(1);
-    return ok(request, { user: { ...current, businessIdentity: row?.businessIdentity ?? null, companyName: row?.companyName ?? null } });
+    return ok(request, {
+      user: {
+        ...current,
+        displayName: row?.displayName,
+        businessIdentity: row?.businessIdentity ?? null,
+        companyName: row?.companyName ?? null,
+        avatarFileId: row?.avatarFileId ?? null,
+        avatarUrl: await signClientAvatarUrl(app, row?.avatarFileId)
+      }
+    });
   });
 }

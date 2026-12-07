@@ -108,6 +108,10 @@ import {
   streamVersionTestQa
 } from "./knowledge-workflow.service.js";
 import { KNOWLEDGE_USER_STATUSES } from "./knowledge-user-status.js";
+import {
+  applyPageTitleFills,
+  listPagesMissingTitle
+} from "./knowledge-page-title-fill.service.js";
 
 /** 路由层将 FastifyInstance 收窄为 ingest 服务所需依赖 */
 function ingestDeps(app: FastifyInstance): IngestDeps {
@@ -1521,6 +1525,35 @@ export async function knowledgeRoutes(app: FastifyInstance) {
   }, async (request) => {
     const actor = requirePermission(request, KNOWLEDGE_PERMISSIONS.DOC_UPDATE);
     return ok(request, await reorderManualPages(app, request, actor, request.params.versionId, request.body.pageNumbers));
+  });
+
+  route.get("/pages/missing-title", {
+    preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.B_ADMIN)],
+    schema: {
+      tags: ["B端 / 平台 / 知识库"],
+      summary: "列出有确认数据但缺页标题的发布页，并给出候选标题"
+    }
+  }, async (request) => {
+    requirePermission(request, KNOWLEDGE_PERMISSIONS.DOC_LIST);
+    return ok(request, await listPagesMissingTitle(app));
+  });
+
+  route.post("/pages/fill-titles", {
+    preHandler: [app.authenticate, requireClient(AUTH_CLIENTS.B_ADMIN)],
+    schema: {
+      tags: ["B端 / 平台 / 知识库"],
+      summary: "批量写回页面标题（只改展示标题，不动热工数据），并回填历史消息里的参考页标题",
+      body: z.object({
+        items: z.array(z.object({
+          pageId: z.uuid("页面 ID 格式不正确"),
+          title: z.string().trim().min(1, "标题不能为空").max(255, "标题不能超过 255 个字符"),
+          systemName: z.string().trim().max(160).nullable().optional()
+        })).min(1).max(200)
+      })
+    }
+  }, async (request) => {
+    const actor = requirePermission(request, KNOWLEDGE_PERMISSIONS.DOC_UPDATE);
+    return ok(request, await applyPageTitleFills(app, request, actor, request.body.items));
   });
 
   route.get("/versions/:versionId/pages/:physicalPageNumber/reference-rows", {

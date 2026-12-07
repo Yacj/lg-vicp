@@ -20,11 +20,9 @@ export type WechatPhoneAccount = {
 };
 
 export type WechatPhoneIdentityDecision =
-  | { action: "LOGIN"; account: WechatPhoneAccount; phoneMismatch: boolean; bindPhone: boolean }
-  | { action: "BIND_WECHAT"; account: WechatPhoneAccount }
+  | { action: "LOGIN"; account: WechatPhoneAccount; bindPhone: boolean }
   | { action: "REGISTER" }
-  | { action: "USER_DISABLED"; account: WechatPhoneAccount }
-  | { action: "PHONE_IDENTITY_CONFLICT" };
+  | { action: "USER_DISABLED"; account: WechatPhoneAccount };
 
 export type WechatPhoneLoginOutcome = {
   account: WechatPhoneAccount;
@@ -32,33 +30,31 @@ export type WechatPhoneLoginOutcome = {
   passwordSet: boolean;
   phoneMerged: boolean;
   wechatBound: boolean;
+  /** 此次登录把微信记录从另一个账号迁移过来（同一微信换了手机号登录） */
+  wechatRebound: boolean;
   phoneMismatch: boolean;
 };
 
 const MAX_UNIQUE_RETRIES = 3;
 
-/** 小程序身份沿用现有 WECHAT_OPENID；identifier=openid，unionid 写入 metadata。 */
+/**
+ * 微信手机号快捷登录的身份判定：**手机号是账号主体**。
+ *
+ * 微信只负责证明「这个号码确实属于当前用户」，openid 不再决定登录哪个账号：
+ * - 号码已注册账号 → 登录该账号（openid 记录随后迁到该账号）；
+ * - 号码没注册 → 新建账号（即使同一个微信此前登录过别的号码）；
+ * - 号码账号被禁用 → 拒绝。
+ *
+ * 这样同一个微信先登 A 号、退出再登 B 号，得到的就是两个独立账号。
+ */
 export function resolveWechatPhoneIdentity(input: {
-  wechatUser: WechatPhoneAccount | null;
   phoneUser: WechatPhoneAccount | null;
   phone: string;
 }): WechatPhoneIdentityDecision {
-  const { wechatUser, phoneUser, phone } = input;
-  if (wechatUser) {
-    if (wechatUser.status !== "ACTIVE") return { action: "USER_DISABLED", account: wechatUser };
-    if (phoneUser && phoneUser.userId !== wechatUser.userId) return { action: "PHONE_IDENTITY_CONFLICT" };
-    return {
-      action: "LOGIN",
-      account: wechatUser,
-      phoneMismatch: Boolean(wechatUser.phone && wechatUser.phone !== phone),
-      bindPhone: !wechatUser.phone
-    };
-  }
-  if (phoneUser) {
-    if (phoneUser.status !== "ACTIVE") return { action: "USER_DISABLED", account: phoneUser };
-    return { action: "BIND_WECHAT", account: phoneUser };
-  }
-  return { action: "REGISTER" };
+  const { phoneUser } = input;
+  if (!phoneUser) return { action: "REGISTER" };
+  if (phoneUser.status !== "ACTIVE") return { action: "USER_DISABLED", account: phoneUser };
+  return { action: "LOGIN", account: phoneUser, bindPhone: !phoneUser.phone };
 }
 
 export async function loginWithWechatPhone(db: Pick<Database, "transaction">, input: {
@@ -90,50 +86,38 @@ async function applyWechatPhoneLogin(tx: DbExecutor, input: {
   unionid?: string;
   phone: string;
 }): Promise<WechatPhoneLoginOutcome> {
-  const wechatUser = await findAccountByIdentity(tx, WECHAT_MINI_IDENTITY_TYPE, input.openid);
+  // 只按手机号找账号：openid 不参与「登录谁」的判定。
   const phoneUser = await findAccountByPhone(tx, input.phone);
-  const decision = resolveWechatPhoneIdentity({ wechatUser, phoneUser, phone: input.phone });
+  const decision = resolveWechatPhoneIdentity({ phoneUser, phone: input.phone });
 
   if (decision.action === "USER_DISABLED") throw new AuthError("USER_DISABLED");
-  if (decision.action === "PHONE_IDENTITY_CONFLICT") throw new AuthError("PHONE_IDENTITY_CONFLICT");
 
   if (decision.action === "LOGIN") {
     if (decision.bindPhone) {
       await ensurePhoneIdentity(tx, decision.account.userId, input.phone);
     }
-    await ensureWechatIdentity(tx, decision.account.userId, input.openid, input.unionid);
+    // 微信记录跟着本次手机号账号走；若此前绑在别的账号上则迁移过来。
+    const wechatRebound = await bindWechatIdentityToUser(tx, decision.account.userId, input.openid, input.unionid);
     const account = await loadAccountById(tx, decision.account.userId);
     return {
       account,
       isFirstLogin: false,
       passwordSet: Boolean(account.passwordHash),
-      phoneMerged: false,
-      wechatBound: false,
-      phoneMismatch: decision.phoneMismatch
-    };
-  }
-
-  if (decision.action === "BIND_WECHAT") {
-    await ensureWechatIdentity(tx, decision.account.userId, input.openid, input.unionid);
-    await ensurePhoneIdentity(tx, decision.account.userId, input.phone);
-    const account = await loadAccountById(tx, decision.account.userId);
-    return {
-      account,
-      isFirstLogin: false,
-      passwordSet: Boolean(account.passwordHash),
-      phoneMerged: true,
+      phoneMerged: decision.bindPhone,
       wechatBound: true,
+      wechatRebound,
       phoneMismatch: false
     };
   }
 
-  const account = await createWechatPhoneUser(tx, input);
+  const created = await createWechatPhoneUser(tx, input);
   return {
-    account,
+    account: created.account,
     isFirstLogin: true,
     passwordSet: false,
     phoneMerged: false,
     wechatBound: true,
+    wechatRebound: created.wechatRebound,
     phoneMismatch: false
   };
 }
@@ -142,7 +126,7 @@ async function createWechatPhoneUser(tx: DbExecutor, input: {
   openid: string;
   unionid?: string;
   phone: string;
-}): Promise<WechatPhoneAccount> {
+}): Promise<{ account: WechatPhoneAccount; wechatRebound: boolean }> {
   const [user] = await tx.insert(users).values({
     phone: input.phone,
     displayName: `用户${input.phone.slice(-4)}`,
@@ -168,19 +152,18 @@ async function createWechatPhoneUser(tx: DbExecutor, input: {
     passwordHash: null,
     verifiedAt: new Date()
   });
-  await tx.insert(userIdentities).values({
-    userId: user.userId,
-    type: WECHAT_MINI_IDENTITY_TYPE,
-    identifier: input.openid,
-    passwordHash: null,
-    metadata: input.unionid ? { unionid: input.unionid } : null,
-    verifiedAt: new Date()
-  });
+  // 微信此前可能绑在别的账号（同一微信换号登录），这里直接迁移，不再拒绝。
+  const wechatRebound = await bindWechatIdentityToUser(tx, user.userId, input.openid, input.unionid);
   await ensureClientAppAccess(tx, user.userId);
-  return { ...user, passwordHash: null };
+  return { account: { ...user, passwordHash: null }, wechatRebound };
 }
 
-async function ensureWechatIdentity(tx: DbExecutor, userId: string, openid: string, unionid?: string) {
+/**
+ * 把 openid 记录挂到本次手机号账号：
+ * 已存在且属于别的账号时**迁移该行**（`user_id` 改写），不新增行、不触发唯一索引冲突；
+ * 返回是否发生了跨账号迁移，供登录日志追踪「微信换号登录」。
+ */
+async function bindWechatIdentityToUser(tx: DbExecutor, userId: string, openid: string, unionid?: string): Promise<boolean> {
   const [existing] = await tx.select({
     id: userIdentities.id,
     userId: userIdentities.userId,
@@ -191,14 +174,16 @@ async function ensureWechatIdentity(tx: DbExecutor, userId: string, openid: stri
     isNull(userIdentities.deletedAt)
   )).limit(1);
   if (existing) {
-    if (existing.userId !== userId) throw new AuthError("WECHAT_IDENTITY_CONFLICT");
-    if (unionid && existing.metadata?.unionid !== unionid) {
+    const movedFromOtherUser = existing.userId !== userId;
+    const unionidChanged = Boolean(unionid && existing.metadata?.unionid !== unionid);
+    if (movedFromOtherUser || unionidChanged) {
       await tx.update(userIdentities).set({
-        metadata: { ...existing.metadata, unionid },
+        userId,
+        metadata: unionid ? { ...existing.metadata, unionid } : existing.metadata,
         updatedAt: new Date()
       }).where(eq(userIdentities.id, existing.id));
     }
-    return;
+    return movedFromOtherUser;
   }
   await tx.insert(userIdentities).values({
     userId,
@@ -208,6 +193,7 @@ async function ensureWechatIdentity(tx: DbExecutor, userId: string, openid: stri
     metadata: unionid ? { unionid } : null,
     verifiedAt: new Date()
   });
+  return false;
 }
 
 async function ensurePhoneIdentity(tx: DbExecutor, userId: string, phone: string) {

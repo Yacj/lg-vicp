@@ -165,7 +165,7 @@ export function compactCandidateResult(row: CandidateResult & { compliant?: bool
     constraintMatch: row.constraintMatch,
     structureType: row.structureType, regionCode: row.regionCode, standardLimitId: row.standardLimitId, sourceVersionId: row.sourceVersionId,
     specClass: row.productSpec.specClass ?? undefined,
-    thicknessMm: row.result.thicknessMm,
+    thicknessMm: row.result.thicknessMm, sourceThicknessMm: row.result.sourceThicknessMm ?? null,
     kValue: row.result.kValue,
     systemName: row.system.name ?? undefined,
     atlasPage: row.scheme.atlasPage,

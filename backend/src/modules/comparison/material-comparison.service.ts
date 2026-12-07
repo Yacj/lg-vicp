@@ -16,8 +16,13 @@
  */
 
 export type TraditionalMaterialInput = {
-  /** 同标准下相对 VICP 的厚度比值（如「7~5 倍」），来自客户对比表 */
+  /** 同标准下相对 VICP 的厚度比值（如「7×H05」），来自客户对比表 */
   thicknessRatioVsVicp?: string;
+  /** 厚度代号 H2…H6 */
+  thicknessCode?: string | null;
+  /** 相对 VICP H05 / H08 两档的厚度倍数（Sheet1 口径） */
+  ratioH05?: { min: number; max: number };
+  ratioH08?: { min: number; max: number };
   id: string;
   name: string;
   /** 型号级别（如 EPS 033 级、岩棉 150kg/m³），来自产品管理 specClass */
@@ -33,7 +38,10 @@ export type TraditionalMaterialInput = {
 
 export type ThicknessAtTarget = {
   targetK: number;
+  /** 区间下限（单值时等于 thicknessMaxMm 或为 undefined） */
   thicknessMm: number | null;
+  /** 区间上限：热固复合这类倍数本身是区间的材料会有值 */
+  thicknessMaxMm?: number | null;
   /** 达不到该目标时的原因，前端据此显示"—"而不是 0 */
   reason: "OK" | "NO_LAMBDA" | "RESISTANCE_NOT_ENOUGH";
 };
@@ -42,8 +50,10 @@ export type MaterialComparisonRow = {
   materialId: string;
   name: string;
   level: string | null;
-  /** 同标准下相对 VICP 的厚度比值（如「7~5 倍」） */
+  /** 同标准下相对 VICP 的厚度比值（如「7×H05」） */
   thicknessRatioVsVicp: string | null;
+  /** 厚度代号 H2…H6 */
+  thicknessCode?: string | null;
   combustionGrade: string | null;
   thermalConductivity: number | null;
   correctionFactor: number | null;
@@ -93,31 +103,66 @@ export function fixedResistanceFromCandidate(input: {
 }
 
 /** 组装对比表的数据行：每种传统材料 × 每个目标 K。 */
+/**
+ * 按对比表的「厚度倍数」换算，而不是用 λ 反算。
+ *
+ * 客户手里的表写的是「同一节能标准下，岩棉板是 VICP 的 7 倍厚」（H05 档），
+ * 这个倍数已经把两侧的修正系数（VICP 1.25、其它 1.1）折进去了。
+ * 系统再自己用 λ 反算，会算出 128mm 这种和表里 105mm 对不上的数，客户第一眼就看出来。
+ */
+function thicknessByRatio(vicpThicknessMm: number | null | undefined, ratio: { min: number; max: number }): {
+  thicknessMm: number | null;
+  thicknessMaxMm?: number | null;
+  reason: ThicknessAtTarget["reason"];
+} {
+  if (vicpThicknessMm == null || !Number.isFinite(vicpThicknessMm) || vicpThicknessMm <= 0) {
+    return { thicknessMm: null, reason: "RESISTANCE_NOT_ENOUGH" };
+  }
+  const min = Math.ceil(vicpThicknessMm * ratio.min);
+  const max = Math.ceil(vicpThicknessMm * ratio.max);
+  return { thicknessMm: min, thicknessMaxMm: max > min ? max : null, reason: "OK" };
+}
+
 export function buildMaterialComparisonRows(input: {
   materials: TraditionalMaterialInput[];
   targetKs: number[];
   fixedResistance: number;
+  /** VICP 在每个目标 K 下的板厚（倍数的基数） */
+  vicpThicknessByTarget?: ReadonlyMap<number, number | null>;
+  /** 推荐档的 λ 落在 H08 档时改用 H08 的倍数表 */
+  vicpIsH08?: boolean;
 }): MaterialComparisonRow[] {
   const targets = [...new Set(input.targetKs.filter(k => Number.isFinite(k) && k > 0))].sort((a, b) => b - a);
-  return input.materials.map(material => ({
-    materialId: material.id,
-    name: material.name,
-    level: material.level,
-    combustionGrade: material.combustionGrade,
-    thicknessRatioVsVicp: material.thicknessRatioVsVicp ?? null,
-    thermalConductivity: material.thermalConductivity,
-    correctionFactor: material.correctionFactor,
-    thicknessOptionsMm: material.thicknessOptionsMm,
-    thicknessAtTargets: targets.map(targetK => ({
-      targetK,
-      ...requiredInsulationThickness({
-        targetK,
-        fixedResistance: input.fixedResistance,
-        lambda: material.thermalConductivity,
-        correctionFactor: material.correctionFactor
+  return input.materials.map(material => {
+    const ratio = (input.vicpIsH08 ? material.ratioH08 : material.ratioH05)
+      ?? material.ratioH05
+      ?? { min: 1, max: 1 };
+    return {
+      materialId: material.id,
+      name: material.name,
+      level: material.level,
+      combustionGrade: material.combustionGrade,
+      thicknessRatioVsVicp: material.thicknessRatioVsVicp ?? null,
+      thicknessCode: material.thicknessCode ?? null,
+      thermalConductivity: material.thermalConductivity,
+      correctionFactor: material.correctionFactor,
+      thicknessOptionsMm: material.thicknessOptionsMm,
+      thicknessAtTargets: targets.map(targetK => {
+        const vicpThickness = input.vicpThicknessByTarget?.get(targetK) ?? null;
+        if (vicpThickness != null) return { targetK, ...thicknessByRatio(vicpThickness, ratio) };
+        // 拿不到 VICP 板厚时退回 λ 反算，宁可给个近似值也别整列「—」
+        return {
+          targetK,
+          ...requiredInsulationThickness({
+            targetK,
+            fixedResistance: input.fixedResistance,
+            lambda: material.thermalConductivity,
+            correctionFactor: material.correctionFactor
+          })
+        };
       })
-    }))
-  }));
+    };
+  });
 }
 
 /**
@@ -165,6 +210,20 @@ export type MaterialComparisonPayload = {
   /** 固定热阻的口径：来自档位实测构造，还是表面换热阻+基层墙体 */
   fixedResistanceBasis?: FixedResistanceBasis | null;
   notes: string[];
+  /**
+   * 多套体系时每套各一份对比。
+   * 材料厚度要按各自的基准热阻算，不能把两套挤进同一列；
+   * 约定 vicp/materials 仍是第一套（老客户端照旧能看），variants 是全量。
+   */
+  variants?: MaterialComparisonVariant[];
+};
+
+export type MaterialComparisonVariant = {
+  vicp: NonNullable<MaterialComparisonPayload["vicp"]>;
+  fixedResistance: number;
+  fixedResistanceBasis?: FixedResistanceBasis | null;
+  materials: MaterialComparisonRow[];
+  notes: string[];
 };
 
 /** 导热系数取哪个值：只给上限（MAX）的按上限算，保守。 */
@@ -189,6 +248,9 @@ export async function loadTraditionalMaterials(_db: DbExecutor): Promise<Traditi
     thermalConductivity: material.thermalConductivity,
     correctionFactor: material.correctionFactor,
     thicknessRatioVsVicp: material.thicknessRatioVsVicp,
+    thicknessCode: material.thicknessCode,
+    ratioH05: material.ratioH05,
+    ratioH08: material.ratioH08,
     thicknessOptionsMm: []
   }));
 }
@@ -245,16 +307,12 @@ export function buildMaterialComparisonPayload(input: {
   const basisText = input.fixedResistanceBasis ? BASIS_NOTE[input.fixedResistanceBasis] : "固定热阻按推荐档位构造确定";
   const notes = [
     `仅对比保温层厚度：${basisText}，固定热阻 ${input.fixedResistance.toFixed(3)} (m²·K)/W。`,
-    "传统材料厚度为按同一目标 K 反算的等效厚度，向上取整到 1mm；实际工程尚需按产品标准与构造做法复核。"
+    "传统材料厚度按《VICP板与传统保温材料对比表》的厚度倍数换算（VICP 修正系数 1.25、其它材料 1.1 已折入倍数），向上取整到 1mm；实际工程尚需按产品标准与构造做法复核。"
   ];
-  return {
-    targetK: input.targetK,
-    fixedResistance: input.fixedResistance,
-    fixedResistanceBasis: input.fixedResistanceBasis ?? null,
-    targets,
-    // VICP 也要算各目标 K 的所需厚度：只给一个实测值的话，
-    // 更严的档位在表里全是「—」，客户没法判断同一套系统能压到多低。
-    vicp: input.vicp ? (() => {
+  // VICP 也要算各目标 K 的所需厚度：只给一个实测值的话，
+  // 更严的档位在表里全是「—」，客户没法判断同一套系统能压到多低。
+  // 传统材料的厚度直接以它为基数乘对比表里的倍数。
+  const vicpPayload = input.vicp ? (() => {
       /**
        * 用实测档位反推这套系统的等效导热系数，而不是直接套对比表的 ≤0.005。
        * 0.005 是单板理论值；实际系统含 6 层构造，直接套会让「K≤0.30 需 16mm」
@@ -271,21 +329,41 @@ export function buildMaterialComparisonPayload(input: {
       return {
         ...input.vicp,
         lambda: Number(lambda.toFixed(4)),
-        thicknessAtTargets: targets.map(targetK => ({
-          targetK,
-          ...requiredInsulationThickness({
+        thicknessAtTargets: targets.map(targetK => {
+          // 客户目标 K 这一档直接采用推荐档实测板厚：
+          // 反算出来 24mm、推荐档却是 25mm 的话，下面材料 24×7=168 会和表里的 25mm 对不上账
+          if (Math.abs(targetK - input.targetK) < 1e-9 && input.vicp!.kValue <= targetK + 1e-9) {
+            return { targetK, thicknessMm: input.vicp!.thicknessMm, reason: "OK" as const };
+          }
+          return {
             targetK,
-            fixedResistance: input.fixedResistance,
-            lambda,
-            correctionFactor: input.vicp?.correctionFactor ?? 1
-          })
-        }))
+            ...requiredInsulationThickness({
+              targetK,
+              fixedResistance: input.fixedResistance,
+              lambda,
+              correctionFactor: input.vicp?.correctionFactor ?? 1
+            })
+          };
+        })
       };
-    })() : null,
+    })() : null;
+  const vicpThicknessByTarget = new Map<number, number | null>(
+    (vicpPayload?.thicknessAtTargets ?? []).map(item => [item.targetK, item.thicknessMm])
+  );
+  // 实测 λ 落在 0.008 附近就按 H08 那一档倍数换算，否则按 H05
+  const vicpIsH08 = (vicpPayload?.lambda ?? 0) >= 0.0075;
+  return {
+    targetK: input.targetK,
+    fixedResistance: input.fixedResistance,
+    fixedResistanceBasis: input.fixedResistanceBasis ?? null,
+    targets,
+    vicp: vicpPayload,
     materials: buildMaterialComparisonRows({
       materials: input.materials,
       targetKs: targets,
-      fixedResistance: input.fixedResistance
+      fixedResistance: input.fixedResistance,
+      vicpThicknessByTarget,
+      vicpIsH08
     }),
     notes
   };

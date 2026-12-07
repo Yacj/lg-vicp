@@ -2,12 +2,12 @@ import { useQuery } from '@tanstack/react-query'
 import type { SystemDepartmentMember } from '@/types/system-user'
 import { fetchUserDetail } from '@/api/modules/users'
 import {
-  channelTypeLabels,
+  resolveAccountTypeLabel,
   resolveUserAccessTags,
   userGenderLabels,
-  userRoleLabels,
   userStatusLabels,
 } from '@/lib/system-user'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -76,9 +76,14 @@ export function UserDetailSheet({
       <SheetContent className='flex w-full flex-col gap-0 p-0 sm:max-w-md'>
         <SheetHeader className='border-b px-6 py-5 pe-12'>
           <div className='flex items-center gap-3'>
-            <span className='grid size-11 shrink-0 place-items-center rounded-full bg-primary/10 text-base font-semibold text-primary'>
-              {initial}
-            </span>
+            <Avatar className='size-11'>
+              {profile?.avatarUrl ? (
+                <AvatarImage src={profile.avatarUrl} alt={profile.displayName} />
+              ) : null}
+              <AvatarFallback className='bg-primary/10 text-base font-semibold text-primary'>
+                {initial}
+              </AvatarFallback>
+            </Avatar>
             <div className='min-w-0 flex-1'>
               <SheetTitle className='truncate text-base'>
                 {profile?.displayName ?? '用户详情'}
@@ -137,15 +142,7 @@ export function UserDetailSheet({
                 />
                 <InfoItem
                   label='账号类型'
-                  value={
-                    profile
-                      ? `${userRoleLabels[profile.role]}${
-                          profile.channelType
-                            ? ` · ${channelTypeLabels[profile.channelType]}`
-                            : ''
-                        }`
-                      : ''
-                  }
+                  value={profile ? resolveAccountTypeLabel(profile.role, profile.channelType) : ''}
                 />
               </dl>
             </Section>

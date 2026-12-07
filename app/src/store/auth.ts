@@ -70,6 +70,14 @@ export const useAuthStore = defineStore('auth', {
       this.capabilities = info.capabilities
     },
 
+    /** 局部更新当前用户资料（昵称、头像、业务身份），保持其余会话字段不变。 */
+    patchUser(patch: Partial<AuthUser>) {
+      if (!this.user) {
+        return
+      }
+      this.user = { ...this.user, ...patch }
+    },
+
     clearSession() {
       this.$reset()
     },

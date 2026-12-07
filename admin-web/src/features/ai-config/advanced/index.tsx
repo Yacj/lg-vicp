@@ -6,7 +6,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { resolveErrorMessage } from '@/features/ai-config/lib/format'
 import { aiReasoningLevelLabel } from '@/features/ai-config/lib/labels'
 import { useLooseNavigate } from '@/features/ai-config/lib/navigation'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -86,21 +86,6 @@ export function AiConfigAdvancedPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='高级设置'
-        actions={
-          canUseDebug ? (
-            <Button
-              variant='outline'
-              onClick={() => void navigate({ to: '/ai-ops/debug' })}
-            >
-              去调试台
-              <ArrowRight />
-            </Button>
-          ) : null
-        }
-      />
-
       <PageCard className='grid gap-4 p-4'>
         <div className='flex items-center gap-2'>
           <Cpu className='size-4 text-muted-foreground' />
@@ -155,7 +140,18 @@ export function AiConfigAdvancedPage() {
         ) : null}
       </PageCard>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        {canUseDebug ? (
+          <PageToolbar>
+            <Button
+              variant='outline'
+              onClick={() => void navigate({ to: '/ai-ops/debug' })}
+            >
+              去调试台
+              <ArrowRight />
+            </Button>
+          </PageToolbar>
+        ) : null}
         <div className='border-b border-split px-4 py-3'>
           <h2 className='text-sm font-semibold text-foreground'>运行限制</h2>
           <p className='text-xs text-muted-foreground'>
@@ -186,7 +182,7 @@ export function AiConfigAdvancedPage() {
         </Table>
       </PageCard>
 
-      <PageCard className='overflow-hidden p-0'>
+      <PageCard className='flex flex-col gap-4 p-4'>
         <div className='border-b border-split px-4 py-3'>
           <h2 className='text-sm font-semibold text-foreground'>专业工具</h2>
           <p className='text-xs text-muted-foreground'>

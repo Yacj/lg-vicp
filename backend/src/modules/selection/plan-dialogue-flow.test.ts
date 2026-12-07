@@ -51,12 +51,14 @@ describe("对话流程能否走通", () => {
     const progress = computeTaskProgress({ regionResolution: null, buildingType: null, parts: [], confirmed: false, comparisonDecided: false });
     expect(progress.currentStep).toBe(1);
     expect(progress.canEnterStep4).toBe(false);
-    expect(progress.nextAsk).toMatchObject({ kind: "cityType", choice: false, text: "要更好地为你推荐，还需要知道项目在哪个城市，以及是民用（居住）还是公共建筑。直接告诉我就行。" });
+    // 追问后面还跟了一段「也可以一次说完…」的示例，这里只断言主干，避免文案微调就红灯
+    expect(progress.nextAsk).toMatchObject({ kind: "cityType", choice: false });
+    expect(String(progress.nextAsk?.text)).toContain("麻烦说明项目在哪个城市、是居住（民用住宅）还是公共建筑");
   });
 
   it("杭州已经确定后，只补建筑类型；办公楼记为公共建筑", () => {
     const progress = computeTaskProgress({ regionResolution: "RESOLVED", buildingType: null, parts: [], confirmed: false });
-    expect(progress.nextAsk?.text).toBe("您好，这个是自己住的民用住宅，还是公共建筑？跟我说一下就行。");
+    expect(String(progress.nextAsk?.text)).toContain("这个项目是居住（民用住宅），还是公共建筑？");
     expect(resolveBuildingType("办公楼")).toMatchObject({ status: "RESOLVED", value: "PUBLIC" });
     expect(resolveBuildingType("民用建筑")).toMatchObject({ status: "NEEDS_FOLLOW_UP", reason: "PARENT_CATEGORY" });
   });
@@ -90,8 +92,8 @@ describe("对话流程能否走通", () => {
   });
 
   it("先问传热阻，确认后再问当量或分层，选定后不再问数字", () => {
-    expect(resistanceDialogueTurn("0.30", ["您好，麻烦您提供一下墙体的传热系数。"]))
-      .toBe("您说的这个0.30，是不是传热系数？");
+    // 0.30 这种小数基本就是传热系数，不再反问一遍（反问会让客户多答一轮）
+    expect(resistanceDialogueTurn("0.30", ["您好，麻烦您提供一下墙体的传热系数。"])).toBeNull();
     expect(resistanceDialogueTurn("是", ["您说的这个0.30，是不是传热系数？"]))
       .toBe("好的，传热系数记下了。接下来按当量计算，还是分层计算？");
     expect(resistanceDialogueTurn("当量", ["好，传热阻记下了。接下来按当量计算，还是分层计算？"]))
@@ -127,6 +129,7 @@ describe("对话流程能否走通", () => {
       row({ id: "higher", thicknessMm: 25, kValue: 0.24, priority: 4, product: "p2" })
     ], { targetK: 0.3, comparator: "LTE" });
     expect(kept.map(item => item.candidateId)).toEqual(["higher", "thin"]);
-    expect(layeredFallbackNote).toContain("已改用当量计算");
+    // 该体系没有分层数据时的说明：只说「没有」，不再声称「已改用当量」（会混口径）
+    expect(layeredFallbackNote).toContain("没有分层厚度数据");
   });
 });

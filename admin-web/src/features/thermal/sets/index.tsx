@@ -21,7 +21,7 @@ import {
   DataTableSkeleton,
   DataTableState,
 } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -255,14 +255,11 @@ export default function ThermalReferenceSetsPage() {
 
   return (
     <Page>
-      <PageHeader title='图集档位'>
-        <p className='text-muted-foreground text-sm'>
+      <PageCard>
+        <p className='mb-3 text-sm text-muted-foreground'>
           一张选用表 = 一个参考集，档位 = 构造编号 × 厚度。同一系统的当量与分层<b>各占一行</b>，互不覆盖；
           集上的「计算方式 / 优先推荐」是文档级配置，行级为空时按此处继承。
         </p>
-      </PageHeader>
-
-      <PageCard>
         <div className='mb-3 flex flex-wrap items-center gap-2'>
           <Input
             className='w-56'

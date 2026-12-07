@@ -95,13 +95,18 @@ describe("plan 文档数据口径", () => {
       if (!name || equivalent !== "当量计算") return;
       if (layered === "/" || layered === "") equivalentOnly.push(name);
     });
+    /**
+     * 2026-11-30 修正：汇总表把加气的分层页次（94/95/96）错填到了预制夹心行。
+     * 现在已改回——加气有分层（94~96），预制夹心没有（只有 59/60/61 当量页）。
+     */
     expect(equivalentOnly).toEqual(expect.arrayContaining([
       "Ⅰ型VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统",
       "Ⅰ型超低能耗建筑用VICP薄抹灰外保温系统",
       "Ⅰ型VICP预制混凝土保温外墙板",
-      "Ⅰ型VICP复合加气混凝土板墙体系统",
+      "Ⅰ型VICP预制混凝土夹心外墙板",
       "VICP金属面夹心板系统"
     ]));
     expect(equivalentOnly).not.toContain("Ⅰ型VICP薄抹灰外保温系统");
+    expect(equivalentOnly).not.toContain("Ⅰ型VICP复合加气混凝土板墙体系统");
   });
 });

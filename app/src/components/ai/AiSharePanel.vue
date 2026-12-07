@@ -19,6 +19,12 @@ const { loading: showLoading, close: hideLoading } = useGlobalLoading()
 const title = ref('')
 const creating = ref(false)
 const share = ref<CreateShareResult | null>(null)
+/** 小程序里没有「生成链接」这一步，打开面板就先把分享准备好，按钮直接是「分享给微信好友」 */
+const isMiniProgram = ref(false)
+const prepareFailed = ref(false)
+// #ifdef MP-WEIXIN
+isMiniProgram.value = true
+// #endif
 
 const visible = computed({
   get: () => props.modelValue,
@@ -28,13 +34,49 @@ const visible = computed({
 watch(
   () => props.modelValue,
   (value) => {
-    if (value) {
-      title.value = props.defaultTitle
-      share.value = null
-      creating.value = false
-    }
+    if (!value)
+      return
+    title.value = props.defaultTitle
+    share.value = null
+    creating.value = false
+    prepareFailed.value = false
+    // 小程序：面板一打开就准备分享，客户看到的只有一个分享按钮
+    if (isMiniProgram.value)
+      void prepareWechatShare()
   },
 )
+
+/** 小程序预创建分享：拿到 token 后 open-type=share 才能带出可打开的卡片 */
+async function prepareWechatShare() {
+  if (!props.messageIds.length || creating.value)
+    return
+  prepareFailed.value = false
+  creating.value = true
+  showLoading('正在准备分享')
+  try {
+    await createShare((props.defaultTitle || '对话分享').trim())
+  }
+  catch {
+    prepareFailed.value = true
+  }
+  finally {
+    creating.value = false
+    hideLoading()
+  }
+}
+
+/** 创建分享记录，返回成功后填充 share；失败抛给调用方决定怎么提示 */
+async function createShare(content: string) {
+  const response = await shareApi
+    .create({
+      targetType: 'AI_MESSAGES',
+      messageIds: props.messageIds,
+      title: content,
+    })
+    .send() as ApiEnvelope<CreateShareResult>
+  share.value = response.data
+  emit('success', response.data)
+}
 
 async function create() {
   const content = title.value.trim()
@@ -49,15 +91,7 @@ async function create() {
   creating.value = true
   showLoading('正在生成分享链接')
   try {
-    const response = await shareApi
-      .create({
-        targetType: 'AI_MESSAGES',
-        messageIds: props.messageIds,
-        title: content,
-      })
-      .send() as ApiEnvelope<CreateShareResult>
-    share.value = response.data
-    emit('success', response.data)
+    await createShare(content)
     hideLoading()
     // #ifdef H5
     copyLink()
@@ -109,6 +143,28 @@ function close() {
         </view>
       </view>
 
+      <!-- #ifdef MP-WEIXIN -->
+      <!-- 小程序不需要「生成分享链接」这一步：打开面板即准备分享，只留一个转发按钮 -->
+      <view v-if="share" class="ai-share-panel__card">
+        <text class="ai-share-panel__card-title">
+          {{ share.share.title }}
+        </text>
+        <text class="ai-share-panel__card-meta">
+          {{ share.message }}
+        </text>
+      </view>
+      <text v-else class="ai-share-panel__hint">
+        {{ prepareFailed ? '分享准备失败，可以点下面重试' : '正在准备分享…' }}
+      </text>
+      <button v-if="prepareFailed" class="ai-share-panel__primary" @click="prepareWechatShare">
+        重试
+      </button>
+      <button v-else class="ai-share-panel__primary" open-type="share" :disabled="!share">
+        分享给微信好友
+      </button>
+      <!-- #endif -->
+
+      <!-- #ifndef MP-WEIXIN -->
       <template v-if="!share">
         <view class="ai-share-panel__field">
           <text class="ai-share-panel__label">
@@ -139,19 +195,11 @@ function close() {
             {{ share.message }}
           </text>
         </view>
-
-        <!-- #ifdef MP-WEIXIN -->
-        <button class="ai-share-panel__primary" open-type="share">
-          分享给微信好友
-        </button>
-        <!-- #endif -->
-
-        <!-- #ifdef H5 -->
         <button class="ai-share-panel__primary" @click="copyLink">
           复制链接
         </button>
-        <!-- #endif -->
       </template>
+      <!-- #endif -->
     </view>
   </wd-popup>
 </template>

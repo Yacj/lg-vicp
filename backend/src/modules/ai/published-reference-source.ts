@@ -16,7 +16,15 @@ type SourceCandidate = { id: string; setId?: string; setVersion?: number; scheme
 
 /** 只能用于经过当前发布关系查询的正式行。冻结前仍须重新查询并逐项比对，不信任客户端此对象。 */
 export function publishedReferenceSource(candidate: SourceCandidate) {
-  if (candidate.sourcePageId || candidate.sourceDocumentId || !candidate.setId || !candidate.schemeId || !candidate.productSpecId
+  /**
+   * 不能因为「有 sourcePageId」就判成非发布行。
+   *
+   * 这条判断原本是为了排除「知识页候选」（它靠 optionId + sourceVersionId 定位），
+   * 但发布行带上页次同样是合法的溯源信息。卡掉之后 `emitReferencePages` 拿不到 pageId，
+   * 参考页卡片整块渲染不出来（2026-12-01 分层对话看不到推荐表的根因之一）。
+   * 知识页候选由 `referenceKind === "KNOWLEDGE_PAGE"` 区分，这里不必重复卡。
+   */
+  if (!candidate.setId || !candidate.schemeId || !candidate.productSpecId
     || !candidate.systemId || !candidate.evidenceSource?.trim() || !candidate.evidenceRef?.trim()
     || ![candidate.setVersion, candidate.schemeVersion, candidate.specVersion].every(value => value != null && Number.isInteger(value) && value > 0)) return undefined;
   const fields: (keyof SourceCandidate)[] = ["id", "setId", "setVersion", "schemeId", "schemeVersion", "productSpecId", "specVersion", "systemId", "catalogProductId",

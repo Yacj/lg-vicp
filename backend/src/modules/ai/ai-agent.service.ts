@@ -459,7 +459,18 @@ export async function runAgentLoop(options: {
     selectedUserSelection: initialState.selectedUserSelection ?? null,
     taskState: options.taskState ?? null,
     answerContract: options.answerContract ?? null,
-    domainDecision: options.domainDecision ?? decideDomainTurn(options.userMessage ?? "", options.taskState?.lastReferenceLookup),
+    /**
+     * 客户口头术语（AA 板 / AB 板）在判意图之前就展开成正式体系名，
+     * 否则模型看到「AA 板」会判成未知，后面再怎么映射也接不上。
+     */
+    /**
+     * 意图判断先展开客户术语（AA 板 → Y/G 型、AB 板 → CB 型），否则模型看到「AA 板」
+     * 会判成未知系统、反问「用哪种体系」，客户明明说了还得再说一遍。
+     * 实测 2026-11-30：「南京住宅外墙用AA板，K 0.35」返回的是「外墙这边想用哪种系统？」。
+     * 只影响意图判断，回显仍用原文。
+     */
+    domainDecision: options.domainDecision ?? decideDomainTurn(
+      options.userMessage ?? "", options.taskState?.lastReferenceLookup),
     candidateQueryRevision: options.candidateQueryRevision,
     reportAuthorization: options.reportAuthorization,
     productReadIds: options.productReadIds,

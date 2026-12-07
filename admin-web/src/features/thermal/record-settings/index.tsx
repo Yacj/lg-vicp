@@ -6,7 +6,7 @@ import {
   fetchThermalRows,
   fetchThermalSets,
 } from '@/api/modules/thermal'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard } from '@/components/layout/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -67,7 +67,6 @@ export default function ThermalRecordSettingsPage() {
 
   return (
     <Page>
-      <PageHeader title='知识库记录设置' description='在知识库热工记录上区分当量或分层，并填写优先推荐。从 0 起，数字越大越优先。当量和分层必须各占一行，不能互相覆盖。' />
       <PageCard>
         <div className='mb-4 flex flex-wrap items-end gap-3'>
           <Select items={(sets.data?.items ?? []).map((item) => ({ label: `${item.name} v${item.version}`, value: item.id }))} value={setId} onValueChange={(value) => { setSetId(value ?? ''); setSelected([]) }}>

@@ -2,7 +2,7 @@ import { resolveScopedThermalStandard } from "./thermal-standard-scope.service.j
 import { publishedSystemApplicationPart } from "./published-system-scope.js";
 import { rankByPreferences, validateCandidateAgainstQueryState, traceQueryState, type ConstraintCandidate, type ThermalQueryState } from "./thermal-query-state.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { and, count, desc, eq, inArray, isNull, or, lte, gte } from "drizzle-orm";
+import { sql, and, count, desc, eq, inArray, isNull, or, lte, gte } from "drizzle-orm";
 import {
   constructionSchemes,
   knowledgePages,
@@ -115,6 +115,8 @@ interface CandidateQueryInput extends ThermalLookupQuery, Omit<ThermalQueryState
   systemIds?: string[];
   schemeId?: string;
   schemeCode?: string;
+  /** 客户说的屋面形式（平屋面正置/坡屋面倒置…），按构造名里的中文匹配 */
+  schemeNameIncludes?: string;
   productSpecId?: string;
   catalogProductId?: string;
   substrateMaterial?: string;
@@ -395,6 +397,15 @@ export async function queryThermalCandidates(
   const scopedRows = usableRows.filter((row) =>
     (!input.schemeId || row.schemeId === input.schemeId)
     && (!input.schemeCode || row.schemeCode === input.schemeCode)
+    /**
+     * 屋面形式（平屋面/坡屋面 + 正置/倒置）按构造名收窄。
+     *
+     * 客户说的「平屋面（正置）」「坡屋面倒置」对应图集里四个不同构造（K 值不同），
+     * 但 `schemeNameIncludes` 以前只有类型声明、没有任何地方用它过滤，
+     * 于是无论客户说哪种形式都会落到 is_default 的「平屋面正置」上——
+     * 实测 Ⅱ型 15mm 平屋面 K=0.535、坡屋面 K=0.548，给错就是给错的数。
+     */
+    && (!input.schemeNameIncludes || String(row.schemeName ?? "").includes(input.schemeNameIncludes))
     && (!input.productSpecId || row.productSpecId === input.productSpecId)
     && (!input.catalogProductId || row.catalogProductId === input.catalogProductId));
   const outcome = matchThermalCandidates(scopedRows.map(row => toCandidateRow({ ...row,

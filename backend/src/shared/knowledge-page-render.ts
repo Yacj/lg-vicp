@@ -63,8 +63,24 @@ export function buildKnowledgePageRenderModel(pageId: string, data: PageRecognit
       const codeOnlyName = !system.constructionCode && system.systemName && constructionCode && canonical(system.systemName) === canonical(constructionCode);
       const options = system.options ?? [];
       const layers = system.layers ?? [];
-      const variableLayers = layers.filter(layer => layer.sourceRegion !== "DIAGRAM" && layer.thicknessMm == null && layer.rValue == null && layer.lambda != null && layer.alpha != null);
-      const variable = options.length > 1 && variableLayers.length === 1 ? variableLayers[0] : undefined;
+      /**
+       * 可变层（保温层）：逐档变化的那个材料层，前端靠它把 options 展开成档位行。
+       *
+       * 当量页里该层厚度是空的（thicknessMm == null），严格条件能命中。
+       * 分层页的同一层会带上一个具体厚度（如 15mm），严格条件就漏掉了——
+       * 结果前端认不出可变层，退化成「每层一行」的构造层表
+       * （实测 2026-12-01：当量显示档位表、分层显示层构造表，客户要求两者一致）。
+       *
+       * 所以分两步：先按严格条件（厚度为空）找；找不到再放宽到「有 λ/α、无 rValue」，
+       * 并且仍然要求候选唯一，避免把多个材料层误判成可变层。
+       * 当量页 strict 一定命中，不会走到放宽分支，行为不变。
+       */
+      const strictVariable = layers.filter(layer => layer.sourceRegion !== "DIAGRAM" && layer.thicknessMm == null && layer.rValue == null && layer.lambda != null && layer.alpha != null);
+      const looseVariable = layers.filter(layer => layer.sourceRegion !== "DIAGRAM" && layer.rValue == null && layer.lambda != null && layer.alpha != null);
+      const variableLayer = strictVariable.length === 1
+        ? strictVariable[0]
+        : (strictVariable.length === 0 && looseVariable.length === 1 ? looseVariable[0] : undefined);
+      const variable = options.length > 1 ? variableLayer : undefined;
       return {
         constructionId, constructionCode, systemName: codeOnlyName ? data.pageTitle : system.systemName,
         rawConstructionLabel: system.rawConstructionLabel, applicationPart: system.applicationPart, roofForm: system.roofForm,

@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import { useKeyboardVisibility } from '@/composables/useKeyboardVisibility'
+import { isWechatMiniProgram } from '@/services/platform'
 
 const router = useRouter()
 
@@ -7,12 +8,14 @@ const route = useRoute()
 
 const { activeTabbar, getTabbarItemValue, setTabbarItemActive, tabbarList } = useTabbar()
 const { isKeyboardVisible, viewportHeight } = useKeyboardVisibility()
+const tabbarOffset = 'calc(var(--wot-tabbar-height, 50px) + env(safe-area-inset-bottom))'
+const keepTabbarOffset = isWechatMiniProgram()
+
+const showTabbar = computed(() => keepTabbarOffset || !isKeyboardVisible.value)
 
 const layoutStyle = computed(() => ({
   '--app-viewport-height': viewportHeight.value ? `${viewportHeight.value}px` : '100vh',
-  '--app-current-tabbar-offset': isKeyboardVisible.value
-    ? '0px'
-    : 'calc(var(--wot-tabbar-height, 50px) + env(safe-area-inset-bottom))',
+  '--app-current-tabbar-offset': showTabbar.value ? tabbarOffset : '0px',
 }))
 
 function handleTabbarChange({ value }: { value: string }) {
@@ -55,9 +58,9 @@ export default {
 <template>
   <view class="tabbar-layout" :class="{ 'tabbar-layout--surface': route.name === 'assistant' }" :style="layoutStyle">
     <slot />
-    <wd-gap v-if="!isKeyboardVisible" safe-area-bottom height="var(--wot-tabbar-height, 50px)" />
+    <wd-gap v-if="showTabbar" safe-area-bottom height="var(--wot-tabbar-height, 50px)" />
     <wd-tabbar
-      v-show="!isKeyboardVisible"
+      v-show="showTabbar"
       :model-value="activeTabbar.name"
       active-color="var(--app-action-primary)"
       inactive-color="var(--app-text-tertiary)"

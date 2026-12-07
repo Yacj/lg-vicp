@@ -17,7 +17,7 @@ import {
   DataTableSkeleton,
   DataTableState,
 } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -148,19 +148,15 @@ export function SystemPostPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='岗位管理'
-        actions={
-          canAdd ? (
+      <PageCard className='flex flex-col gap-4 p-4'>
+        {canAdd ? (
+          <PageToolbar>
             <Button onClick={openCreate}>
               <Plus />
               新增岗位
             </Button>
-          ) : null
-        }
-      />
-
-      <PageCard className='overflow-hidden p-0'>
+          </PageToolbar>
+        ) : null}
         <Table
           fixed
           className='min-w-5xl'

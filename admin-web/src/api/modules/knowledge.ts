@@ -857,6 +857,63 @@ export function deleteVersionPage(
   )
 }
 
+/* ===== 无标题页批量补标题 ===== */
+
+export interface PageTitleSuggestion {
+  title: string
+  systemName: string | null
+  source: 'PAGE_TEXT' | 'SYSTEM_MATCH'
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW'
+  reason: string
+}
+
+export interface MissingTitlePage {
+  pageId: string
+  documentId: string
+  documentTitle: string
+  versionId: string
+  physicalPageNumber: number
+  pageLabel: string | null
+  constructionCodes: string[]
+  specClass: string | null
+  applicationPart: 'WALL' | 'ROOF' | null
+  parsedTitle: string | null
+  suggestions: PageTitleSuggestion[]
+  defaultTitle: string
+}
+
+/**
+ * 只列「当前发布版本 + 已有确认数据 + 没有页标题」的页。
+ * 参考页顶部显示的体系名完全来自 page_title，缺了就只剩构造编号。
+ */
+export function fetchPagesMissingTitle(
+  signal?: AbortSignal
+): Promise<{ items: MissingTitlePage[]; total: number }> {
+  return api.get<{ items: MissingTitlePage[]; total: number }>(
+    `${KNOWLEDGE_PREFIX}/pages/missing-title`,
+    { signal }
+  )
+}
+
+/** 只写展示标题与确认数据里的体系名，不动任何热工数值；同时回填历史消息里的参考页标题 */
+export function fillPageTitles(items: Array<{
+  pageId: string
+  title: string
+  systemName?: string | null
+}>): Promise<{
+  updated: number
+  items: Array<{
+    pageId: string
+    title: string
+    systemName: string | null
+    affectedMessages: number
+  }>
+  skipped: Array<{ pageId: string; reason: string }>
+}> {
+  return api.post(`${KNOWLEDGE_PREFIX}/pages/fill-titles`, { items })
+}
+
+
 /* ===== 更换文件 ===== */
 
 export function replaceKnowledgeDocumentFile(

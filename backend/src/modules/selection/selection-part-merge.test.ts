@@ -4,6 +4,7 @@ import {
   isValidTargetK,
   mergeSelectionPatch,
   partLabel,
+  thicknessBoundsConflict,
   type SelectionTaskSnapshot
 } from "./selection-part-merge.js";
 
@@ -173,6 +174,98 @@ describe("部位增删与对比意图", () => {
     // 未被要求失效的部位保持就绪
     expect(next.parts.find(part => part.applicationPart === "ROOF")?.readiness).toBe("READY");
     expect(invalidated.every(item => item.applicationPart === "EXTERNAL_WALL")).toBe(true);
+  });
+});
+
+describe("改厚度条件（重述时旧条件退场）", () => {
+  const wallOf = (task: SelectionTaskSnapshot) => task.parts.find(part => part.applicationPart === "EXTERNAL_WALL")!;
+
+  it("先「>40mm」再说「<30mm」，旧下限必须退场，不能叠成 40<厚度<30 的空集", () => {
+    const withMin = mergeSelectionPatch(twoPartTask(), {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: 40, minThicknessExclusive: true }]
+    }).next;
+    expect(wallOf(withMin).minThicknessMm).toBe(40);
+
+    const { next, invalidated } = mergeSelectionPatch(withMin, {
+      parts: [{ applicationPart: "EXTERNAL_WALL", maxThicknessMm: 30, maxThicknessExclusive: true }]
+    });
+    const wall = wallOf(next);
+    expect(wall.minThicknessMm ?? null).toBeNull();
+    expect(wall.minThicknessExclusive).toBe(false);
+    expect(wall.maxThicknessMm).toBe(30);
+    expect(wall.maxThicknessExclusive).toBe(true);
+    // 条件确实变了，旧结论要作废
+    expect(invalidated.map(item => item.code)).toEqual(["TARGET_CHANGED"]);
+  });
+
+  it("先「<30mm」再说「>40mm」，旧上限同样退场", () => {
+    const withMax = mergeSelectionPatch(twoPartTask(), {
+      parts: [{ applicationPart: "EXTERNAL_WALL", maxThicknessMm: 30 }]
+    }).next;
+    const { next } = mergeSelectionPatch(withMax, {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: 40, minThicknessExclusive: true }]
+    });
+    const wall = wallOf(next);
+    expect(wall.maxThicknessMm ?? null).toBeNull();
+    expect(wall.minThicknessMm).toBe(40);
+    expect(wall.minThicknessExclusive).toBe(true);
+  });
+
+  it("分两轮分别给上下限且不冲突时仍叠加，不能把刚提的下限清掉", () => {
+    const withMin = mergeSelectionPatch(twoPartTask(), {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: 40, minThicknessExclusive: true }]
+    }).next;
+    const { next } = mergeSelectionPatch(withMin, {
+      parts: [{ applicationPart: "EXTERNAL_WALL", maxThicknessMm: 60 }]
+    });
+    const wall = wallOf(next);
+    expect(wall.minThicknessMm).toBe(40);
+    expect(wall.minThicknessExclusive).toBe(true);
+    expect(wall.maxThicknessMm).toBe(60);
+  });
+
+  it("同侧改值直接覆盖（>40 改 >60）", () => {
+    const withMin = mergeSelectionPatch(twoPartTask(), {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: 40 }]
+    }).next;
+    const { next } = mergeSelectionPatch(withMin, {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: 60 }]
+    });
+    expect(wallOf(next).minThicknessMm).toBe(60);
+    expect(wallOf(next).maxThicknessMm ?? null).toBeNull();
+  });
+
+  it("同一轮自己给的上下限就互斥时，保留原值并给出警告，不静默当无解", () => {
+    const { next, warnings } = mergeSelectionPatch(twoPartTask(), {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: 50, minThicknessExclusive: true, maxThicknessMm: 30 }]
+    });
+    expect(wallOf(next).minThicknessMm).toBe(50);
+    expect(wallOf(next).maxThicknessMm).toBe(30);
+    expect(warnings.some(text => text.includes("不可能同时满足"))).toBe(true);
+  });
+
+  it("客户明确撤销厚度要求时，上下限一起清空", () => {
+    const withBound = mergeSelectionPatch(twoPartTask(), {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: 40, minThicknessExclusive: true, maxThicknessMm: 60 }]
+    }).next;
+    expect(wallOf(withBound).minThicknessMm).toBe(40);
+
+    const { next } = mergeSelectionPatch(withBound, {
+      parts: [{ applicationPart: "EXTERNAL_WALL", minThicknessMm: null, minThicknessExclusive: false, maxThicknessMm: null, maxThicknessExclusive: false }]
+    });
+    const wall = wallOf(next);
+    expect(wall.minThicknessMm ?? null).toBeNull();
+    expect(wall.maxThicknessMm ?? null).toBeNull();
+    expect(wall.minThicknessExclusive).toBe(false);
+    expect(wall.maxThicknessExclusive).toBe(false);
+  });
+
+  it("端点相等时只有带严格比较才算互斥", () => {
+    expect(thicknessBoundsConflict(40, false, 40, false)).toBe(false);
+    expect(thicknessBoundsConflict(40, true, 40, false)).toBe(true);
+    expect(thicknessBoundsConflict(40, false, 40, true)).toBe(true);
+    expect(thicknessBoundsConflict(null, false, 30, true)).toBe(false);
+    expect(thicknessBoundsConflict(50, false, 30, false)).toBe(true);
   });
 });
 

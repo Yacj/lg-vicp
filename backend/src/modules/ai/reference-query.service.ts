@@ -21,6 +21,38 @@ import { referenceRowsStillCurrent } from "./reference-candidate-source.service.
  * 返回的 Allowed Fact Set 交给调用方（LLM 生成 → validateAnswerFacts 校验 → fallback），
  * 这样既能恢复 LLM 的自然表达，又能保证数值/来源/条件仍然由代码把关。
  */
+/**
+ * 表格只画本次在算的构造。
+ *
+ * 图集一页往往并排 A1-1~A1-4 四套构造，全画出来客户找不到重点，
+ * 而且系统默认只算 A1-1（其余构造基层导热系数低，容易被误选）。
+ * 候选列表本身已经按默认构造筛过，这里把它们之外的构造从页面渲染模型里去掉。
+ */
+function restrictPagesToCandidateConstructions<T>(blocks: T[], candidates: Array<Record<string, unknown>>): T[] {
+  const allowed = new Set(candidates
+    .map(candidate => String((candidate.schemeCode ?? candidate.constructionCode ?? "") as string).replace(/^(外墙|屋面)/, "").trim())
+    .filter(Boolean))
+  if (!allowed.size) return blocks
+  return blocks.map(block => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const raw = block as any
+    const model = raw?.page?.renderModel as {
+      constructions?: Array<Record<string, unknown>>,
+      systems?: Array<Record<string, unknown>>
+    } | null | undefined
+    if (!model) return block
+    // 结构化页用 constructions，图集页用 systems，两种都要认
+    const key = Array.isArray(model.constructions) ? "constructions"
+      : Array.isArray(model.systems) ? "systems" : null
+    if (!key) return block
+    const list = model[key] as Array<Record<string, unknown>>
+    const kept = list.filter(item => allowed.has(String(item.constructionCode ?? "").replace(/^(外墙|屋面)/, "").trim()))
+    if (!kept.length || kept.length === list.length) return block
+    return { ...raw, page: { ...raw.page, renderModel: { ...model, [key]: kept } } } as T
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  })
+}
+
 export async function resolveReferenceQueryWithoutAgent(ctx: ReferenceReadContext) {
   const decision = ctx.domainDecision ?? decideDomainTurn(ctx.userMessage ?? "", ctx.taskState?.lastReferenceLookup);
   if (isReferenceRead(decision) || decision.intent === "COMPARE_CANDIDATES") return resolveReferenceRead({ ...ctx, domainDecision: decision });
@@ -100,5 +132,6 @@ export async function resolveReferenceQueryWithoutAgent(ctx: ReferenceReadContex
   return { facts, candidates: pages.candidates, readOnly: true as const,
     changeContextVerified: !!changeContextVerified,
     sources: rendered.pages.map(page => ({ documentId: page.page.documentId, pageId: page.page.pageId, title: page.page.documentTitle, pageLabel: page.page.pageLabel })),
-    referencePages: rendered.pages, needsClarification: Boolean(query.unresolved?.length) };
+    referencePages: restrictPagesToCandidateConstructions(rendered.pages, pages.candidates as Array<Record<string, unknown>>),
+    needsClarification: Boolean(query.unresolved?.length) };
 }

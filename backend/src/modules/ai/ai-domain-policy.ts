@@ -1,3 +1,4 @@
+import { parseCustomLayers } from "../thermal/custom-construction-calculation.js";
 import { validateSpecThickness } from "./product-parameter-query.js";
 import { domainDecision, type DomainTurnDecision } from "./ai-domain-turn-decision.js";
 import type { DomainTurnSemantic } from "./ai-domain-semantic.js";
@@ -93,7 +94,12 @@ export function applyDomainPolicy(message: string, semantic: DomainTurnSemantic,
     || semantic.calculationRequest.thicknessMm != null && (!semantic.calculationRequest.thicknessEvidence
       || !hasVerbatimEvidence(message, semantic.calculationRequest.thicknessEvidence)
       || parseThermalThicknessMessage(semantic.calculationRequest.thicknessEvidence).query.thicknessMm !== semantic.calculationRequest.thicknessMm)))
-    return reject("CALCULATION_INPUT_INVALID");
+    /**
+     * 客户自带各层参数（如「芯材 λ=0.0025、修正 1.3、厚 16」）时不算输入不完整，
+     * 这类请求交给自定义构造计算，不必绑定已发布构造。判断条件很窄：既有 λ 又有厚度才放行。
+     */
+    if (!(parseCustomLayers(message).some(layer => layer.lambda != null && layer.thicknessMm != null)))
+      return reject("CALCULATION_INPUT_INVALID");
   if (semantic.calculationRead && (semantic.requestedEffect !== "READ_ONLY" || semantic.intent !== "REFERENCE_DETAIL" && semantic.intent !== "KNOWLEDGE_EXPLAIN"
     || semantic.relation !== "CONTINUE" && semantic.calculationRead.purpose !== "INPUT_REQUIREMENTS"
     || semantic.confidence < .8 || !hasVerbatimEvidence(message, semantic.calculationRead.evidence)

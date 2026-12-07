@@ -59,8 +59,10 @@ export const PURPOSE_LIMITS: Record<
 export interface CreateUploadIntentInput {
   projectId?: string
   purpose?: UploadPurpose
+  /** 文件管理上传：独立对象路径，不进入知识库解析 */
+  fileCenter?: boolean
   fileName: string
-  mimeType: SupportedMime
+  mimeType: string
   sizeBytes: number
   /** 64 位小写 hex；命中后端已有文件时直接秒传 */
   sha256?: string
@@ -211,6 +213,88 @@ export function deleteFile(fileId: string): Promise<{ message: string }> {
   return api.delete<{ message: string }>(
     `${FILES_PREFIX}/${encodeURIComponent(fileId)}`
   )
+}
+
+export type FileCenterCategory =
+  | 'all'
+  | 'image'
+  | 'document'
+  | 'video'
+  | 'audio'
+  | 'archive'
+  | 'other'
+  | 'recycle'
+
+export interface FileCenterItem {
+  id: string
+  originalName: string
+  mimeType: string
+  extension: string | null
+  sizeBytes: number
+  status: FileStatus
+  source: string
+  projectId: string | null
+  ownerUserId: string
+  uploaderName: string | null
+  referenceCount?: number
+  recycledAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface FileCenterListResult {
+  items: FileCenterItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface FileCenterSummary {
+  usedBytes: number
+  fileCount: number
+  recycledCount: number
+  counts: Record<FileCenterCategory, number>
+}
+
+export function fetchFileCenterSummary(
+  signal?: AbortSignal
+): Promise<FileCenterSummary> {
+  return api.get<FileCenterSummary>(`${FILES_PREFIX}/summary`, { signal })
+}
+
+export function fetchFileCenterFiles(
+  query: {
+    keyword?: string
+    category?: FileCenterCategory
+    page?: number
+    pageSize?: number
+  },
+  signal?: AbortSignal
+): Promise<FileCenterListResult> {
+  return api.get<FileCenterListResult>(FILES_PREFIX, { params: query, signal })
+}
+
+export function renameFile(
+  fileId: string,
+  originalName: string
+): Promise<{ message: string; originalName: string }> {
+  return api.patch(`${FILES_PREFIX}/${encodeURIComponent(fileId)}`, {
+    originalName,
+  })
+}
+
+export function recycleFile(fileId: string): Promise<{ message: string }> {
+  return api.post(`${FILES_PREFIX}/${encodeURIComponent(fileId)}/recycle`)
+}
+
+export function restoreFile(fileId: string): Promise<{ message: string }> {
+  return api.post(`${FILES_PREFIX}/${encodeURIComponent(fileId)}/restore`)
+}
+
+export function deleteFilePermanently(
+  fileId: string
+): Promise<{ message: string }> {
+  return api.delete(`${FILES_PREFIX}/${encodeURIComponent(fileId)}/permanent`)
 }
 
 export interface PutObjectInput {

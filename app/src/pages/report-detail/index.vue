@@ -4,6 +4,7 @@ import type { PdfPageImage } from '@/composables/usePdfPages'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { projectApi } from '@/api/modules/projects'
 import { reportApi } from '@/api/modules/reports'
+import FileKindIcon from '@/components/FileKindIcon.vue'
 import PdfPagesViewer from '@/components/PdfPagesViewer.vue'
 import ReportSharePanel from '@/components/report/ReportSharePanel.vue'
 import { useAuthGate } from '@/composables/useAuthGate'
@@ -111,7 +112,7 @@ const moreActions = computed(() => {
     return []
   const actions: Array<{ name: string, value: string, color?: string }> = []
   if (canPreviewPdf.value)
-    actions.push({ name: platform === 'h5' ? '下载 PDF' : '保存并打开 PDF', value: 'download' })
+    actions.push({ name: '下载 PDF', value: 'download' })
   if (canShare.value)
     actions.push({ name: '分享 PDF', value: 'share' })
   if (canLinkProject.value)
@@ -125,6 +126,11 @@ const textExpanded = computed(() => contentExpanded.value ?? !canPreviewPdf.valu
 const showTextContent = computed(() => hasTextContent.value
   && (!presentation.value?.formal || Boolean(report.value?.contentJson && !detail.value?.solutionSnapshotId)))
 const inlinePdfActive = computed(() => platform === 'h5' && visible.value && canPreviewPdf.value)
+// 微信胶囊固定在导航栏右上角，右侧操作会被挡住，改放到标题行。
+const moreInHeader = computed(() => platform === 'mp-weixin')
+const pdfOpenHint = computed(() => platform === 'app'
+  ? '使用系统阅读器打开，保存后可在阅读器中导出。'
+  : '使用小程序文档阅读器打开，打开后可在阅读器菜单中导出。')
 // READY 且有 PDF 时状态不言自明，只保留需要注意的审核信息；生成进度由状态卡承载。
 const statusChips = computed(() => {
   const view = presentation.value
@@ -397,13 +403,16 @@ onShareAppMessage(() => ({
 <template>
   <view class="app-page app-page--immersive min-h-screen">
     <wd-navbar
-
-      safe-area-inset-top left-arrow placeholder fixed
+      custom-class="app-navbar"
+      safe-area-inset-top
+      left-arrow
+      placeholder
+      fixed
       title="报告详情"
       @click-left="goBack"
     >
-      <template v-if="report" #right>
-        <view class="flex items-center justify-center px-2" aria-label="更多" @click="moreVisible = true">
+      <template v-if="report && !moreInHeader" #right>
+        <view class="report-detail__nav-more" aria-label="更多" @click="moreVisible = true">
           <wd-icon name="more" size="36rpx" color="var(--app-text-primary)" />
         </view>
       </template>
@@ -432,8 +441,18 @@ onShareAppMessage(() => ({
 
       <template v-else>
         <view class="report-detail__header">
-          <view class="text-4.5 font-bold leading-6">
-            {{ title }}
+          <view class="report-detail__title-row">
+            <view class="report-detail__title">
+              {{ title }}
+            </view>
+            <view
+              v-if="moreInHeader"
+              class="report-detail__more app-pressable"
+              aria-label="更多"
+              @click="moreVisible = true"
+            >
+              <wd-icon name="more" size="36rpx" color="var(--app-text-secondary)" />
+            </view>
           </view>
           <view class="app-muted mt-1.5 text-3.5">
             {{ formatReportDate(report.createdAt) }}
@@ -482,18 +501,23 @@ onShareAppMessage(() => ({
             :user-id="auth.user?.id ?? null"
             :fetch-page="fetchReportPdfPage"
           />
-          <view v-else class="app-panel-flat mt-3 flex items-center gap-3 p-4">
-            <view class="min-w-0 flex-1">
-              <view class="text-3.5 font-semibold">
-                PDF 报告文件
-              </view>
-              <view class="app-muted mt-1 text-2.5 leading-4.5">
-                {{ platform === 'app' ? '使用设备文档阅读器打开，保存后可在阅读器中导出。' : '使用小程序文档阅读器打开，可通过右上角菜单导出。' }}
+          <view v-else class="report-file app-panel-flat">
+            <view class="report-file__main">
+              <FileKindIcon mime-type="application/pdf" size="88rpx" />
+              <view class="report-file__copy">
+                <text class="report-file__name">
+                  PDF 报告文件
+                </text>
+                <text class="report-file__hint">
+                  {{ pdfOpenHint }}
+                </text>
               </view>
             </view>
-            <wd-button size="small" :loading="fileAction === 'preview'" :disabled="Boolean(fileAction)" @click="openPdf('preview')">
-              打开 PDF
-            </wd-button>
+            <view class="report-file__action">
+              <wd-button block :loading="fileAction === 'preview'" :disabled="Boolean(fileAction)" @click="openPdf('preview')">
+                打开 PDF
+              </wd-button>
+            </view>
           </view>
           <view v-if="fileError" class="app-danger-text mt-2 px-1 text-3">
             {{ fileError }}
@@ -581,6 +605,80 @@ onShareAppMessage(() => ({
   max-width: 960px;
   margin: 0 auto;
   padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+}
+
+.report-detail__nav-more,
+.report-detail__more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.report-detail__nav-more {
+  width: 64rpx;
+  height: 64rpx;
+}
+
+.report-detail__title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16rpx;
+}
+
+.report-detail__title {
+  min-width: 0;
+  flex: 1;
+  color: var(--app-text-primary);
+  font-size: 36rpx;
+  font-weight: 700;
+  line-height: 52rpx;
+}
+
+.report-detail__more {
+  flex: none;
+  width: 64rpx;
+  height: 64rpx;
+  margin-top: -6rpx;
+  border: 0.5px solid var(--app-border-default);
+  border-radius: var(--app-radius-pill);
+  background: var(--app-bg-surface);
+}
+
+.report-file {
+  margin-top: var(--app-space-3);
+  padding: 28rpx;
+}
+
+.report-file__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 20rpx;
+}
+
+.report-file__copy {
+  min-width: 0;
+  flex: 1;
+  padding-top: 4rpx;
+}
+
+.report-file__name {
+  display: block;
+  color: var(--app-text-primary);
+  font-size: 30rpx;
+  font-weight: 600;
+  line-height: 44rpx;
+}
+
+.report-file__hint {
+  display: block;
+  margin-top: 8rpx;
+  color: var(--app-text-tertiary);
+  font-size: 24rpx;
+  line-height: 38rpx;
+}
+
+.report-file__action {
+  margin-top: 28rpx;
 }
 
 .report-chip {

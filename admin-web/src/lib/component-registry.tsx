@@ -32,6 +32,7 @@ const MENU_COMPONENTS: Readonly<Record<string, MenuComponentLoader>> =
       import('@/features/ai-ops/conversations'),
     'ai-ops/debug/index': () => import('@/features/ai-ops/debug'),
     'ai-ops/feedbacks/index': () => import('@/features/ai-ops/feedbacks'),
+    'ai-ops/usage/index': () => import('@/features/ai-ops/usage'),
     // 采集管理（阶段 4）
     'collection/site/index': () => import('@/features/collection/site'),
     // 本地菜单（`lib/local-menus.ts`）使用的前端自有页面
@@ -75,6 +76,7 @@ const MENU_COMPONENTS: Readonly<Record<string, MenuComponentLoader>> =
     'reports/settings/index': () => import('@/features/reports/settings'),
     'reports/templates/index': () => import('@/features/reports/templates'),
     'system/dept/index': () => import('@/features/system/dept'),
+    'system/files/index': () => import('@/features/system/files'),
     'system/dict/index': () => import('@/features/system/dict'),
     'system/menu/index': () => import('@/features/system/menu'),
     'system/post/index': () => import('@/features/system/post'),

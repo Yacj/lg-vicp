@@ -34,7 +34,7 @@ import {
   DataTableSkeleton,
   DataTableState,
 } from '@/components/data-table/data-table-state'
-import { Page, PageCard, PageHeader } from '@/components/layout/page'
+import { Page, PageCard, PageToolbar } from '@/components/layout/page'
 import { LibraryCategoryDialog } from './components/library-category-dialog'
 
 const CATEGORIES_KEY = ['library-categories'] as const
@@ -114,34 +114,28 @@ export function LibraryCategoriesPage() {
 
   return (
     <Page>
-      <PageHeader
-        title='文库分类'
-        actions={
-          <>
+      <PageCard className='flex flex-col gap-4 p-4'>
+        <PageToolbar>
+          <Button
+            disabled={query.isFetching}
+            variant='outline'
+            onClick={() => void query.refetch()}
+          >
+            <RotateCcw />
+            刷新
+          </Button>
+          {canAdd && (
             <Button
-              disabled={query.isFetching}
-              variant='outline'
-              onClick={() => void query.refetch()}
+              onClick={() => {
+                setEditing(null)
+                setDialogOpen(true)
+              }}
             >
-              <RotateCcw />
-              刷新
+              <Plus />
+              新增分类
             </Button>
-            {canAdd && (
-              <Button
-                onClick={() => {
-                  setEditing(null)
-                  setDialogOpen(true)
-                }}
-              >
-                <Plus />
-                新增分类
-              </Button>
-            )}
-          </>
-        }
-      />
-
-      <PageCard className='overflow-hidden p-0'>
+          )}
+        </PageToolbar>
         <Table
           className='min-w-4xl'
           containerClassName='max-h-(--table-max-height) overflow-y-auto'

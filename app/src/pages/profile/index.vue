@@ -15,7 +15,6 @@ definePage({
 })
 
 type ProfileEntry = 'projects' | 'conversations' | 'reports' | 'profile-info' | 'appearance' | 'agreement' | 'privacy' | 'ai-guide' | 'about'
-type LegalEntry = Extract<ProfileEntry, 'agreement' | 'privacy' | 'ai-guide'>
 type SummaryStatus = 'idle' | 'loading' | 'success' | 'error'
 
 interface ProfileMenuItem {
@@ -24,13 +23,14 @@ interface ProfileMenuItem {
   description?: string
   icon: string
   route?: string
+  params?: Record<string, string>
   requiresAuth?: boolean
 }
 
 const router = useRouter()
 const { requireLogin } = useAuthGate()
+const { ensureBusinessIdentity } = useBusinessIdentityGate()
 const { theme, followSystem } = useManualTheme()
-const globalDialog = useGlobalDialog()
 const authStore = useAuthStore()
 
 const summary = shallowRef<ProfileSummary>()
@@ -39,6 +39,7 @@ const isAuthenticated = computed(() => authStore.isAuthenticated)
 const user = computed(() => authStore.user)
 const profileName = computed(() => isAuthenticated.value ? user.value?.displayName || '已登录用户' : '欢迎使用筑小格')
 const avatarText = computed(() => profileName.value.slice(0, 1))
+const avatarSrc = computed(() => user.value?.avatarUrl || '')
 const profileDescription = computed(() => {
   if (!isAuthenticated.value) {
     return '登录后管理项目和 AI 对话记录'
@@ -97,26 +98,11 @@ const accountItems: ProfileMenuItem[] = [
 ]
 
 const serviceItems: ProfileMenuItem[] = [
-  { key: 'agreement', label: '用户协议', icon: 'i-my-icons-agreement' },
-  { key: 'privacy', label: '隐私政策', icon: 'i-my-icons-privacy' },
+  { key: 'agreement', label: '用户协议', icon: 'i-my-icons-agreement', route: 'legal', params: { type: 'agreement' } },
+  { key: 'privacy', label: '隐私政策', icon: 'i-my-icons-privacy', route: 'legal', params: { type: 'privacy' } },
   // { key: 'ai-guide', label: 'AI 使用说明', icon: 'i-my-icons-ai-guide' },
   // { key: 'about', label: '关于筑小格', icon: 'i-my-icons-about', route: 'about' },
 ]
-
-const legalContent: Record<LegalEntry, { title: string, message: string }> = {
-  'agreement': {
-    title: '用户协议',
-    message: '当前版本暂未提供独立的协议详情页，请以登录流程中确认的协议内容为准。',
-  },
-  'privacy': {
-    title: '隐私政策',
-    message: '当前版本暂未提供独立的隐私政策详情页；微信端可通过系统隐私保护指引查看授权说明。',
-  },
-  'ai-guide': {
-    title: 'AI 使用说明',
-    message: 'AI 生成内容仅供项目分析参考，请结合实际项目资料和现行规范进行复核。',
-  },
-}
 
 const platformInfo = getPlatformInfo()
 let profileTopInset = platformInfo.statusBarHeight
@@ -132,13 +118,18 @@ const pageStyle = {
   '--profile-top-inset': profileTopInset,
 }
 
-onShow(() => {
+onShow(async () => {
   if (!isAuthenticated.value) {
     resetSummary()
     return
   }
 
-  void refreshClientInfo()
+  await refreshClientInfo()
+  // 历史会话可能没有业务身份：进入个人中心时补一次引导（绑定后不可修改）。
+  if (!(await ensureBusinessIdentity(''))) {
+    resetSummary()
+    return
+  }
   void loadSummary()
 })
 
@@ -211,24 +202,8 @@ function openEntry(item: ProfileMenuItem) {
       router.pushTab({ name: item.route })
       return
     }
-    router.push({ name: item.route })
-    return
+    router.push({ name: item.route, params: item.params })
   }
-
-  openLegalContent(item.key as LegalEntry)
-}
-
-function openLegalContent(key: LegalEntry) {
-  const item = legalContent[key]
-  if (!item) {
-    return
-  }
-
-  globalDialog.alert({
-    title: item.title,
-    msg: item.message,
-    confirmButtonText: '知道了',
-  })
 }
 </script>
 
@@ -245,6 +220,7 @@ function openLegalContent(key: LegalEntry) {
           @click="openProfileInfo"
         >
           <wd-avatar
+            :src="avatarSrc"
             :text="avatarText"
             size="104rpx"
             shape="round"
@@ -259,7 +235,7 @@ function openLegalContent(key: LegalEntry) {
               {{ profileDescription }}
             </view>
           </view>
-          <wd-icon name="settings" size="34rpx" color="var(--app-text-tertiary)" />
+          <wd-icon name="settings" size="48rpx" color="var(--app-text-tertiary)" />
         </view>
 
         <view v-else class="flex items-center pt-4">
@@ -284,18 +260,20 @@ function openLegalContent(key: LegalEntry) {
         </view>
 
         <view v-if="isAuthenticated" class="profile-statistics mt-5 flex">
-          <view
-            v-for="item in statistics"
-            :key="item.key"
-            class="profile-statistics__item min-w-0 flex-1 py-3 text-center"
-          >
-            <view class="text-36rpx font-semibold leading-48rpx">
-              <wd-count-to :end-val="item.value" color="var(--app-text-primary)" custom-class="text-36rpx font-semibold leading-48rpx" />
+          <template v-for="(item, index) in statistics" :key="item.key">
+            <view
+              v-if="index > 0"
+              class="h-[16px] w-px self-center bg-[var(--app-border-default)]"
+            />
+            <view class="min-w-0 flex-1 py-3 text-center">
+              <view class="text-[24px] font-bold leading-[32px] [--wot-count-to-text-font-size:24px] [--wot-count-to-text-line-height:32px]">
+                <wd-count-to :end-val="item.value" color="var(--app-text-primary)" />
+              </view>
+              <view class="app-tertiary mt-1 text-[12px] leading-[16px]">
+                {{ item.label }}
+              </view>
             </view>
-            <view class="app-tertiary mt-1 text-22rpx leading-30rpx">
-              {{ item.label }}
-            </view>
-          </view>
+          </template>
         </view>
         <view
           v-if="isAuthenticated && summaryStatus === 'error'"
@@ -431,11 +409,12 @@ function openLegalContent(key: LegalEntry) {
   background: var(--app-bg-surface);
   border-radius: var(--app-radius-sm);
   box-shadow: var(--app-shadow-sm);
+
+  :deep(.wd-count-to__main-text) {
+    font-weight: 700;
+  }
 }
 
-.profile-statistics__item + .profile-statistics__item {
-  border-left: 1px solid var(--app-border-default);
-}
 
 .profile-section-title {
   color: var(--app-text-primary);

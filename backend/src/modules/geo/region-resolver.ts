@@ -56,6 +56,11 @@ export function normalizeRegionText(value: string): string {
 /** 去掉行政区划后缀，仅用于与 shortName / 别名比较 */
 export function stripAdminSuffix(value: string): string {
   return normalizeRegionText(value)
+    /**
+     * 客户习惯说「武汉项目」「兰州工程」这类带项目后缀的地名，
+     * 以前只剥行政后缀，于是「武汉项目」匹配不到「武汉」，系统还会追问城市。
+     */
+    .replace(/(项目|工程|工地|标段|小区|楼盘|园区|新盘)$/u, "")
     .replace(/(特别行政区|自治区|自治州|自治县|地区|林区|新区)$/u, "")
     .replace(/(省|市|盟|县|区)$/u, "");
 }

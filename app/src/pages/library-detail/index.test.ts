@@ -151,8 +151,13 @@ async function setup(options: { platform?: string, doc?: LibraryDocumentDetail |
       return vue.h('button', {}, action.name)
     }))
   } }))
-  app.component('wd-empty', vue.defineComponent({ props: ['tip'], render() {
+  const emptyStub = vue.defineComponent({ props: ['tip'], render() {
     return vue.h('div', String(this.tip ?? ''))
+  } })
+  app.component('wd-empty', emptyStub)
+  app.component('AppEmpty', emptyStub)
+  app.component('wd-popup', vue.defineComponent({ props: ['modelValue'], setup(props, { slots }) {
+    return () => props.modelValue ? vue.h('div', slots.default?.()) : vue.h('div')
   } }))
   for (const name of ['wd-navbar', 'wd-icon', 'wd-loading'])
     app.component(name, { render: () => vue.h('div') })
@@ -184,6 +189,7 @@ nodeTest('H5 PDF 页内预览为主体：不签发地址，菜单只有下载', 
   assert.ok(page.text().includes('viewer:true:doc-1'))
   for (const text of ['华北节能图集', '公开资料摘要', '发布于 2026-10-14', '验收分类 · 华北 · 2026 年'])
     assert.ok(page.text().includes(text), text)
+  assert.ok(!page.text().includes('查看全文'))
   assert.deepEqual(page.signs, [])
   assert.ok(!page.buttons.some(button => button.label === '打开 PDF'))
   assert.ok(page.sheetButtons.some(button => button.label === '下载'))
@@ -236,6 +242,20 @@ nodeTest('Word 文档 H5 给空态提醒不内嵌预览；原生仍可系统阅�
   assert.deepEqual(native.actions, ['preview'])
   native.hide[0]()
   native.unmount()
+})
+
+nodeTest('长摘要只在页头露出节选，全文不铺在预览上方', async () => {
+  const sentence = '本图集说明外墙外保温的适用范围、构造层次和施工要点。'
+  const tail = '文末唯一标记不应出现在页头。'
+  const page = await setup({ doc: fixture({ summary: `${sentence.repeat(8)}${tail}` }) })
+  page.show[0]()
+  await flush()
+  assert.ok(page.text().includes('本图集说明'))
+  assert.ok(page.text().includes('查看全文'))
+  assert.ok(!page.text().includes(tail))
+  assert.ok(page.text().includes('viewer:true:doc-1'))
+  page.hide[0]()
+  page.unmount()
 })
 
 nodeTest('已下架资料显示明确提示并可返回文库', async () => {

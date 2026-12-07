@@ -28,7 +28,8 @@ export function AppSidebar() {
 
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
-      <SidebarHeader>
+      {/* 顶栏是 h-13。inset/floating 的侧栏容器另有 p-2，负边距把标题拉回与折叠按钮同一中线。 */}
+      <SidebarHeader className='h-13 shrink-0 justify-center px-2 py-0 group-data-[variant=inset]:-mt-2 group-data-[variant=floating]:-mt-2'>
         <AppTitle />
       </SidebarHeader>
       <SidebarContent>

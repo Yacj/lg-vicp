@@ -1,9 +1,11 @@
-import { inArray } from "drizzle-orm";
-import { catalogProducts } from "../../db/schema.js";
+import { and, eq, inArray } from "drizzle-orm";
+import { catalogProducts, constructionSchemes } from "../../db/schema.js";
 import { queryThermalCandidates } from "../thermal/thermal-candidate.service.js";
 import { resolveMinThicknessBySystem, resolveMinThickness } from "../construction/thickness-rule.service.js";
 import { loadActiveTask } from "../selection/selection-task.service.js";
-import { keepThinnestCompliant, layeredFallbackNote } from "../selection/selection-recommendation.js";
+import { keepThinnestCompliant, layeredFallbackNote, meetsTargetK } from "../selection/selection-recommendation.js";
+import { describeThicknessBound, meetsThicknessBound, type ParsedThicknessBound } from "../selection/selection-thickness-parse.js";
+import { plateThicknessFor } from "../../shared/insulation-plate.js";
 import type { CandidateResult } from "../thermal/thermal-candidate-matcher.js";
 import { rankByPreferences, traceQueryState, validateCandidateAgainstQueryState, type ThermalQueryState } from "../thermal/thermal-query-state.js";
 import { compactCandidateResult } from "./tools/thermal-lookup.js";
@@ -63,8 +65,12 @@ async function querySelectionAwareCandidates(
     let current = await run({ calculationMode: requested, systemIds: part.systemScope });
     let mode = requested ?? null;
     if (requested === "LAYERED" && (current.candidates.length ?? 0) === 0) {
-      current = await run({ calculationMode: "EQUIVALENT", systemIds: part.systemScope });
-      mode = "EQUIVALENT";
+      /**
+       * 客户 2026-11-29 定：该体系图集没有分层厚度时**不拿当量档顶替**。
+       * 以前这里会回退查当量，于是「金属面/预制夹心 + 分层」也能返回一串档位，
+       * 客户看到 15mm、25mm 以为是真空板厚度，实际是当量口径的板厚，口径完全错了。
+       * 现在保持空候选并留下说明，由对话层明确告知「这套体系没有分层厚度」。
+       */
       notes.push(layeredFallbackNote);
     }
     // 按系统分别取最低厚度：同部位多体系时各自下限不同，不能共用一个值
@@ -87,16 +93,94 @@ async function querySelectionAwareCandidates(
     }]));
     const partRows = current.candidates.filter(item => allowed.has(item.system.id)
       && (!part.applicationPart || item.system.applicationPart === part.applicationPart || item.system.applicationPart == null));
-    merged.push(...keepThinnestCompliant(partRows, {
+    /**
+     * 客户标准表为每套体系指定了默认构造（I型薄抹灰 → 外墙A1-1 等）。
+     * 这里把 is_default 的构造传下去，让推荐优先用它，而不是自己挑「最不利」的那个。
+     */
+    const defaultSchemeBySystem = new Map<string, string>();
+    try {
+      const rows = await ctx.app.db.select({ systemId: constructionSchemes.systemId, id: constructionSchemes.id })
+        .from(constructionSchemes)
+        .where(and(inArray(constructionSchemes.systemId, part.systemScope), eq(constructionSchemes.isDefault, true)));
+      for (const row of rows) if (row.systemId && !defaultSchemeBySystem.has(row.systemId)) defaultSchemeBySystem.set(row.systemId, row.id);
+    }
+    catch { /* 查不到就退回原逻辑 */ }
+    /**
+     * 客户自提的厚度约束（「保温层厚度要大于 80mm」）与 K 并列，两个都要满足。
+     * 以前只有 K 一个条件，于是 K 达标但厚度不达标的档位照样被推荐。
+     */
+    const customerThickness: ParsedThicknessBound | null =
+      part.minThicknessMm != null || part.maxThicknessMm != null
+        ? {
+          minMm: part.minThicknessMm ?? null,
+          minExclusive: Boolean(part.minThicknessExclusive),
+          maxMm: part.maxThicknessMm ?? null,
+          maxExclusive: Boolean(part.maxThicknessExclusive)
+        }
+        : null;
+    const kept = keepThinnestCompliant(partRows, {
       targetK: Number(part.targetK),
       comparator: part.targetKComparator === "LT" ? "LT" : "LTE",
       minThicknessBySystem: minBySystem,
+      customerThickness,
+      mode: (mode ?? requested ?? undefined) as "EQUIVALENT" | "LAYERED" | undefined,
+      defaultSchemeBySystem,
       products
-    }));
+    });
+    merged.push(...kept);
+    /**
+     * 无解时要说清是「K 达不到」还是「厚度达不到」。
+     * 不说清楚，客户只会看到「没有符合条件的档位」，然后反复重说同一句要求。
+     */
+    if (kept.length === 0 && customerThickness && partRows.length > 0) {
+      const kEligible = partRows.filter(row => meetsTargetK(
+        row.result.kValue, Number(part.targetK), part.targetKComparator === "LT" ? "LT" : "LTE"
+      ));
+      if (kEligible.length > 0) {
+        /**
+         * 提示里的厚度必须与客户核对的**同一个口径**：当量报保温板成品厚度，分层报真空板厚度。
+         * 以前一律报芯材，于是「要求 >50mm」会得到「最厚只有 50mm」的荒唐结论（实际板厚 75mm）。
+         */
+        const effectiveMode = (mode ?? requested) as "EQUIVALENT" | "LAYERED" | null | undefined;
+        const mmOf = (row: (typeof kEligible)[number]) => effectiveMode === "EQUIVALENT"
+          ? plateThicknessFor(String(row.system.name ?? ""), row.result.thicknessMm).plateMm
+          : row.result.thicknessMm;
+        const maxThickness = Math.max(...kEligible.map(mmOf));
+        const minThickness = Math.min(...kEligible.map(mmOf));
+        const stillThick = kEligible.filter(row => meetsThicknessBound(mmOf(row), customerThickness));
+        notes.push(stillThick.length
+          ? `按你要求的${describeThicknessBound(customerThickness)}，有几档满足但需要复核构造编号。`
+          : `按你要求的${describeThicknessBound(customerThickness)}，这套体系没有档位能满足：`
+            + `在 K 达标的档位里，保温层厚度只有 ${minThickness}–${maxThickness}mm。`
+            + "要更厚的构造，需要换体系或按非标规格确认，不能靠加厚现有档位硬凑。");
+      }
+    }
     outcome = current;
   }
   if (!outcome) return { ...(await queryThermalCandidates(ctx.app, ctx.request, ctx.user, base)), candidates: [], notes };
   return { ...outcome, candidates: merged, notes: [...(outcome.notes ?? []), ...notes] };
+}
+
+
+function fairSliceBySystem<T extends { systemId?: string | null }>(rows: T[], limit: number): T[] {
+  if (rows.length <= limit) return rows;
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = String(row.systemId ?? "");
+    if (!key) continue;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  if (!groups.size) return rows.slice(0, limit);
+  const quota = Math.max(1, Math.floor(limit / groups.size));
+  const picked = new Set<T>();
+  for (const list of groups.values()) {
+    for (const row of list.slice(0, quota)) picked.add(row);
+  }
+  for (const row of rows) {
+    if (picked.size >= limit) break;
+    picked.add(row);
+  }
+  return rows.filter(row => picked.has(row)).slice(0, limit);
 }
 
 async function selectionContextForRecommendation(ctx: SolutionContext) {
@@ -137,7 +221,28 @@ export async function querySolutionCandidates(ctx: SolutionContext & Pick<ToolRu
     const layers = await readPublishedConstructionLayers(ctx.app.db, candidate);
     return layers ? { ...candidate, layers } : candidate;
   }));
-  const displayed = verifiedFormal.slice(0, policy.maxCandidates);
+  /**
+   * 截断候选时按体系保底：每个体系至少留一条（它自己最薄的那档）。
+   * 直接 slice(0, N) 时，排序靠前的 I/II 型会把名额占满，
+   * 客户点了 4 套体系却只看到 2 套，另外 2 套还被判「没有符合口径的档位」——
+   * 其实它们有档位，只是排不进前 N 条。
+   */
+  /**
+   * 双保险：每个体系只显示**一个**构造。
+   * 上游已经按默认构造收敛过，但会话里如果残留了旧的选择（比如之前点过 A1-2），
+   * 还是可能同时冒出两个构造，客户会以为是重复推荐。
+   * 这里按出现顺序保留第一个，后面的同体系不同构造直接丢掉。
+   */
+  const seenSchemeBySystem = new Map<string, string>();
+  const singleScheme = verifiedFormal.filter((candidate) => {
+    const systemKey = String((candidate as { systemId?: string }).systemId ?? (candidate as { systemName?: string }).systemName ?? "");
+    const schemeKey = String((candidate as { constructionCode?: string }).constructionCode ?? "");
+    if (!systemKey) return true;
+    const known = seenSchemeBySystem.get(systemKey);
+    if (known == null) { seenSchemeBySystem.set(systemKey, schemeKey); return true; }
+    return known === schemeKey;
+  });
+  const displayed = fairSliceBySystem(singleScheme, policy.maxCandidates);
   const displayIds = new Set(displayed.map(candidate => candidate.id));
   const blocks = (allPages.blocks ?? []).flatMap(block => {
     const matches = block.matches.filter(match => displayIds.has(match.candidateId ?? ""));

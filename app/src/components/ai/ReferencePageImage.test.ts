@@ -18,7 +18,7 @@ async function render(status: 'loading' | 'ready' | 'error' | 'empty', refreshin
   app.component('wd-loading', { render() {
     return h('span', 'loading')
   } })
-  app.component('wd-empty', { props: ['tip'], render() {
+  app.component('AppEmpty', { props: ['tip'], render() {
     return h('section', [this.$props.tip, this.$slots.bottom?.()])
   } })
   return renderToString(app)

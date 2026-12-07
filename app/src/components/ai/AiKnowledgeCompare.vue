@@ -116,7 +116,9 @@ function open() {
         </view>
 
         <view v-if="result" class="mt-3 max-h-80 overflow-auto">
-          <mp-html v-if="result.answer" :content="renderMarkdown(result.answer)" :tag-style="markdownTagStyle" scroll-table container-style="font-size: 26rpx; line-height: 1.7;" />
+          <mp-html
+        v-if="result.answer"
+        selectable :content="renderMarkdown(result.answer)" :tag-style="markdownTagStyle" scroll-table container-style="font-size: 26rpx; line-height: 1.7;" />
           <view v-for="(failure, index) in result.failures ?? []" :key="index" class="mt-2 text-2.5 text-[var(--app-warning)]">
             · {{ failure.message }}
           </view>

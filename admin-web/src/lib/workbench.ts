@@ -200,7 +200,7 @@ export function buildMetricViews(
       ),
       secondaryText: `输入 ${formatCompactNumber(metrics.ai.tokensInput)} · 输出 ${formatCompactNumber(metrics.ai.tokensOutput)}`,
       tone: 'default',
-      path: '/ai-ops/conversations',
+      path: '/ai-ops/usage',
       hint: '累计统计主回答链路的输入与输出 Token；内部语义解析等辅助调用不计入，因此是真实消耗的下界。',
     })
   }

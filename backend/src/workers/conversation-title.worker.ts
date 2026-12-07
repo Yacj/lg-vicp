@@ -24,6 +24,20 @@ export function normalizeTitle(raw: string): string {
     .slice(0, MAX_TITLE_LENGTH);
 }
 
+/**
+ * 规则标题：部位 + 体系（能认出城市就带上）。
+ * 只在模型跑题时用，保证历史列表里至少能看出「这是什么项目」。
+ */
+export function fallbackTitle(message: string): string {
+  const text = String(message ?? "").replace(/\s+/g, "").slice(0, 40);
+  if (!text) return "";
+  const part = /屋面|屋顶/.test(text) ? "屋面" : /外墙|墙面|墙体/.test(text) ? "外墙" : "";
+  const systemHit = /薄抹灰|复合外模板|外模板|保温装饰板|装饰板|夹心板|加气混凝土|预制|保温板/.exec(text)?.[0] ?? "";
+  const city = /^(北京|上海|天津|重庆|南京|苏州|杭州|青岛|济南|合肥|武汉|长沙|郑州|西安|成都|广州|深圳|兰州|银川|西宁|太原|石家庄|沈阳|长春|哈尔滨|福州|厦门|南昌|南宁|昆明|贵阳|海口|乌鲁木齐|呼和浩特|拉萨)/.exec(text)?.[1] ?? "";
+  const composed = `${city}${part}${systemHit ? `${systemHit}` : "保温"}`.slice(0, 20);
+  return composed || text.slice(0, 14);
+}
+
 export interface ConversationTitleJob {
   conversationId?: string;
 }
@@ -63,7 +77,14 @@ export function createConversationTitleProcessor(db: Database) {
       prompt: `用户消息：${firstUserMessage.content.slice(0, 1000)}`,
       ...languageModelCallOptions("TITLE")
     });
-    const title = normalizeTitle(result.text);
+    let title = normalizeTitle(result.text);
+    /**
+     * 模型偶尔跑题：实测有会话内容是北京的外墙保温项目，标题却生成成「北京旅游攻略」，
+     * 客户在历史列表里根本找不到。这里做一道业务词校验，不合格就用规则标题兜底。
+     */
+    if (!/保温|外墙|屋面|VICP|系统|选型|构造|传热|工程|项目|板/.test(title)) {
+      title = fallbackTitle(firstUserMessage.content);
+    }
     if (!title) return { skipped: "empty_title" };
 
     // 条件更新：仅当标题仍为空时写入，避免覆盖用户手动重命名

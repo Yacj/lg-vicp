@@ -4,7 +4,8 @@ import { buildingTypeQuestion, resolveBuildingType } from "./building-type.js";
 describe("建筑类型解析（居住 / 公共）", () => {
   it("正式名称直接命中，不需要确认", () => {
     expect(resolveBuildingType("居住建筑")).toMatchObject({ status: "RESOLVED", value: "RESIDENTIAL", matchedBy: "NAME", needsConfirmation: false });
-    expect(resolveBuildingType("公共建筑")).toMatchObject({ status: "RESOLVED", value: "PUBLIC", matchedBy: "NAME", needsConfirmation: false });
+    // 「公共建筑」按甲方提问口径归一，规则里标的是 CUSTOMER_WORDING（见 building-type.ts 注释）
+    expect(resolveBuildingType("公共建筑")).toMatchObject({ status: "RESOLVED", value: "PUBLIC", matchedBy: "CUSTOMER_WORDING", needsConfirmation: false });
   });
 
   it("甲方口径：民用走居住类，公用在口语里等同公共", () => {
@@ -40,9 +41,12 @@ describe("建筑类型解析（居住 / 公共）", () => {
     expect(resolveBuildingType("商业综合体")).toMatchObject({ status: "RESOLVED", value: "PUBLIC", needsConfirmation: true });
   });
 
-  it("引导话术按缺失项变化，两个都缺时一次问全", () => {
-    expect(buildingTypeQuestion({ city: true, buildingType: true })).toBe("要更好地为你推荐，还需要知道项目在哪个城市，以及是民用（居住）还是公共建筑。直接告诉我就行。");
-    expect(buildingTypeQuestion({ city: true, buildingType: false })).toBe("还缺项目所在的城市。告诉我城市，我按这个地区往下推荐。");
-    expect(buildingTypeQuestion({ city: false, buildingType: true })).toBe("您好，这个是自己住的民用住宅，还是公共建筑？跟我说一下就行。");
+  it("引导话术按缺失项变化，用助手口吻而不是系统诉求", () => {
+    expect(buildingTypeQuestion({ city: true, buildingType: true }))
+      .toBe("麻烦说明项目在哪个城市、是居住（民用住宅）还是公共建筑，以便更好地为您推荐。");
+    expect(buildingTypeQuestion({ city: true, buildingType: false }))
+      .toBe("为了给您更好的推荐，麻烦说明一下项目所在的城市。");
+    expect(buildingTypeQuestion({ city: false, buildingType: true }))
+      .toBe("这个项目是居住（民用住宅），还是公共建筑？");
   });
 });

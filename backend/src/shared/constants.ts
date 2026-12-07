@@ -96,6 +96,7 @@ export const AUDIT_ACTIONS = {
   FILE_DOWNLOADED: "file.downloaded",
   FILE_DELETED: "file.deleted",
   FILE_REUSED: "file.reused",
+  FILE_RENAMED: "file.renamed",
   FILE_RECYCLED: "file.recycled",
   FILE_RESTORED: "file.restored",
   FILE_PERMANENT_DELETED: "file.permanent_deleted",

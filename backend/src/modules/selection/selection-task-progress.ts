@@ -179,15 +179,21 @@ export function computeTaskProgress(input: SelectionTaskProgressInput): Selectio
     const kText = input.parts.map(part => part.targetK).filter((value): value is number => value != null);
     missing.push({
       step: 1, partId: null, field: "buildingType", blocking: true,
+      /**
+       * 「问什么」和「已记下什么」必须分两段。
+       * 以前拼成一句「这个项目是居住，还是公共建筑？条件已记下K≤0.3。」，
+       * 客户会以为要连着一起答，也看不清系统到底记没记住。
+       */
       reason: buildingTypeQuestion({ city: false, buildingType: true })
-        + (captured.length || kText.length
-          ? `${captured.length ? `已记下：${captured.join("；")}` : "条件已记下"}${kText.length ? `${captured.length ? "，" : ""}K≤${kText[0]}` : ""}。`
-          : "")
+        + (() => {
+          const recorded = [captured.join("；"), kText.length ? `K≤${kText[0]}` : ""].filter(Boolean).join("，");
+          return recorded ? `\n\n已经记下的：${recorded}。` : "";
+        })()
     });
   }
 
   if (input.parts.length === 0) {
-    missing.push({ step: 2, partId: null, field: "applicationPart", reason: "好的，条件和城市都记下了。这个项目要做外墙还是屋面保温？两个部位都有的话分开说也行，我再帮你选系统。", blocking: true });
+    missing.push({ step: 2, partId: null, field: "applicationPart", reason: "好的，条件和城市都记下了。这个项目要做外墙还是屋面保温？", blocking: true });
   }
   for (const part of input.parts) {
     if (!hasSystem(part)) {
@@ -196,12 +202,19 @@ export function computeTaskProgress(input: SelectionTaskProgressInput): Selectio
        * 只说「你要做什么系统」太笼统，客户不知道系统指什么、有哪些可选。
        * 类别按部位给（屋面列屋面类，外墙列外墙类），客户照着说就能对上。
        */
-      const systemMenu = systemCategoryMenu(part.applicationPart);
+      /**
+       * 系统这步改由 App 弹选项卡（单选），文字只做兜底说明。
+       * 以前把 9 个类别全列在正文里，客户要把一句菜单读完才知道该回什么。
+       */
       missing.push({
         step: 2, partId: part.partId, field: "systemScope", blocking: true,
+        /**
+         * 缺系统时把「为什么需要」讲出来，并给一个可用的默认，
+         * 不然客户只说「按当量算」「出个报告」就会被同一句追问压住，感觉系统在打转。
+         */
         reason: part.targetK != null
-          ? `${partName(part)} K=${part.targetK} 记下了。想用哪类保温系统？${systemMenu}，说类别或全名都行。`
-          : `想用哪类保温系统？${systemMenu}，说类别或全名都行。`
+          ? `${partName(part)} K=${part.targetK} 我记下了。${part.applicationPart === "ROOF" ? "屋面" : "外墙"}这边想用哪种系统？不同系统的厚度差很多，先定系统才算得准；不确定的话说「你推荐」，我按默认薄抹灰 I 型先算一版。`
+          : `${part.applicationPart === "ROOF" ? "屋面" : "外墙"}这边想用哪种系统？请选择一种就行。`
       });
     }
   }
@@ -210,7 +223,7 @@ export function computeTaskProgress(input: SelectionTaskProgressInput): Selectio
   for (const part of partsInAskOrder) {
     const name = partName(part);
     if (part.targetK == null) {
-      missing.push({ step: 3, partId: part.partId, field: "targetK", reason: `好的，已经了解您的${name}信息了。${name}的传热系数要求是多少？直接说数值就行。`, blocking: true });
+      missing.push({ step: 3, partId: part.partId, field: "targetK", reason: `${name}的传热系数要求是多少？直接说数值就行。`, blocking: true });
       continue;
     }
     if (part.targetKSource == null) {
@@ -218,7 +231,7 @@ export function computeTaskProgress(input: SelectionTaskProgressInput): Selectio
       continue;
     }
     if (part.calculationMode == null) {
-      missing.push({ step: 3, partId: part.partId, field: "calculationMode", reason: "好的，传热系数记下了。接下来按当量算，还是分层算？", blocking: true });
+      missing.push({ step: 3, partId: part.partId, field: "calculationMode", reason: "K 值记下了。按当量计算，还是分层计算？", blocking: true });
     }
   }
 
@@ -292,7 +305,15 @@ export function selectionNextAsk(
       : city.cityMissing || city.typeMissing
         ? buildingTypeQuestion({ city: city.cityMissing, buildingType: city.typeMissing })
         : blocking.reason;
-    return { step: 1, kind: "cityType", choice: false, partId: null, text };
+    /**
+     * 第一次追问时给一句「一句话示例」。
+     * 统计发现 2228 条客户消息里只有 1% 会一次说全条件，其余都要走 5~6 轮问答；
+     * 而客户见到示例后往往一次说完，能省掉大半来回。
+     */
+    return {
+      step: 1, kind: "cityType", choice: false, partId: null,
+      text: `${text}\n\n（也可以一次说完，比如：南京住宅外墙用 VICP 薄抹灰，K 0.3，当量算）`
+    };
   }
   if (blocking && (blocking.field === "applicationPart" || blocking.field === "systemScope")) {
     return { step: 2, kind: "system", choice: true, partId: blocking.partId, text: blocking.reason };

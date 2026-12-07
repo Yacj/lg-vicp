@@ -48,6 +48,10 @@ function toSnapshot(task: TaskRow, parts: PartRow[]): SelectionTaskSnapshot {
       targetKSource: part.targetKSource,
       targetKNeedsRecheck: part.targetKNeedsRecheck,
       calculationMode: part.calculationMode,
+      minThicknessMm: part.minThicknessMm,
+      minThicknessExclusive: part.minThicknessExclusive,
+      maxThicknessMm: part.maxThicknessMm,
+      maxThicknessExclusive: part.maxThicknessExclusive,
       readiness: part.readiness
     }))
   };
@@ -113,6 +117,11 @@ export function selectionTaskDto(task: TaskRow, parts: PartRow[]) {
       targetKSource: part.targetKSource,
       targetKNeedsRecheck: part.targetKNeedsRecheck,
       calculationMode: part.calculationMode,
+      /** 客户自提的厚度约束，前端与报告都要能读到 */
+      minThicknessMm: part.minThicknessMm,
+      minThicknessExclusive: part.minThicknessExclusive,
+      maxThicknessMm: part.maxThicknessMm,
+      maxThicknessExclusive: part.maxThicknessExclusive,
       readiness: part.readiness,
       invalidReason: part.invalidReason,
       solutionStateId: part.solutionStateId
@@ -221,6 +230,10 @@ export async function applySelectionTaskPatch(ctx: SelectionTaskContext, patch: 
           targetKSource: next.targetKSource,
           targetKNeedsRecheck: next.targetKNeedsRecheck,
           calculationMode: next.calculationMode,
+          minThicknessMm: next.minThicknessMm ?? null,
+          minThicknessExclusive: Boolean(next.minThicknessExclusive),
+          maxThicknessMm: next.maxThicknessMm ?? null,
+          maxThicknessExclusive: Boolean(next.maxThicknessExclusive),
           readiness: next.readiness,
           sortOrder: index
         });
@@ -241,6 +254,10 @@ export async function applySelectionTaskPatch(ctx: SelectionTaskContext, patch: 
         targetKSource: next.targetKSource,
         targetKNeedsRecheck: next.targetKNeedsRecheck,
         calculationMode: next.calculationMode,
+        minThicknessMm: next.minThicknessMm ?? null,
+        minThicknessExclusive: Boolean(next.minThicknessExclusive),
+        maxThicknessMm: next.maxThicknessMm ?? null,
+        maxThicknessExclusive: Boolean(next.maxThicknessExclusive),
         readiness: nextReadiness,
         // 仍是失效态就保留原因；一旦回到非失效态，原因必须清掉，避免「标记失效却无原因」
         invalidReason: nextReadiness === "INVALIDATED" ? (invalidReason ?? existing.invalidReason) : null,

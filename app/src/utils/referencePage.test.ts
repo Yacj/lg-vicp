@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { referenceFixture } from '../test/fixtures/referencePage'
-import { formatReferenceNumber, hasPageRenderModel, normalizeReferencePages, referencePageHeading, referencePageInitialView, referencePersistenceSnapshot, referenceSolutions, resolvePageHighlights } from './referencePage'
+import { decodeReferenceTitle, formatReferenceNumber, hasPageRenderModel, normalizeReferencePages, referencePageHeading, referencePageInitialView, referencePersistenceSnapshot, referenceSolutions, resolvePageHighlights } from './referencePage'
 
 test('确认版本约束在协议归一化后仍保留，旧引用不能标到新模型', () => {
   const source = referenceFixture()
@@ -88,4 +88,18 @@ test('持久化删除 signed URL，原内存数据不变，标识和模型可恢
   assert.equal(persisted.messages[0]!.referencePages[0]!.page.imageUrl, '')
   assert.match(state.messages[0]!.referencePages[0]!.page.imageUrl, /signature=old/)
   assert.equal(referenceSolutions(persisted.messages[0]!.referencePages[0]!).length, 1)
+})
+
+
+test('标题被 URL 编码过时要解码，正常标题与坏编码原样返回', () => {
+  assert.equal(decodeReferenceTitle('测试知识库'), '测试知识库')
+  assert.equal(decodeReferenceTitle('%E6%B5%8B%E8%AF%95%E7%9F%A5%E8%AF%86%E5%BA%93'), '测试知识库')
+  assert.equal(decodeReferenceTitle('%E6%B5%8B%'), '%E6%B5%8B%')
+})
+
+test('页标题缺失时用构造编号兜底，不再空白一片', () => {
+  const model = referenceFixture().renderModel!
+  model.pageTitle = ''
+  model.constructions.forEach((item) => { item.systemName = item.constructionCode })
+  assert.equal(referencePageHeading(model).title, model.constructions.map(item => item.constructionCode).join(' / '))
 })

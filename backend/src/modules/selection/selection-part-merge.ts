@@ -44,6 +44,15 @@ export type SelectionPartSnapshot = {
   targetKComparator: "LTE" | "LT";
   targetKSource: SelectionTargetKSource | null;
   targetKNeedsRecheck: boolean;
+  /**
+   * 客户自提的保温层厚度约束（mm）。与 targetK 独立：
+   * 「K 达标」不代表厚度满足客户的安全余量，两个条件要同时满足。
+   * 旧快照没有这四个字段，一律按「未提要求」处理。
+   */
+  minThicknessMm?: number | null;
+  minThicknessExclusive?: boolean;
+  maxThicknessMm?: number | null;
+  maxThicknessExclusive?: boolean;
   calculationMode: SelectionCalcMode | null;
   readiness: SelectionPartReadiness;
 };
@@ -56,6 +65,10 @@ export type SelectionPartPatch = {
   targetKComparator?: "LTE" | "LT";
   targetKSource?: SelectionTargetKSource | null;
   calculationMode?: SelectionCalcMode | null;
+  minThicknessMm?: number | null;
+  minThicknessExclusive?: boolean;
+  maxThicknessMm?: number | null;
+  maxThicknessExclusive?: boolean;
 };
 
 export type SelectionTaskPatch = {
@@ -93,6 +106,21 @@ export function partLabel(part: SelectionApplicationPart) {
 
 const sameStringArray = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join("|") === [...b].sort().join("|");
+
+/**
+ * 厚度上下限是否互斥（不存在任何厚度能同时满足）。
+ * 两端都有值才可能冲突；端点相等时只有带严格比较（>x 且 <x）才是空集。
+ */
+export function thicknessBoundsConflict(
+  minMm: number | null | undefined,
+  minExclusive: boolean | undefined,
+  maxMm: number | null | undefined,
+  maxExclusive: boolean | undefined
+): boolean {
+  if (minMm == null || maxMm == null) return false;
+  if (minMm > maxMm) return true;
+  return minMm === maxMm && Boolean(minExclusive || maxExclusive);
+}
 
 /** 目标 K 必须是有限正数；≤0 或 NaN 一律视为无效输入，不静默改成默认值 */
 export function isValidTargetK(value: unknown): value is number {
@@ -158,6 +186,10 @@ export function mergeSelectionPatch(
         targetKComparator: partPatch.targetKComparator ?? "LTE",
         targetKSource: partPatch.targetKSource ?? (partPatch.targetK != null ? "USER_INPUT" : null),
         targetKNeedsRecheck: false,
+        ...(partPatch.minThicknessMm != null ? { minThicknessMm: partPatch.minThicknessMm } : {}),
+        ...(partPatch.minThicknessExclusive ? { minThicknessExclusive: true } : {}),
+        ...(partPatch.maxThicknessMm != null ? { maxThicknessMm: partPatch.maxThicknessMm } : {}),
+        ...(partPatch.maxThicknessExclusive ? { maxThicknessExclusive: true } : {}),
         calculationMode: partPatch.calculationMode ?? null,
         readiness: "INCOMPLETE"
       }];
@@ -206,6 +238,55 @@ export function mergeSelectionPatch(
         invalidated.push({ partId: before.id, applicationPart: before.applicationPart, code: "TARGET_CHANGED", reason: `${partLabel(before.applicationPart)}比较方式已改，需要重新筛选` });
       }
       changed = true;
+    }
+    /**
+     * 客户自提的厚度约束。与 K 一样属于「目标条件」：
+     * 改了下限就必须重筛，否则会拿旧条件下的档位继续当结论。
+     */
+    const thicknessTouched = partPatch.minThicknessMm !== undefined || partPatch.maxThicknessMm !== undefined
+      || partPatch.minThicknessExclusive !== undefined || partPatch.maxThicknessExclusive !== undefined;
+    if (thicknessTouched) {
+      const hasNewMin = partPatch.minThicknessMm !== undefined;
+      const hasNewMax = partPatch.maxThicknessMm !== undefined;
+      let nextMin = hasNewMin ? partPatch.minThicknessMm ?? null : (before.minThicknessMm ?? null);
+      let nextMax = hasNewMax ? partPatch.maxThicknessMm ?? null : (before.maxThicknessMm ?? null);
+      let nextMinEx = partPatch.minThicknessExclusive !== undefined ? partPatch.minThicknessExclusive : Boolean(before.minThicknessExclusive);
+      let nextMaxEx = partPatch.maxThicknessExclusive !== undefined ? partPatch.maxThicknessExclusive : Boolean(before.maxThicknessExclusive);
+      /**
+       * 客户改厚度要求时是在**重述**这条约束，旧的那一端必须跟着退场。
+       *
+       * 以前本轮没说下限就沿用旧值，于是第 1 轮「保温层厚度 >40mm」叠上第 2 轮「<30mm」，
+       * 落库成 40 < 厚度 < 30 的恒空集；界面上只显示「没有符合条件的档位」，
+       * 客户完全看不出是自己上一句的条件还在生效（实测会话 7e64bd45 同款路径）。
+       *
+       * 只在两端真的打架时才替换：分两轮分别给上下限（先「>40」，再说「≤60」）
+       * 是正常的叠加，不能清掉——那会把客户刚提的下限悄悄丢掉。
+       */
+      if (thicknessBoundsConflict(nextMin, nextMinEx, nextMax, nextMaxEx)) {
+        if (hasNewMin && !hasNewMax) {
+          nextMax = null;
+          nextMaxEx = false;
+        } else if (hasNewMax && !hasNewMin) {
+          nextMin = null;
+          nextMinEx = false;
+        } else if (hasNewMin && hasNewMax) {
+          // 同一句话里自己给的上下限就互斥：没有可替换的旧条件，只能把矛盾如实抛给客户
+          warnings.push(`${partLabel(before.applicationPart)}：保温层厚度下限 ${nextMin}mm 大于上限 ${nextMax}mm，这两个条件不可能同时满足，请确认后再筛`);
+        }
+      }
+      const minChanged = nextMin !== (before.minThicknessMm ?? null) || nextMinEx !== Boolean(before.minThicknessExclusive);
+      const maxChanged = nextMax !== (before.maxThicknessMm ?? null) || nextMaxEx !== Boolean(before.maxThicknessExclusive);
+      if (minChanged || maxChanged) {
+        after.minThicknessMm = nextMin;
+        after.minThicknessExclusive = nextMinEx;
+        after.maxThicknessMm = nextMax;
+        after.maxThicknessExclusive = nextMaxEx;
+        after.readiness = "INCOMPLETE";
+        if (!invalidated.some(item => item.partId === before.id)) {
+          invalidated.push({ partId: before.id, applicationPart: before.applicationPart, code: "TARGET_CHANGED", reason: `${partLabel(before.applicationPart)}保温层厚度要求已改，需要重新筛选` });
+        }
+        changed = true;
+      }
     }
     parts[index] = after;
   }

@@ -21,7 +21,27 @@ export const solutionSchemeDocumentSchema = z.object({
   sections: z.array(z.object({
     heading: z.string().min(1),
     paragraphs: z.array(z.string()),
-    table: z.object({ headers: z.array(z.string()), rows: z.array(z.array(z.string())) }).optional()
+    table: z.object({ headers: z.array(z.string()), rows: z.array(z.array(z.string())) }).optional(),
+    /**
+     * 段落 / 小标题 / 表格按顺序交错输出。
+     * 多套体系的传热系数推导要放在同一个章节里，每套一段文字 + 一张逐层表，
+     * 光靠单数 table 字段放不下（客户 2026-12-01：分成多个章节看着太麻烦）。
+     */
+    blocks: z.array(z.discriminatedUnion("type", [
+      z.object({ type: z.literal("subheading"), text: z.string().min(1) }).strict(),
+      z.object({ type: z.literal("paragraph"), text: z.string() }).strict(),
+      z.object({ type: z.literal("table"), headers: z.array(z.string()), rows: z.array(z.array(z.string())) }).strict()
+    ])).optional(),
+    /**
+     * 章节插图（产品体系构造图 / 构造节点图）。
+     * 只接受由已冻结图片字节生成的 data URL——Chromium 出 PDF 时全部外网请求被拦截，
+     * 外链图片一定加载不出来，所以这里必须内嵌，且不接受 SVG/HTML 以免注入。
+     */
+    figures: z.array(z.object({
+      imageDataUrl: z.string().regex(/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=\r\n]+$/),
+      caption: z.string().min(1),
+      note: z.string().optional()
+    }).strict()).optional()
   }).strict()).min(1),
   issues: z.array(z.string()),
   provenance: z.record(z.string(), z.unknown())

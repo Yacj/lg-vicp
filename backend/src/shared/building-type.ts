@@ -87,9 +87,16 @@ export function resolveBuildingType(input: string | null | undefined): BuildingT
   return { status: "RESOLVED", value: best.rule.value, matchedBy: best.rule.matchedBy, needsConfirmation: best.rule.needsConfirmation };
 }
 
-/** 与甲方口径一致的引导话术：城市与建筑类型缺一不可 */
+/**
+ * 引导话术：城市与建筑类型缺一不可。
+ * 口吻按「助手向客户说明」来写——先「麻烦说明」，再说「以便更好地为您推荐」，
+ * 不再用「要更好地为你推荐」这种把系统诉求摆在客户面前的写法；
+ * 只缺一项时也只用一句请求，不附带技术解释，避免把追问写成说明书。
+ */
 export function buildingTypeQuestion(missing: { city: boolean; buildingType: boolean }): string {
-  if (missing.city && missing.buildingType) return "要更好地为你推荐，还需要知道项目在哪个城市，以及是民用（居住）还是公共建筑。直接告诉我就行。";
-  if (missing.city) return "还缺项目所在的城市。告诉我城市，我按这个地区往下推荐。";
-  return "这个项目是民用（居住）住宅，还是公共建筑？";
+  if (missing.city && missing.buildingType)
+    return "麻烦说明项目在哪个城市、是居住（民用住宅）还是公共建筑，以便更好地为您推荐。";
+  if (missing.city)
+    return "为了给您更好的推荐，麻烦说明一下项目所在的城市。";
+  return "这个项目是居住（民用住宅），还是公共建筑？";
 }

@@ -26,9 +26,6 @@ export function buildRegisterPasswordBody(form: ClientRegisterForm): { ok: true,
     return { ok: false, error: '请先阅读并同意用户协议和隐私政策' }
   }
   const companyName = form.companyName?.trim()
-  if (form.businessIdentity === 'DESIGNER' && !companyName) {
-    return { ok: false, error: '设计师必须填写单位名称' }
-  }
 
   return {
     ok: true,

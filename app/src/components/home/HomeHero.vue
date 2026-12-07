@@ -23,7 +23,7 @@ const emit = defineEmits<{
         @click="emit('ask')"
       >
         <text>去问问筑小格</text>
-        <wd-icon name="arrow-right" size="24rpx" />
+        <wd-icon name="right" size="24rpx" />
       </view>
     </view>
 
@@ -80,7 +80,7 @@ const emit = defineEmits<{
 .home-hero__figure {
   position: absolute;
   right: -26rpx;
-  bottom: -32rpx;
+  bottom: -8rpx;
   width: 294rpx;
   height: 294rpx;
   pointer-events: none;

@@ -59,16 +59,13 @@ const departmentPlaceholder = computed(() => {
 const visibilityRadioStyle = [
   '--wot-radio-button-bg: var(--app-bg-surface)',
   '--wot-radio-button-checked-bg: var(--app-action-primary-soft)',
-  '--wot-radio-button-border-radius: 8rpx',
+  '--wot-radio-button-border-radius: 12rpx',
   '--wot-radio-button-min-width: 0',
-  '--wot-radio-button-padding: 12rpx 20rpx',
+  '--wot-radio-button-max-width: none',
+  '--wot-radio-button-margin: 0',
+  '--wot-radio-button-padding: 22rpx 28rpx',
   '--wot-radio-label-color: var(--app-text-secondary)',
-].join(';')
-
-const scopeRadioStyle = [
-  visibilityRadioStyle,
-  '--wot-radio-button-padding: 8rpx 16rpx',
-  '--wot-radio-label-font-size: 24rpx',
+  '--wot-radio-label-font-size: 28rpx',
 ].join(';')
 
 watch(visibility, (next, prev) => {
@@ -148,7 +145,7 @@ function handleDepartmentSelect({ index }: { index: number }) {
         class="project-visibility-fields__scope"
         direction="horizontal"
         type="button"
-        :custom-style="scopeRadioStyle"
+        :custom-style="visibilityRadioStyle"
       >
         <wd-radio value="ALL">
           全部
@@ -171,7 +168,7 @@ function handleDepartmentSelect({ index }: { index: number }) {
           <text :class="departmentLabel ? 'project-visibility-fields__value' : 'project-visibility-fields__placeholder'">
             {{ departmentLabel || departmentPlaceholder }}
           </text>
-          <wd-icon v-if="departments.length > 1" name="arrow-right" size="28rpx" color="var(--app-text-tertiary)" />
+          <wd-icon v-if="departments.length > 1" name="right" size="28rpx" color="var(--app-text-tertiary)" />
         </view>
 
         <view class="project-visibility-fields__children mt-3">
@@ -200,8 +197,22 @@ function handleDepartmentSelect({ index }: { index: number }) {
   line-height: 40rpx;
 }
 
+.project-visibility-fields :deep(.wd-radio-group) {
+  display: flex;
+  width: 100%;
+  gap: 20rpx;
+}
+
+.project-visibility-fields :deep(.wd-radio.is-button) {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+
 .project-visibility-fields__scope {
-  margin-top: 16rpx;
+  margin-top: 20rpx;
 }
 
 .project-visibility-fields__picker {

@@ -233,7 +233,7 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
     ]
   }),
 
-  // ===== 知识中心（标准政策并入标准规范；文件中心待 Admin-Web 实现后接入）=====
+  // ===== 知识中心（标准政策并入标准规范）=====
   directory("知识中心", "/knowledge", 40, {
     icon: "tdesign:book",
     children: [
@@ -430,6 +430,7 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
   directory("AI 运营", "/ai-ops", 70, {
     children: [
       leaf("会话运营", "/ai-ops/conversations", 10, "system:ai:conversation:list"),
+      leaf("用量统计", "/ai-ops/usage", 15, "system:ai:conversation:list"),
       leaf("反馈分析", "/ai-ops/feedbacks", 20, "system:ai:feedback:list", {
         children: actionButtons("/ai-ops/feedbacks", [
           { suffix: "handle", name: "反馈处理", permissionCode: "system:ai:feedback:handle" }
@@ -450,6 +451,15 @@ const MENU_SEED_TREE: MenuSeedNode[] = [
       leaf("部门管理", "/system/dept", 40, "system:dept:list"),
       leaf("岗位管理", "/system/post", 50, "system:post:list"),
       leaf("字典管理", "/system/dict", 60, "system:dict:list"),
+      leaf("文件管理", "/system/files", 62, "file:center:view", {
+        children: actionButtons("/system/files", [
+          { suffix: "upload", name: "文件上传", permissionCode: "file:center:upload" },
+          { suffix: "rename", name: "文件重命名", permissionCode: "file:center:manage" },
+          { suffix: "recycle", name: "文件移入回收站", permissionCode: "file:center:manage" },
+          { suffix: "restore", name: "文件恢复", permissionCode: "file:center:manage" },
+          { suffix: "remove", name: "文件永久删除", permissionCode: "file:center:manage" }
+        ])
+      }),
       // 地区与气候区主数据：城市映射 337 条，供选型第 1 步与热工计算限值共同引用
       leaf("地区与标准", "/system/region", 65, "system:md:region:list", {
         children: [

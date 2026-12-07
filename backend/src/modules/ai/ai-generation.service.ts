@@ -1,9 +1,18 @@
+import { calculateCustomConstruction, formatCustomResult, missingHint, parseCustomLayers } from "../thermal/custom-construction-calculation.js";
 import { solutionSelectionSummary } from "./solution-selection-summary.js";
 import { reportNextStep } from "./report-next-step.js";
 import { renderReferenceDataConflict } from "../../shared/reference-data-conflict.js";
+import { displayThickness, plateThicknessFor } from "../../shared/insulation-plate.js";
+import { TRADITIONAL_MATERIALS } from "../../shared/traditional-materials.js";
+import { parseThicknessRecalcIntent, parseThicknessRecalcLoose } from "../thermal/parse-thickness-recalc.js";
 import { resolveDomainTurn } from "./ai-domain-turn-decision.service.js";
-import { absorbCustomerSelection, applySelectionDeltaTurn, type AbsorbSelectionResult } from "../selection/selection-turn.service.js";
-import { loadActiveTask } from "../selection/selection-task.service.js";
+import { expandBusinessAliases } from "../selection/selection-turn.service.js";
+import { absorbCustomerSelection, applySelectionDeltaTurn, customerPreviouslyNamedSystem, type AbsorbSelectionResult } from "../selection/selection-turn.service.js";
+import { parseExplicitTargetK } from "../selection/selection-target-k-parse.js";
+import { describeThicknessBound } from "../selection/selection-thickness-parse.js";
+import { applySelectionTaskPatch, loadActiveTask } from "../selection/selection-task.service.js";
+import { pickThicknessFirstOptions } from "../selection/thickness-first-answer.js";
+import { systemFamilyOptions } from "../selection/system-families.js";
 import { querySolutionCandidates } from "./solution-candidate-query.service.js";
 import { solutionUnchangedAnswer } from "./solution-unchanged-answer.js";
 import { explainReadOnlyReferenceAvailability } from "./read-only-reference-availability.service.js";
@@ -35,9 +44,10 @@ import { currentConfirmedPageLookup } from "./confirmed-page-lookup-state.js";
 import { storeReferencePageBlocks, type ReferencePageBlock } from "./reference-page.js";
 import { generateObject, streamText, type LanguageModelUsage, type ModelMessage } from "ai";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, like, lte, sql } from "drizzle-orm";
 import { env } from "../../config/env.js";
-import { aiAgentRuns, aiConversations, aiMessageAttachments, aiMessages, constructionSchemes, projects, thermalReferenceRows, thermalStandardLimits } from "../../db/schema.js";
+import { readConsumableReferencePages, toReferencePageBlock } from "./ai-reference-pages.service.js";
+import { aiAgentRuns, aiConversations, aiMessageAttachments, aiMessages, constructionSchemes, insulationSystems, knowledgeDocumentVersions, knowledgePages, projects, systemThicknessRules, thermalReferenceRows, thermalStandardLimits } from "../../db/schema.js";
 import { AI_SCENES, AUDIT_ACTIONS } from "../../shared/constants.js";
 import { AiError, toAiError } from "../../shared/ai-errors.js";
 import type { AuthUser } from "../../shared/auth-user.js";
@@ -45,8 +55,12 @@ import { ConflictError, NotFoundError, TooManyRequestsError } from "../../shared
 import { canViewProject } from "../../shared/permissions.js";
 import { formatInsulationSystemContext, formatThermalCapabilityContext } from "../../shared/prompt-assembly.js";
 import { isReferenceLookupIntent, isThermalComplianceIntent, resolveAnswerContract } from "../../shared/ai-answer-contract.js";
+import { isIdentityOrCapabilityQuestion } from "../../shared/identity-question.js";
+import { productRecommendationAsk, shouldAppendRecommendationAsk } from "./product-recommendation-ask.js";
+import { groupCandidateBars } from "./comparison-bars.js";
+import { stripInternalReviewNotes } from "../../shared/customer-facing-notes.js";
 import { VICP_BASELINE } from "../../shared/traditional-materials.js";
-import { buildMaterialComparisonPayload, loadTraditionalMaterials, resolveFixedResistance } from "../comparison/material-comparison.service.js";
+import { buildMaterialComparisonPayload, loadTraditionalMaterials, resolveFixedResistance, type MaterialComparisonPayload } from "../comparison/material-comparison.service.js";
 import { isAbortError, startSseStream, writeProgress, writeSse } from "./ai-sse.js";
 import { createProcessingProgress } from "./ai-processing-progress.js";
 import { checkContentFiltered } from "./ai-content-filter.service.js";
@@ -99,6 +113,7 @@ import { generateProductNarrative } from "./product-narrative.js";
 import { generateReferenceQueryNarrative } from "./reference-query-narrative.js";
 import { describeReferenceAdjustment } from "./reference-adjustment.js";
 import { isComparisonSelectionWait } from "./agent-choice.js";
+import { findAlternativeSystem } from "../selection/system-alternative.js";
 import type { ComparisonContext, ProductComparisonResult } from "./compare-product.js";
 import {
   describeChatImages,
@@ -113,6 +128,69 @@ import {
  * 以前两处各写各的：落库跳过了，推送没跳过，于是同一个回答「刚生成」有表、
  * 「从历史记录进来」没表，客户以为历史记录丢了东西。
  */
+/**
+ * 从客户这句话里认构造编号（外墙A1-3 / A1-3）。
+ * 默认只算默认构造（A1-1），客户明确点名别的编号才放开——这是客户提的口径，
+ * 因为其它构造主墙体导热系数低，容易算出更薄却不符合工程实际的结果。
+ */
+/**
+ * 候选表格只画默认构造。
+ *
+ * 图集一页并排 A1-1~A1-4 四套构造，全画出来客户找不到重点；
+ * 系统默认也只算 A1-1（其余构造基层导热系数低，容易被误选）。
+ * 表格数据走的是 pageReferences（不是 referenceQuery），所以过滤必须挂在这里。
+ */
+let defaultCodeCache: { key: string, codes: Set<string>, at: number } | null = null
+async function loadDefaultSchemeCodeSet(db: { execute?: Function }, systemIds: string[]): Promise<Set<string>> {
+  const key = [...systemIds].sort().join(",")
+  if (defaultCodeCache && defaultCodeCache.key === key && Date.now() - defaultCodeCache.at < 60_000) return defaultCodeCache.codes
+  try {
+    const rows = await (db as unknown as {
+      select: (fields: Record<string, unknown>) => {
+        from: (table: unknown) => { where: (cond: unknown) => Promise<Array<{ schemeCode: string }>> }
+      }
+    }).select({ schemeCode: constructionSchemes.schemeCode })
+      .from(constructionSchemes)
+      .where(and(
+        eq(constructionSchemes.isDefault, true),
+        systemIds.length ? inArray(constructionSchemes.systemId, systemIds) : undefined
+      ))
+    const codes = new Set(rows.map(row => String(row.schemeCode ?? "").replace(/^(外墙|屋面)/, "").trim()).filter(Boolean))
+    defaultCodeCache = { key, codes, at: Date.now() }
+    return codes
+  }
+  catch { return new Set() }
+}
+
+function filterReferencePagesByConstructionCodes<T>(pages: T[], codes: Set<string>): T[] {
+  if (!codes.size) return pages
+  return pages.map(page => {
+    /* eslint-disable @typescript-eslint/no-explicit-any */
+    const raw = page as any
+    const model = raw?.renderModel as { constructions?: Array<Record<string, unknown>>, systems?: Array<Record<string, unknown>> } | null | undefined
+    if (!model) return page
+    const key = Array.isArray(model.constructions) ? "constructions" : Array.isArray(model.systems) ? "systems" : null
+    if (!key) return page
+    const list = model[key] as Array<Record<string, unknown>>
+    const kept = list.filter(item => codes.has(String(item.constructionCode ?? "").replace(/^(外墙|屋面)/, "").trim()))
+    if (!kept.length || kept.length === list.length) return page
+    return { ...raw, renderModel: { ...model, [key]: kept } } as T
+    /* eslint-enable @typescript-eslint/no-explicit-any */
+  })
+}
+
+export function pointedSchemeCodeFromMessage(message: string): string | null {
+  /**
+   * 客户说「A3」时指的是图集里屋面的平屋面（正置）构造，对应方案编号 屋面Ⅰ-P1。
+   * 注意数据里还有「外墙A3-2 / A3-3」，必须按部位区分，不能一律映射。
+   */
+  if (/\bA3\b|A3(?![\-\d])/i.test(String(message ?? "")) && /屋面|屋顶/.test(String(message ?? ""))) return "屋面Ⅰ-P1";
+  const match = String(message ?? "").match(/(?:外墙|屋面)?\s*([A-Ha-h]\d{1,2}-\d{1,2})/)
+  if (!match) return null
+  const code = String(match[1]).toUpperCase()
+  return message.includes("屋面") ? `屋面${code}` : `外墙${code}`
+}
+
 export function shouldPushSelectionTables(input: { hasPayload: boolean, storedComparison: unknown, reportQueued: boolean }) {
   return input.hasPayload && !input.storedComparison && !input.reportQueued;
 }
@@ -129,8 +207,16 @@ export function isExplicitReportRequest(message: string) {
   if (!text) return false;
   // 明确不要报告时一律不算：客户刚说「先不用报告」，不能反过来给他生成一份
   if (/不(用|要|需要|急).{0,4}报告|别.{0,4}报告|报告.{0,4}(先|别|不用)/.test(text)) return false;
-  const direct = /(生成|出|做|整理成|弄|来|给)(一?份|个)?(正式|方案)?报告|报告吧|报告发我|出个报告/.test(text);
+  const direct = /(生成|出|做|整理成|弄|来|给|写|生产)(一?份|个)?(正式|方案|推荐|节能计算)?报告|报告吧|报告发我|出个报告/.test(text);
   if (direct) return true;
+  /**
+   * 客户常用其他说法，实测（13516735065 民用外墙项目方案）连说五次都没出报告：
+   * 「生产设计推荐报告」「报告把材料也加进去」「材料对比加入报告里面」「生产报告」「出方案」。
+   * 这些都不能只认动词，名词组合与「往报告里加东西」同样是要报告。
+   */
+  if (/^.{0,8}(方案|推荐|生产|节能计算|选型|选型推荐)\s*报告$/.test(text)) return true;
+  if (/报告.{0,6}(加|放|写|补|带上)|(加|放|写|补|带上).{0,8}报告/.test(text)) return true;
+  if (/^(生产|出|做|来|给)(一?个|一?份)?(方案|推荐)(吧|呗)?$/.test(text)) return true;
   // 观看型：看看报告 / 看下报告 / 报告看一下 / 报告给我；「报告里/中的…」是在问内容，不是要生成
   const viewing = /看(看|一下|下)?\s*报告|报告.{0,3}(看|读|发|给)/.test(text);
   if (viewing && !/报告(里|中|上|的)/.test(text)) return true;
@@ -179,6 +265,29 @@ export type ActiveGeneration = {
 export const activeGenerations = new Map<string, ActiveGeneration & { lockKey: string; lockToken: string; stopKey: string }>();
 
 /** 会话级生成锁释放（校验 token，避免误删他人锁） */
+/**
+ * 把已经算好的整段话术「流式」发出去。
+ *
+ * 选型追问、推荐结论这些都是模板拼出来的，原来一次 writeSse 把整段丢给前端，
+ * 消息刷地一下整块出现，看着比模型逐字输出生硬得多。
+ * 这里切成十几到几十帧、每帧隔十几毫秒发出去，前端本来就按 delta 追加，不用改。
+ */
+async function writeStreamedDelta(reply: Parameters<typeof writeSse>[0], text: string): Promise<void> {
+  const content = String(text ?? "");
+  if (!content) return;
+  // 短句不用拆，拆了反而一顿一顿
+  if (content.length <= 28) {
+    writeSse(reply, "delta", { text: content });
+    return;
+  }
+  const frames = Math.min(48, Math.max(8, Math.ceil(content.length / 6)));
+  const size = Math.ceil(content.length / frames);
+  for (let offset = 0; offset < content.length; offset += size) {
+    writeSse(reply, "delta", { text: content.slice(offset, offset + size) });
+    await new Promise(resolve => setTimeout(resolve, 18));
+  }
+}
+
 export async function releaseGenerationLock(app: FastifyInstance, lockKey: string, lockToken: string) {
   if (await app.redis.get(lockKey) === lockToken) await app.redis.del(lockKey);
 }
@@ -244,6 +353,90 @@ export async function enforceAiRateLimit(app: FastifyInstance, userId: string) {
   }
 }
 
+/**
+ * 客户只给了 K 值时的参考厚度：用最常见的构造算一遍。
+ * 选 I型薄抹灰 + 外墙A1-1 + 当量口径，因为这是图集里默认组合，
+ * 客户拿去和当地要求比对时不会离谱。查不到就返回 null（宁可不说，也不编）。
+ */
+async function buildReferenceThicknessHint(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  targetK: number,
+  message = ""
+): Promise<string | null> {
+  /**
+   * 客户说「外模板」就该按外模板算，不能一律拿薄抹灰套。
+   * 这里按关键词挑体系，认不出来才退回薄抹灰（最常见的那个）。
+   */
+  const FAMILY_KEYWORD: Array<[RegExp, string, string]> = [
+    [/超低能耗/, "I型超低能耗建筑用VICP薄抹灰外保温系统", "超低能耗薄抹灰"],
+    [/外模板/, "I型VICP复合外模板保温系统", "I型复合外模板"],
+    [/装饰板/, "I型VICP复合保温装饰板保温系统", "I型复合保温装饰板"],
+    [/加气混凝土/, "I型VICP复合加气混凝土板墙体系统", "I型复合加气混凝土板"],
+    [/夹芯板|夹心板/, "VICP金属面夹芯板系统", "金属面夹芯板"],
+    [/屋面/, "Ⅰ型VICP屋面保温系统", "I型屋面"],
+    [/薄抹灰/, "I型VICP薄抹灰外保温系统", "I型薄抹灰"]
+  ];
+  const picked = FAMILY_KEYWORD.find(([pattern]) => pattern.test(message));
+  const systemName = picked?.[1] ?? "I型VICP薄抹灰外保温系统";
+  const label = picked?.[2] ?? "I型薄抹灰";
+  try {
+    const rows: Array<{ thickness: unknown, kValue: unknown, schemeCode: string }> = await db.select({
+        thickness: thermalReferenceRows.thicknessMm,
+        kValue: thermalReferenceRows.kValue,
+        schemeCode: constructionSchemes.schemeCode
+      })
+      .from(thermalReferenceRows)
+      .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
+      .innerJoin(insulationSystems, eq(insulationSystems.id, constructionSchemes.systemId))
+      .where(and(
+        eq(insulationSystems.name, systemName),
+        eq(constructionSchemes.isDefault, true),
+        eq(thermalReferenceRows.calculationMode, "EQUIVALENT"),
+        lte(thermalReferenceRows.kValue, targetK)
+      ))
+      .orderBy(asc(thermalReferenceRows.thicknessMm))
+      .limit(1);
+    const hit = rows[0];
+    if (!hit) return null;
+    const thickness = Number(hit.thickness);
+    const kValue = Number(hit.kValue);
+    /**
+     * 横向对比必须走客户《VICP板与传统保温材料对比表》，不能凭经验写死。
+     * 原先这里的「XPS 105 / EPS 145 / 岩棉 160」是手写的，和对比表的 5.2× / 7× 对不上，
+     * 而且 EPS 压根不在客户的五种材料里——客户拿文档一对就发现数字是假的。
+     */
+    const compareLines = TRADITIONAL_MATERIALS.map(material => {
+      const ratio = material.ratioH05;
+      const mm = Math.ceil(thickness * ratio.max);
+      const ratioText = Math.abs(ratio.min - ratio.max) < 0.01
+        ? `${ratio.max}×`
+        : `${ratio.min}∽${ratio.max}×`;
+      return `- ${material.name}　${mm}mm（${ratioText}VICP）`;
+    });
+    const woolRatio = TRADITIONAL_MATERIALS.find(item => /岩棉/.test(item.name))?.ratioH05.max;
+    return [
+      `先给个参考（当量口径）：按 **${/屋面/.test(message) ? "120mm 钢筋混凝土楼板" : "200mm 钢筋混凝土"} + ${label}（${hit.schemeCode}）** 算，`,
+      `K≤${targetK} 大概需要 **${thickness}mm**（K=${kValue.toFixed(3)}）。`,
+      `—— 通用构造参考值，分层口径会更薄。`,
+      "",
+      `**同样 K≤${targetK}，各家要多厚**（按客户对比表的厚度比值换算）`,
+      "",
+      `- **VICP 板**　${thickness}mm ← 基线`,
+      ...compareLines,
+      "",
+      woolRatio
+        ? `**VICP 的优势**：同样保温效果，厚度约为岩棉的 1/${woolRatio}，外墙面层荷载小、不占室内空间；芯材为无机材料，A 级不燃。`
+        : "**VICP 的优势**：同样保温效果所需厚度远小于传统材料，外墙面层荷载小、不占室内空间；芯材为无机材料，A 级不燃。",
+      "",
+      "（倍数取自对比表「同一节能标准下所用材料厚度比值」，未计构造层；正式方案以表格数值为准。）"
+    ].join("\n");
+  }
+  catch {
+    return null;
+  }
+}
+
 export async function streamConversationReply(options: {
   app: FastifyInstance;
   request: FastifyRequest;
@@ -270,7 +463,8 @@ export async function streamConversationReply(options: {
   /** 覆盖 done.sources 映射（B 端版本测试可裁剪调试字段） */
   mapSources?: (hits: readonly WikiHit[]) => unknown;
 }): Promise<void> {
-  const { app, request, reply, user, conversation, content, attachmentFileIds, optionId, optionIds, selectedIds, selectedProductIds, action, confirmAction, selectionKind, knowledgeChunks: providedChunks, mapSources } = options;
+  const { app, request, reply, user, conversation, content: rawContent, attachmentFileIds, optionId, optionIds, selectedIds, selectedProductIds, action, confirmAction, selectionKind, knowledgeChunks: providedChunks, mapSources } = options;
+  const content = rawContent ?? "";
   const startedAt = Date.now();
   const requestId = request.id;
 
@@ -554,8 +748,15 @@ export async function streamConversationReply(options: {
    * 把客户问的标准要求完全盖掉。
    */
   const complianceQuestion = isThermalComplianceIntent(content);
+  /**
+   * 身份/能力类问题（你是谁、介绍下自己、你能干什么）同样不进选型。
+   * 会话里只要挂着一个没做完的选型任务，选型吸收会把任何一句话都当成在补条件，
+   * 最后用「还缺城市」盖掉自我介绍——客户问「你是谁」，收到的却是「要更好地为你推荐…」。
+   */
+  const identityQuestion = isIdentityOrCapabilityQuestion(content);
+  const skipSelectionTurn = complianceQuestion || identityQuestion;
   // 选型增量是辅助能力：抽不到、读不到任务都不应打断本轮回答
-  const selectionTurn = solutionEnabled && !complianceQuestion
+  const selectionTurn = solutionEnabled && !skipSelectionTurn
     ? await applySelectionDeltaTurn(solutionContext, content, domainDecision?.semantic?.selectionDelta ?? null)
       .catch((error: unknown) => {
         // 吞掉但必须留痕：选型链路的异常不能静默，否则排查时只剩"没有进入选型"
@@ -563,30 +764,294 @@ export async function streamConversationReply(options: {
         return null;
       })
     : null;
-  const absorbed: AbsorbSelectionResult | null = solutionEnabled
-    ? await absorbCustomerSelection(solutionContext, content).catch((): AbsorbSelectionResult | null => (
-      selectionTurn?.blockedFormal
-        ? { hold: selectionTurn.followUp || null, recommendNow: false, dto: selectionTurn.dto }
-        : null
-    ))
+  // 合规提问以前只拦了增量、没拦吸收，仍会被追问「要做哪套系统」；这里一并跳过
+  console.log("[ABS_CALL] enabled=%s skip=%s msg=%s", solutionEnabled, skipSelectionTurn, String(content).slice(0, 30));
+  const absorbed: AbsorbSelectionResult | null = solutionEnabled && !skipSelectionTurn
+    ? await absorbCustomerSelection(solutionContext, content)
+      .catch((error: unknown) => {
+        app.log?.warn?.({ content, err: error }, "选型吸收失败，本轮按普通对话继续");
+        return selectionTurn?.blockedFormal
+          ? { hold: selectionTurn.followUp || null, recommendNow: false, dto: selectionTurn.dto }
+          : null;
+      })
     : null;
+  /**
+   * 后置守卫：客户这轮**一个字都没提系统**时，任务里不该留着体系。
+   *
+   * 前面在选型入口已经清过一次，但一句话给全条件的路径（「芜湖 民用 外墙 k0.5 当量」）
+   * 仍会带着 I/Ⅱ 型薄抹灰出结果——说明还有别的写入点（模型增量 / 补默认）在入口之后生效。
+   * 客户要求「系统是必须要选的」，所以在这里兜最后一次：清掉并把进度打回「请选系统」，
+   * 前端据此出选择卡片。
+   */
+  const absorbedDto = absorbed?.dto ?? null;
+  if (absorbed && absorbedDto && absorbedDto.parts.length > 0) {
+    const mentionsSystem = /VICP|薄抹灰|外模板|装饰板|加气|夹芯|夹心|屋面/i.test(content);
+    const wantsDefaultPick = /看着推荐|你推荐|你定|随便|都行|听你的|你看着办/.test(content);
+    const hasAutoScope = absorbedDto.parts.some(part => (part.systemScope?.length ?? 0) > 0);
+    // 客户本轮只是答 K 或口径、但前面已经选过系统时不能清，否则会退回「请选系统」死循环
+    const chosenBefore = hasAutoScope && !mentionsSystem
+      ? await customerPreviouslyNamedSystem(solutionContext, content)
+      : false;
+    if (!mentionsSystem && !chosenBefore && !wantsDefaultPick && hasAutoScope) {
+      try {
+        const clearedDto = await applySelectionTaskPatch(solutionContext, {
+          parts: absorbedDto.parts.map(part => ({
+            applicationPart: part.applicationPart,
+            systemScope: [] as string[],
+            systemScopeNames: [] as string[]
+          }))
+        }, absorbedDto.revision);
+        absorbed.dto = clearedDto;
+        absorbed.hold = clearedDto.progress.nextAsk?.text ?? absorbed.hold;
+        absorbed.recommendNow = false;
+      } catch {
+        // 清不掉就按原样继续，不能因为这步让整轮回答失败
+      }
+    }
+  }
   /**
    * 推送用最新状态：absorbCustomerSelection 在本轮可能改写了任务（例如改城市），
    * 而 selectionTurn 的 dto 是它之前算的。用旧 dto 会让界面停在旧城市。
    */
   const selectionTaskForSse = absorbed?.dto ?? selectionTurn?.dto ?? null;
-  /** 本轮城市被改写时，必须告诉用户「之前的结果已失效」，不能静默换掉条件 */
-  const regionChanged = Boolean(selectionTurn && selectionTaskForSse
-    && selectionTurn.dto.regionName !== selectionTaskForSse.regionName);
+  /**
+   * 本轮城市被改写时，必须告诉用户「之前的结果已失效」，不能静默换掉条件。
+   * 但「第一次填城市」不算改：那时 selectionTurn 的 dto 还没有城市（null），
+   * 一比较就成立，客户开门第一句「我有个芜湖的项目」就会听到
+   * 「已按芜湖市更新项目城市，之前的推荐已作废」——他压根没做过推荐。
+   * 必须有旧城市、且新旧不同，才算真的改了城市。
+   */
+  /**
+   * 城市变更提示统一由 absorbCustomerSelection 给出（它同时看得到改前和改后）。
+   * 这里不再拿两个 dto 相互比较——那个比较既会把「首次填城市」误判成改城市，
+   * 又在客户真的改城市时（模型也解析出了新城市、两边相等）一声不响。
+   */
+  // 只有「原来有城市、这次改成了别的」才提示；首轮填城市不算改
+  const regionChanged = Boolean(absorbed?.regionChanged);
   const withRegionNote = (text: string) => (regionChanged
     // 改城市会让原推荐失效：既要说明已改，也要说明旧结果不能再用
     ? `已按${selectionTaskForSse?.regionName ?? "新城市"}更新项目城市，之前的推荐已作废并重新核对。${text}`
     : text);
+  /**
+   * 客户在流程中间问完全不相关的事（联系方式、价格、天气…）时，不要再用流程话术回答。
+   * 实测（13516735065）客户问「设计联系方式」，系统回「兰州市 · I型薄抹灰 · 9 个档位」。
+   *
+   * 判定刻意保守：必须①命中明确的偏题词 ②本轮没有推进任何选型条件，才判偏题。
+   * 客户说「济南」「0.3」「按当量算」这类推进条件的话永远不会被判偏题。
+   */
+  const OFF_TOPIC_PATTERN = /联系方式|怎么联系|联系电话|电话是多少|邮箱|微信|你们是哪|你们厂|公司地址|多少钱|什么价|报价|多久到货|供货周期|天气|股票|PPT|帮我写|工资/;
+  const flowAdvanced = Boolean(
+    (absorbed as { applied?: boolean } | null)?.applied
+    || selectionTurn?.applied
+    || isExplicitReportRequest(content)
+    || /换个系统|换一套|改成|改为|调整成|对比|比较|比一下|出报告|生成报告/.test(content)
+  );
+  /**
+   * 偏题判定：命中偏题词就按偏题处理，不再要求「本轮没推进条件」。
+   * 因为客户说「岩棉板多少钱一平」时，系统会把「岩棉」当成选型条件吸收掉（flowAdvanced=true），
+   * 于是偏题判定失效、又绕回选型话术。这里让偏题词优先。
+   */
+  const offTopicTurn = OFF_TOPIC_PATTERN.test(content);
+  /**
+   * 「还在学习」话术：先说现在能做什么，再说这件事还没学到，不给客户绕圈子。
+   */
+  const OFF_TOPIC_ANSWER = "目前我能做的是保温选型和热工计算：按城市、部位和目标 K 值推荐体系，也能算分层/当量参数、出方案报告。"
+    + "您提到的这个我还在学习，暂时答不上来。如果想继续刚才那套方案，说一声就行。";
   // 先把本轮收到的条件确认一句，再问下一项；否则客户说了 K 却只听到「你要做什么系统」
-  const selectionHold = absorbed?.hold
-    ? `${absorbed.acknowledged ?? ""}${absorbed.hold}`
-    : null;
+  /**
+   * 自定义构造热工计算：不依赖选型任务状态，直接在生成层判一次。
+   * 实测推荐完成后再问「芯材 λ=0.0025…当量导热系数」，absorb 那条分支拿不到任务就跳过了。
+   */
+  const customCalcHold = (() => {
+    const layers = parseCustomLayers(content);
+    if (!layers.some(layer => layer.lambda != null)) return null;
+    const result = calculateCustomConstruction({ layers });
+    return result.missing.length
+      ? ["按热工计算表格口径（R=h/(λ·a)、R0=0.11+ΣR+0.04、K=1/R0）已经能算。", missingHint(result.missing), "",
+        "已识别：" + layers.map(layer => `${layer.name} λ=${layer.lambda ?? "—"} 修正=${layer.correction ?? "—"}${layer.thicknessMm != null ? ` 厚=${layer.thicknessMm}mm` : ""}`).join("；")].join("\n")
+      : formatCustomResult(result);
+  })();
+  /**
+   * 客户先说 K 值、还没说城市时，不要只反问一句。
+   * 用最常用的构造（I型薄抹灰 外墙A1-1、200mm 钢筋混凝土）先算个参考厚度摆在前面，
+   * 追问就从「问了白问」变成「补充信息让结果更准」。
+   * 只挂在「问城市/建筑类型」这一种追问上，其他追问不动。
+   */
+  const thicknessHint = (() => {
+    const holdText = String(absorbed?.hold ?? "");
+    if (!/城市|建筑类型/.test(holdText)) return null;
+    /**
+     * 只在 parts 里找不够：客户「只说了 K，没说城市」时 step1 就阻塞，
+     * parts 可能还没建出来，targetK 是空的。要退回到从原句里解析 K。
+     */
+    const parts = (absorbed?.dto as { progress?: { parts?: Array<{ targetK?: number | null }> } } | undefined)?.progress?.parts ?? [];
+    const fromParts = parts.map(part => part.targetK).find((value): value is number => typeof value === "number" && value > 0);
+    const fromText = (() => {
+      /**
+       * 客户两种写法都有：「K 0.3」和「0.3 的 k 值」。
+       * 只匹配前一种会漏掉后一种，而后者在真实对话里非常常见。
+       */
+      const text = String(content);
+      const forward = text.match(/(?:K|k|传热系数)[^0-9]{0,6}(\d?\.\d{1,3})/);
+      const backward = text.match(/(\d?\.\d{1,3})\s*(?:的)?\s*(?:K|k)\s*值/);
+      const value = forward?.[1] ?? backward?.[1];
+      return value == null ? null : Number(value);
+    })();
+    const targetK = fromParts ?? (fromText != null && fromText > 0 ? fromText : null);
+    return targetK == null ? null : buildReferenceThicknessHint(app.db, targetK, String(content));
+  })();
+  const thicknessHintText = thicknessHint ? await thicknessHint.catch(() => null) : null;
+  /**
+   * 客户对「想让我按厚度优先重选一套吗」的确认（「可以」「好的」）。
+   * 这句以前被澄清层当成「想听建议」拦下，回一句「想看哪类做法」，
+   * 客户明明答应了却什么都没发生。这里直接捞能满足厚度的体系给他。
+   */
+  const thicknessFirstAnswer = (async (): Promise<string | null> => {
+    if (!/^(?:可以|好的|行|是的|好|要|没问题|OK|ok)$/.test(String(content ?? "").trim())) return null;
+    try {
+      const recent = await app.db.select({ content: aiMessages.content }).from(aiMessages)
+        .where(and(eq(aiMessages.conversationId, conversation.id), eq(aiMessages.role, "ASSISTANT")))
+        .orderBy(desc(aiMessages.createdAt)).limit(4);
+      const lastAi = recent.find(item => (item.content ?? "").trim().length > 0)?.content ?? "";
+      if (!/厚度优先/.test(lastAi)) return null;
+
+      const task = await loadActiveTask(app.db, user.id, conversation.id);
+      const part = task?.parts?.find(item => item.targetK != null && item.minThicknessMm != null);
+      if (!part || part.targetK == null || part.minThicknessMm == null) return null;
+
+      const options = await pickThicknessFirstOptions(app, {
+        targetK: Number(part.targetK),
+        minThicknessMm: Number(part.minThicknessMm),
+        minExclusive: Boolean(part.minThicknessExclusive)
+      });
+      const bound = `${part.minThicknessExclusive ? ">" : "≥"}${part.minThicknessMm}mm`;
+      /**
+       * 必须同时下发候选表：只回文字的话，H5 端只看到一段列表，
+       * 客户没法点选、也看不到并列的厚度/K，等于把表格这一层能力丢了。
+       * 厚度用保温板成品厚度，和上面文字里的数字保持一致。
+       */
+      if (options.length) {
+        writeSse(reply, "reference_candidates", {
+          queryRevision: 1,
+          matchesCurrentQuery: true,
+          candidates: options.slice(0, 5).map((item, index) => ({
+            candidateId: `thickness-first-${item.schemeCode}`,
+            position: index + 1,
+            sourceType: "REFERENCE",
+            referenceKind: "THERMAL_ROW",
+            constructionCode: item.schemeCode,
+            systemName: item.systemName,
+            thicknessMm: item.plateThicknessMm,
+            kValue: item.kValue,
+            confirmationEligible: false
+          }))
+        });
+      }
+      /**
+       * 按参考表样式展示：客户要的是图集那种「编号 / 厚度 / 热阻 / 传热阻 / 传热系数」表格，
+       * 而不是一段文字列表（实测 2026-12-01 客户指定「用附件那种表格」）。
+       * 命中体系的构造编号在正文里，按它反查知识页，交给前端渲染成参考表。
+       */
+      if (options.length) {
+        try {
+          const codes = [...new Set(options.map(item => item.schemeCode))].slice(0, 6);
+          const pageIds: string[] = [];
+          for (const code of codes) {
+            const hits = await app.db.select({ id: knowledgePages.id }).from(knowledgePages)
+              .where(and(eq(knowledgePages.parseStatus, "PARSED"), like(knowledgePages.parsedText, `%${code}%`))).limit(2);
+            for (const hit of hits) if (!pageIds.includes(hit.id)) pageIds.push(hit.id);
+          }
+          if (pageIds.length) {
+            const rows = await readConsumableReferencePages(app, pageIds, conversation.projectId, { allowNonCurrent: true });
+            /**
+             * `toReferencePageBlock` 的 matches 恒为空，表格不会高亮。
+             * 这里按「构造编号 + 芯材厚度」对齐到页内 optionId，前端才会把命中的那行标出来。
+             */
+            /** 全局去重：同一构造同一档位可能在当量表、分层表都出现，只保留第一次命中的那页 */
+            const seenOption = new Set<string>();
+            const blocks = await Promise.all(rows.map(async row => {
+              const block = await toReferencePageBlock(app, row);
+              const constructions = block.renderModel?.constructions ?? [];
+              /**
+               * 表格和文字必须取同一批：文字只列 `options.slice(0, 5)`，
+               * 表格若用全部 options 会高亮出文字里没有的档位
+               * （实测文字 5 套、表格 7 条：多出 CB型E1-1 和 Ⅲ型A1-4 80mm）。
+               */
+              const matches = options.slice(0, 5).flatMap(item => {
+                /**
+                 * 构造编号会跨体系复用：外墙A1-4 同时属于 I/Ⅱ/Ⅲ 型复合保温板外贴体系，
+                 * 同编号同厚度在不同体系下 K 也不同。只比编号 + 厚度 + K 仍可能串到隔壁体系，
+                 * 所以再对齐一次体系名（renderModel 的 construction 带 systemName）。
+                 */
+                /**
+                 * 只比构造编号（去掉「外墙」前缀）。体系名不做严格相等——
+                 * renderModel 里的 systemName 和图集体系全名写法不一致（简称 vs 全名），
+                 * 严格比会把绝大部分都挡掉（实测只剩 1 条高亮）。
+                 * 跨体系的同编号档位靠下面的 K 值对齐即可区分。
+                 */
+                const construction = constructions.find(candidate =>
+                  String(candidate.constructionCode ?? "").replace(/^外墙/, "") === item.schemeCode.replace(/^外墙/, ""));
+                if (!construction) return [];
+                /**
+                 * 必须同时对齐 K 值：同一构造同一厚度在图集里可能有多个 K
+                 * （基层墙体不同，例如 A1-1 的 70mm 有 0.258 和 0.404 两行）。
+                 * 只比厚度会把同厚度的其它基层也高亮出来——实测文字推 4 套、表格高亮 9 条。
+                 */
+                const option = construction.options.find(o =>
+                  Number(o.thicknessMm) === Number(item.coreThicknessMm)
+                  && (item.kValue == null || Math.abs(Number(o.kValue) - Number(item.kValue)) < 5e-4));
+                if (!option) return [];
+                return [{ pageId: block.page.pageId, constructionId: construction.constructionId, optionId: option.optionId, fieldKeys: ["kValue", "totalThermalResistance"] }];
+              });
+              /**
+               * 同一构造同一档位可能出现在多页（当量表 + 分层表），
+               * 客户看到的是「文字推 4 套、表格高亮 7 条」，对不上。
+               * 按 constructionId + optionId 去重，一档只留一条。
+               */
+              /**
+               * 去重键不能用 constructionId/optionId：同一构造编号（外墙A1-4）在不同体系下
+               * 会生成不同的 constructionId，按 id 去重等于没去重（实测仍出 7 条）。
+               * 用「构造编号 + 厚度 + K」才能真正确认「是不是同一档」。
+               */
+              const unique = matches.filter(match => {
+                const cons = constructions.find(c => c.constructionId === match.constructionId);
+                const opt = cons?.options?.find(o => o.optionId === match.optionId);
+                const key = `${String(cons?.constructionCode ?? "").replace(/^外墙/, "")}:${opt?.thicknessMm ?? ""}:${Number(opt?.kValue ?? 0).toFixed(4)}`;
+                if (seenOption.has(key)) return false;
+                seenOption.add(key);
+                return true;
+              });
+              return unique.length ? { ...block, matches: unique } : block;
+            }));
+            if (blocks.length) writeSse(reply, "reference_pages", { referencePages: blocks });
+          }
+        } catch {
+          // 表格取不到不影响文字结论
+        }
+      }
+      if (!options.length) {
+        return `按厚度优先也找不到能做到 ${bound} 的档位：在 K≤${Number(part.targetK).toFixed(2)} 的前提下，现有已发布体系都达不到这个厚度。`
+          + "这种情况只能换更大的板型或走非标规格，我可以把各体系的最厚档列给你核对。";
+      }
+      return [
+        `好，那就按厚度优先来——保留 K≤${Number(part.targetK).toFixed(2)} 和厚度 ${bound}，把体系范围放开后，能满足的是这几套：`,
+        "",
+        ...options.slice(0, 5).map(item =>
+          `- **${item.systemName}**（${item.schemeCode}）：保温板 **${item.plateThicknessMm}mm**（芯材 ${item.coreThicknessMm} + 固定层 ${item.fixedLayerMm}），K=${item.kValue.toFixed(3)}`),
+        "",
+        `其中最薄的是 ${options[0]!.plateThicknessMm}mm。要按哪一套出方案报告，直接说构造编号就行。`
+      ].join("\n");
+    } catch {
+      return null;
+    }
+  })();
+
+  const selectionHold = offTopicTurn
+    ? null
+    : (customCalcHold ?? (absorbed?.hold ? `${absorbed.acknowledged ?? ""}${thicknessHintText ? `${thicknessHintText}\n\n` : ""}${absorbed.hold}` : null));
   const recommendNow = absorbed?.recommendNow === true;
+
+
   const directAdvice = domainDecision?.intent === "SOLUTION_ADVICE";
   const adviceQuery = !selectionHold && !recommendNow && directAdvice && Boolean(domainDecision?.requiresCandidateQuery);
   const activeSolution = solutionEnabled && !directAdvice ? await loadActiveSolution(solutionContext) : null;
@@ -682,7 +1147,17 @@ export async function streamConversationReply(options: {
   }
   const directDomainRead = Boolean(domainDecision && (isReferenceRead(domainDecision) || domainDecision.intent === "COMPARE_CANDIDATES" || domainDecision.intent === "CLARIFY" || domainDecision.intent === "COMPLIANCE_CHECK" || directAdvice));
   const pureExplanation = domainDecision?.intent === "KNOWLEDGE_EXPLAIN" && !reportAuthorization && !optionId && !selectedIds?.length && !optionIds?.length;
-  const structuredRequest = !selectionHold && !recommendNow && domainDecision && !domainDecision.semantic?.pageQuery && (domainDecision.mutation === "QUERY" || domainDecision.requiresCandidateQuery)
+  /**
+   * 传统材料对比不要走结构化查询。
+   * 「和岩棉板比一下」以前被判成 MATERIAL_COMPARE + requiresCandidateQuery，
+   * 于是走结构化查询，最后回一句「岩棉板那一侧还缺少可比数据」——
+   * 其实我们自己的对比表（岩棉/热固/GEPS/XPS/聚氨酯）就能算，不该绕开。
+   */
+  const wantsTraditionalCompare = /对比|比较|比一下|比一比|哪个厚|谁更厚/.test(content)
+    && /岩棉|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料/.test(content);
+  const structuredRequest = !selectionHold && !recommendNow && domainDecision && !domainDecision.semantic?.pageQuery
+    && !wantsTraditionalCompare
+    && (domainDecision.mutation === "QUERY" || domainDecision.requiresCandidateQuery)
     ? resolveStructuredReferenceQuery(content, currentTaskState.lastReferenceLookup, { intent: "REFERENCE_LOOKUP" }) : null;
   const structuredReference = structuredRequest?.needsClarification ? null : structuredRequest;
   const allowedTools = selectAllowedToolNames({
@@ -693,10 +1168,17 @@ export async function streamConversationReply(options: {
   const agentModel = providedChunks !== undefined ? null : await resolveAgentModel(runtime, app.db);
   // 查表由共享查询服务执行一次，不能由Tool Loop决定是否补查已发布图集或重复刷新候选。
   const directCalculation = domainDecision?.intent === "THERMAL_CALCULATE" && Boolean(domainDecision.semantic?.calculationRequest);
-  const agentEnabled = Boolean(!selectionCollecting && agentModel && allowedTools.length > 0 && !directCalculation && !domainDecision?.semantic?.calculationRead && !parameterRead && !domainDecision?.semantic?.factRead && domainDecision?.mutation !== "QUERY" && !directDomainRead && !directSolutionReport && !directReferenceReport && !directProductRead && !pureExplanation);
+  /**
+   * 模型常把「…系统，K 0.30，当量计算」误判成要执行热工计算，于是选型明明已经跑出候选，
+   * 最后却回一句「还差几个条件，补齐我就能算」——客户看到 12 条档位却被告知条件不足。
+   * 判据：计算请求没给出具体构造和厚度（本来就没法执行），而选型已有结果 → 按选型回答。
+   */
+  const calcRequestActionable = Boolean(domainDecision?.semantic?.calculationRequest?.schemeId)
+    || domainDecision?.semantic?.calculationRequest?.thicknessMm != null;
+  const agentEnabled = Boolean(!selectionCollecting && agentModel && allowedTools.length > 0 && !directCalculation && !domainDecision?.semantic?.calculationRead && !parameterRead && !domainDecision?.semantic?.factRead && domainDecision?.mutation !== "QUERY" && !directDomainRead && !directSolutionReport && !directReferenceReport && !directProductRead && !pureExplanation && !offTopicTurn);
 
   // Agent 路径由工具按需检索；无工具模型或知识问答注入仍走预检索，避免假装已有 Agent 能力。
-  const needKnowledgeLookup = !selectionCollecting && (adviceQuery || !complianceExplanation && !parameterRead && !domainDecision?.semantic?.calculationRead
+  const needKnowledgeLookup = !selectionCollecting && (offTopicTurn || adviceQuery || !complianceExplanation && !parameterRead && !domainDecision?.semantic?.calculationRead
     && !agentEnabled && !directDomainRead && !directProductRead && capabilities.needKnowledgeSearch);
   if (needKnowledgeLookup && providedChunks === undefined) progress.start("knowledge");
   const { chunks, retrievalFailed } = await loadKnowledgeForGeneration({
@@ -741,19 +1223,85 @@ export async function streamConversationReply(options: {
   /** 对比表数据：落库用，历史回看时能重新渲染 */
   let storedComparison: unknown = null;
   let selectionRecommend: Awaited<ReturnType<typeof querySolutionCandidates>> | null = null;
-  if (recommendNow) {
+  /**
+   * 「把 D4-1 的岩棉改到 55mm，K 是多少」——图集没有这一档时按层数据重算。
+   * 只在选型查不到候选时才生效，查得到就用图集现成的值。
+   */
+  /**
+   * 严格识别（带构造编号）优先；客户刚选完系统时常见「保温厚度改成 90mm」这种说法，
+   * 没有编号也要能用——落到当前选中系统下的构造上重算。
+   */
+  const recalcIntent = parseThicknessRecalcIntent(content) ?? await (async () => {
+    const loose = parseThicknessRecalcLoose(content);
+    if (!loose) return null;
+    const task = await loadActiveTask(app.db, user.id, conversation.id).catch(() => null);
+    const scope = task?.parts?.flatMap(part => part.systemScope ?? []) ?? [];
+    if (!scope.length) return null;
+    try {
+      const [scheme] = await app.db.select({ code: constructionSchemes.schemeCode }).from(constructionSchemes)
+        .where(inArray(constructionSchemes.systemId, scope)).limit(1);
+      if (!scheme) return null;
+      return { code: scheme.code, newThicknessMm: loose.newThicknessMm, layerHint: null, asPlateTotal: true };
+    } catch {
+      return null;
+    }
+  })();
+  /**
+   * 客户要对比的那一轮（「和岩棉板比一下」）不是推荐轮，以前整块逻辑被 `if (recommendNow)` 挡在外面，
+   * 于是永远走不到对比表，只能由模型泛泛回一句「资料里没有岩棉板的参考档位」。
+   * 这里让对比轮也进来：用任务里已确认的 K 和档位算出对比，不重复推送候选表。
+   */
+  const bareCompareTurn = /^(对比|比较|对比一下|比较一下|比一下|比一比)\s*[。！!]?$/.test(content.trim());
+  const wantsCompareTurn = bareCompareTurn
+    || (/对比|比较|比一下|比一比|哪个厚|谁更厚/.test(content)
+      && /岩棉|XPS|EPS|挤塑|聚苯|聚氨酯|传统材料|传统保温|保温材料/.test(content));
+  if (recommendNow || wantsCompareTurn) {
     const active = await loadActiveTask(app.db, user.id, conversation.id).catch(() => null);
     const part = active?.parts.find(item => item.targetK != null) ?? active?.parts[0];
-    selectionRecommend = part?.targetK != null ? await querySolutionCandidates({ ...solutionContext, onEvent: onCandidateEvent }, {
+    /**
+     * 本轮消息里直接带的 K 也要能用：客户一句话给齐条件（「…传热系数 0.3，当量算，给我推荐」）时，
+     * 任务里 K 偶尔没落库（模型抽取波动），以前这一轮就白跑了、还反问 K。
+     * 这里把消息里的 K 作为兜底，不依赖状态机是否记住。
+     */
+    const messageTargetK = (() => {
+      const explicit = parseExplicitTargetK(content)[0]?.targetK;
+      if (explicit != null) return Number(explicit);
+      const hit = /传热系数[^0-9]{0,6}(\d+(?:\.\d+)?)/.exec(content)
+        ?? /[Kk]\s*值?[^0-9]{0,4}(\d+(?:\.\d+)?)/.exec(content);
+      return hit ? Number(hit[1]) : null;
+    })();
+    const effectiveTargetK = part?.targetK != null ? Number(part.targetK) : messageTargetK;
+    selectionRecommend = effectiveTargetK != null ? await querySolutionCandidates({ ...solutionContext, onEvent: onCandidateEvent }, {
       intent: "REFERENCE_LOOKUP",
       metric: "K",
-      targetK: Number(part.targetK),
-      targetValue: Number(part.targetK),
+      targetK: Number(effectiveTargetK),
+      targetValue: Number(effectiveTargetK),
       mode: "MAX_LIMIT",
-      systemIds: part.systemScope?.length ? part.systemScope : undefined,
+      systemIds: part?.systemScope?.length ? part.systemScope : undefined,
+      // 客户点名某个构造（如「外墙A1-3 也看看」）时才放开默认构造限制
+      /**
+       * TODO(全部构造)：客户说「全部构造」时想放开默认构造限制，但用 "*" 放开的实测结果不对
+       * （薄抹灰 2 套体系返回 63 个档位却全部判定不达标，与 A1-1 有 13 档达标矛盾），
+       * 需要先核对放开后的筛选口径再上线，暂按原逻辑只认具体编号。
+       */
+      schemeCode: pointedSchemeCodeFromMessage(content) ?? undefined,
+      /**
+       * 客户说「平屋面（正置）」「坡屋面倒置」这类屋面形式时，按构造名里的中文匹配。
+       * 图集里正置/倒置是两种构造（K 值不同），不能只靠「屋面」两个字。
+       * 只说「平屋面」不带正倒时不传，让两种做法都进候选（客户 2026-11-20 选 A）。
+       */
+      schemeNameIncludes: (() => {
+        const flat = /平屋面/.test(content), slope = /坡屋面/.test(content);
+        const positive = /正置/.test(content), inverted = /倒置/.test(content);
+        if (flat && positive) return "平屋面正置";
+        if (flat && inverted) return "平屋面倒置";
+        if (slope && positive) return "坡屋面正置";
+        if (slope && inverted) return "坡屋面倒置";
+        return undefined;
+      })(),
     }) : null;
     if (selectionRecommend) {
-      await publishCandidateResult({ ...solutionContext, taskState: taskDecision.state, onEvent: onCandidateEvent }, {
+      if (!wantsCompareTurn) await publishCandidateResult({ ...solutionContext, taskState: taskDecision.state, onEvent: onCandidateEvent }, {
         query: selectionRecommend.queryState,
         candidates: selectionRecommend.candidates,
         createdAt: new Date().toISOString()
@@ -769,71 +1317,132 @@ export async function streamConversationReply(options: {
        */
       const selectedCandidateId = (activeSolution as { selectedCandidateIds?: string[] } | null)?.selectedCandidateIds?.[0];
       const candidateList = selectionRecommend.candidates;
-      const selectedIndex = selectedCandidateId
-        ? candidateList.findIndex(item => (item as { candidateId?: string }).candidateId === selectedCandidateId)
-        : -1;
-      const top = selectedIndex >= 0 ? candidateList[selectedIndex] : candidateList[0];
-      // 线上存在「产品层热阻 = 总热阻」的档位，相减为 0，此时回落到表面换热阻 + 基层墙体
-      const fixedResistance = top ? await resolveFixedResistance(app.db, {
-        totalResistance: top.totalThermalResistance ?? null,
-        productResistance: top.productThermalResistance ?? null,
-        substrateMaterial: top.substrateMaterial ?? null,
-        substrateThicknessMm: top.substrateThickness ?? null
-      }).catch(() => null) : null;
+      type Candidate = (typeof candidateList)[number];
+      /**
+       * 客户选了几套体系，就各有一套自己的对比基准。
+       * 以前只取 candidateList[0]：客户明明选了两套，表里却只有一套，
+       * 既没说用的是哪套、也没说另一套去哪了。
+       */
+      // 每个体系出一个代表档位，客户选了两套就出两张表
+      const bars = groupCandidateBars(candidateList, selectedCandidateId);
       // 客户开口要对比才出表；推荐那一轮只做邀请，不硬塞对比结果
       const wantsCompare = /对比|比较|比一比|比一下|比比|哪个好|优势|差别|区别|差在哪|和.{1,8}比|跟.{1,8}比|比.{1,4}怎么样/.test(content);
-      if (top && fixedResistance != null && part?.targetK != null && wantsCompare) {
+      if (bars.length && effectiveTargetK != null && wantsCompare) {
         const materials = await loadTraditionalMaterials(app.db).catch(() => []);
-        const comparison = buildMaterialComparisonPayload({
-          materials,
-          targetK: Number(part.targetK),
-          fixedResistance: fixedResistance.value,
-          fixedResistanceBasis: fixedResistance.basis,
-          vicp: {
-            name: top.systemName ?? "VICP",
-            thicknessMm: top.thicknessMm ?? 0,
-            kValue: top.kValue ?? 0,
-            // 对比表口径：VICP 导热系数 ≤0.005、A2 级不燃。
-            // 之前都传 null，导致表里这两行永远是「—」，客户看不出对比基础。
-            lambda: VICP_BASELINE.thermalConductivity,
-            correctionFactor: 1,
-            combustionGrade: VICP_BASELINE.combustionGrade
-          }
-        });
-        if (comparison) {
+        const built: Array<{ candidate: Candidate; comparison: MaterialComparisonPayload }> = [];
+        for (const candidate of bars) {
+          // 线上存在「产品层热阻 = 总热阻」的档位，相减为 0，此时回落到表面换热阻 + 基层墙体
+          const fixed = await resolveFixedResistance(app.db, {
+            totalResistance: candidate.totalThermalResistance ?? null,
+            productResistance: candidate.productThermalResistance ?? null,
+            substrateMaterial: candidate.substrateMaterial ?? null,
+            substrateThicknessMm: candidate.substrateThickness ?? null
+          }).catch(() => null);
+          if (fixed == null) continue;
+          const comparison = buildMaterialComparisonPayload({
+            materials,
+            targetK: Number(effectiveTargetK),
+            fixedResistance: fixed.value,
+            fixedResistanceBasis: fixed.basis,
+            vicp: {
+              name: candidate.systemName ?? "VICP",
+              thicknessMm: candidate.thicknessMm ?? 0,
+              kValue: candidate.kValue ?? 0,
+              // 对比表口径：VICP 导热系数 ≤0.005、A2 级不燃。
+              // 之前都传 null，导致表里这两行永远是「—」，客户看不出对比基础。
+              lambda: VICP_BASELINE.thermalConductivity,
+              correctionFactor: 1,
+              combustionGrade: VICP_BASELINE.combustionGrade
+            }
+          });
+          if (comparison) built.push({ candidate, comparison });
+        }
+
+        if (built.length) {
+          const primary = built[0]!;
+          const comparison: MaterialComparisonPayload = built.length > 1
+            ? {
+                ...primary.comparison,
+                /** 每套体系各带一份完整对比：材料厚度按各自基准热阻算，不能挤进同一列 */
+                variants: built.map(item => ({
+                  vicp: item.comparison.vicp!,
+                  fixedResistance: item.comparison.fixedResistance,
+                  fixedResistanceBasis: item.comparison.fixedResistanceBasis ?? null,
+                  materials: item.comparison.materials,
+                  notes: item.comparison.notes
+                }))
+              }
+            : primary.comparison;
           storedComparison = comparison;
           writeSse(reply, "material_comparison", comparison);
           // 用真实算出的厚度说话：客户最关心「同样达标，我要多厚、防火够不够」
-          const atTarget = (keyword: string) => comparison.materials
+          const atTarget = (source: MaterialComparisonPayload, keyword: string) => source.materials
             .find(item => item.name.includes(keyword))?.thicknessAtTargets
-            .find(item => Math.abs(item.targetK - Number(part.targetK)) < 1e-9)?.thicknessMm ?? null;
+            .find(item => Math.abs(item.targetK - Number(part!.targetK)) < 1e-9)?.thicknessMm ?? null;
           const pairs = [
-            ["岩棉板", atTarget("岩棉")],
-            ["热固复合聚苯板", atTarget("热固")],
-            ["石墨板 GEPS", atTarget("石墨")],
-            ["XPS", atTarget("挤塑")],
-            ["聚氨酯", atTarget("聚氨酯")]
+            ["岩棉板", atTarget(primary.comparison, "岩棉")],
+            ["热固复合聚苯板", atTarget(primary.comparison, "热固")],
+            ["石墨板 GEPS", atTarget(primary.comparison, "石墨")],
+            ["XPS", atTarget(primary.comparison, "挤塑")],
+            ["聚氨酯", atTarget(primary.comparison, "聚氨酯")]
           ].filter(([, mm]) => typeof mm === "number" && mm! > 0) as Array<[string, number]>;
-          const vicpMm = Number(top.thicknessMm ?? 0);
-          const thinnestOther = pairs.length ? Math.min(...pairs.map(([, mm]) => mm)) : null;
-          const ratio = thinnestOther && vicpMm > 0 ? (thinnestOther / vicpMm).toFixed(1) : "";
-          // 取对比表里倍数最小的那种（聚氨酯 4~3 倍），说法统一到客户手里的表
-          const thinnestRatioMaterial = (comparison.materials ?? [])
+          const vicpMm = Number(primary.candidate.thicknessMm ?? 0);
+          /**
+           * 取对比表里倍数最小的那种（聚氨酯 4.2 倍），说法统一到客户手里的表。
+           * 新格式是「7×H05」「(8.8∽10.6)×H05」，不能再按「~」切最后一段取整数——
+           * 那样会 parse 出 NaN，排序失效、结论句还会冒出半截「×H05」。
+           */
+          const ratioValue = (text: string | null | undefined) => {
+            const value = String(text ?? "");
+            const range = value.match(/\(\s*([\d.]+)\s*[∽~\-]\s*([\d.]+)\s*\)/);
+            if (range) return Number(range[1]);
+            const single = value.match(/([\d.]+)\s*×/);
+            return single ? Number(single[1]) : Number.POSITIVE_INFINITY;
+          };
+          const thinnestRatioMaterial = (primary.comparison.materials ?? [])
             .filter(item => item.thicknessRatioVsVicp)
-            .sort((left, right) => Number.parseInt(left.thicknessRatioVsVicp!.split("~").pop()!, 10) - Number.parseInt(right.thicknessRatioVsVicp!.split("~").pop()!, 10))[0];
+            .sort((left, right) => ratioValue(left.thicknessRatioVsVicp) - ratioValue(right.thicknessRatioVsVicp))[0];
           const ratioText = thinnestRatioMaterial?.thicknessRatioVsVicp ?? "";
-          const thinnestName = thinnestRatioMaterial?.name ?? "传统材料";
-          const fireLine = "防火等级上，VICP 是 A2 级不燃，GEPS、XPS、聚氨酯都是 B1 级；岩棉和 G 型同样是 A2，但厚度要大得多。";
-          // 四项口径齐备：导热系数、多档厚度、级别、防火等级
-          const lambdaLine = `VICP 导热系数按 ≤0.005 算，传统材料从 0.024 到 0.055 不等，导热系数差一倍，厚度就差一倍。`;
-          compareNarrative = `按你要的 K≤${Number(part.targetK).toFixed(2)} 算，VICP 用 ${vicpMm}mm 就够；`
-            + (pairs.length ? `换成${pairs.map(([name, mm]) => `${name}要 ${mm}mm`).join("、")}。` : "")
-            // 倍数用对比表口径（同标准下材料厚度比），不用精算值——
-            // 精算含基层墙体热阻，会把倍数压到 2 倍左右，和表里的 4~3 倍自相矛盾
-            + (ratioText ? `就算最薄的${thinnestName}，同标准下也要做到 VICP 的 ${ratioText} 厚度。` : "")
-            + `${lambdaLine}${fireLine}`
-            + `对${selectionTaskForSse?.regionName ?? "你这边"}的${selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "住宅" : "公建"}外墙来说，直接用 VICP 能省下外墙厚度和锚固、找平这些配套工序。`
-            + `要现在出方案报告吗？说一声我就按这套条件生成。`;
+          /**
+           * 这一段以前是一整块流水句：客户要逐句读才知道「差多少、为什么差、要不要往下走」。
+           * 正文是按 markdown 渲染的，所以这里改成「结论 → 明细 → 差异 → 下一步」的短段结构，
+           * 关键数字加粗；表里已有的逐项厚度在这里只作核对清单，不再揉进段落。
+           */
+          const kText = Number(effectiveTargetK ?? part?.targetK ?? 0).toFixed(2);
+          const thinnestPair = pairs.length
+            ? pairs.reduce((best, item) => (item[1] < best[1] ? item : best))
+            : null;
+          const blocks: string[] = [];
+          /**
+           * 多套体系时结论必须一次说全。
+           * 以前只念第一套的名字（「I型…只需 15mm」），客户看着下面两张表，
+           * 会以为另一套没算出来，或者被误导成只有第一套达标。
+           */
+          const vicpNeeds = built.map(item => ({
+            name: item.comparison.vicp?.name ?? "VICP",
+            mm: Number(item.candidate.thicknessMm ?? 0)
+          }));
+          const vicpText = vicpNeeds.length > 1
+            ? vicpNeeds.map(item => `${item.name} 只需 **${item.mm}mm**`).join("、")
+            : `VICP 只需 **${vicpMm}mm**`;
+          // 结论用引用块：左侧有一条竖线和浅底，客户扫一眼就能停在这里
+          blocks.push(thinnestPair
+            // ratioText 本身已带「倍」（如「4~3 倍」），这里不再补，否则会出现「4~3 倍 倍」
+            ? `> **结论**：K≤${kText} 时，${vicpText}；最省的传统材料（${thinnestPair[0]}）也要 **${thinnestPair[1]}mm**${ratioText ? `，相当于 VICP 的 **${ratioText.replace(/^[\(（]/, "(").replace(/[\)）]$/, ")")}**` : ""}。`
+            : `> **结论**：K≤${kText} 时，${vicpText}。`);
+          if (pairs.length) {
+            blocks.push(["**同目标厚度**（按对比表的厚度倍数换算，向上取整到 1mm）", ...pairs.map(([name, mm]) => `- ${name} **${mm}mm**`)].join("\n"));
+          }
+          blocks.push([
+            "**差在哪**",
+            "- 导热系数：VICP ≤**0.005**（H05 档）/ ≤**0.008**（H08 档）；传统材料 **0.024~0.060**。λ 差一倍，厚度就差一倍",
+            "- 防火：VICP **A2 级不燃**；GEPS、XPS、聚氨酯为 B1；岩棉与 G 型同为 A2，但厚得多"
+          ].join("\n"));
+          blocks.push(built.length > 1
+            ? `对${selectionTaskForSse?.regionName ?? "你这边"}的${selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "住宅" : "公建"}外墙来说，这几套都满足 K≤${kText}，厚度与构造差异见上面的表。`
+            : `对${selectionTaskForSse?.regionName ?? "你这边"}的${selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "住宅" : "公建"}外墙来说，这套厚度最省，也省掉锚固、找平这些配套工序。`);
+          blocks.push("要现在出方案报告吗？说一声我就按这套条件生成。");
+          compareNarrative = blocks.join("\n\n");
         }
       }
     }
@@ -971,13 +1580,36 @@ export async function streamConversationReply(options: {
     if (process.env.SEL_DEBUG) console.warn("SCRIPTED", JSON.stringify({ ok: Boolean(scripted), last: String(lastAssistantTurn).slice(0, 50) }));
     if (scripted) {
       fullText = scripted;
-      writeSse(reply, "delta", { text: fullText });
+      await writeStreamedDelta(reply, fullText);
+      return;
+    }
+    if (offTopicTurn) {
+      /**
+       * 偏题统一一句短的：「资料里查不到 xxx」。
+       * 客户明确要求别写长，也别绕回选型。
+       */
+      const topic = content.replace(/[？?。！!，,]/g, "").trim().slice(0, 16);
+      fullText = topic ? `资料里查不到「${topic}」相关的内容。` : "资料里查不到相关内容。";
+      await writeStreamedDelta(reply, fullText);
       return;
     }
     if (selectionHold) {
       fullText = withRegionNote(selectionHold);
-      writeSse(reply, "delta", { text: fullText });
+      await writeStreamedDelta(reply, fullText);
       return;
+    }
+    /**
+     * 「大概 0.3 的标准」这种说法，模型会反问「您说的这个 0.3，是不是传热系数？」——
+     * 客户已经把指标说清楚了，再反问就是没听懂。这里直接确认并推进到口径。
+     */
+    const standardKValue = /(\d+(?:\.\d+)?)\s*(?:的)?\s*(?:标准|规范|要求|限值|控制值)/.exec(content);
+    if (standardKValue) {
+      const value = Number(standardKValue[1]);
+      if (Number.isFinite(value) && value > 0 && value <= 1) {
+        fullText = `传热系数 K≤${value.toFixed(2)} 我记下了。接下来按当量算，还是分层算？`;
+        await writeStreamedDelta(reply, fullText);
+        return;
+      }
     }
     /**
      * 「出报告」这类要求不交给模型判断要不要调工具：
@@ -1051,14 +1683,151 @@ export async function streamConversationReply(options: {
        */
       const scopeCount = (recPart as { systemScope?: string[] } | undefined)?.systemScope?.length ?? 0;
       const systemLabel = scopeCount > 1 ? `${scopeCount} 套体系` : sysName;
-      const conditions = [selectionTaskForSse?.regionName, selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "居住建筑" : "公共建筑", systemLabel, recK, recMode]
+      /**
+       * 客户提过厚度要求时，必须出现在条件摘要里。
+       * 以前只在「厚度达不到」时才提，一旦有解就半个字不说——
+       * 客户明明说了「保温层厚度要大于30mm」，回答里只有「最薄 50mm」，
+       * 看起来像这条要求被忽略了（实测会话 cb5dbf2b）。
+       */
+      const partThickness = recPart as {
+        minThicknessMm?: number | null; minThicknessExclusive?: boolean;
+        maxThicknessMm?: number | null; maxThicknessExclusive?: boolean;
+      } | undefined;
+      const thicknessCond = partThickness && (partThickness.minThicknessMm != null || partThickness.maxThicknessMm != null)
+        ? describeThicknessBound({
+          minMm: partThickness.minThicknessMm ?? null,
+          minExclusive: Boolean(partThickness.minThicknessExclusive),
+          maxMm: partThickness.maxThicknessMm ?? null,
+          maxExclusive: Boolean(partThickness.maxThicknessExclusive)
+        })
+        : null;
+      const conditions = [selectionTaskForSse?.regionName, selectionTaskForSse?.buildingType === "RESIDENTIAL" ? "居住建筑" : "公共建筑", systemLabel, recK, thicknessCond, recMode]
         .filter(Boolean).join(" · ");
+      /**
+       * 核对结果按「条件 → 结果 → 下一步」分三段，关键数字加粗。
+       * 表格是随 SSE 先推到消息上方的，所以这里写「上方表格」；
+       * 最后一句改成二选一的问法，客户知道可以直接跳过去看对比。
+       */
+      /**
+       * 客户选了几套、实际命中几套，必须说清楚：
+       * 2 套里只有 1 套达标时，表格里只是同一编号的 5 个厚度档，
+       * 看着像数据重复，客户不知道另一套去哪了。
+       */
+      // 按 systemId 兜底统计：只看名字时，个别候选没有 systemName 就会被少算一套
+      const hitSystemKeys = [...new Set(recCandidates
+        .map(item => String((item as { systemId?: string }).systemId ?? item.systemName ?? "").trim())
+        .filter(Boolean))];
+      /**
+       * 没出档位的那几套要说清「为什么」。
+       * 只说「只有 2 套有达标的档位」，客户会以为是系统漏了，或者以为那套产品不行；
+       * 实际常见原因是知识库里的档位没标「当量/分层」口径，被这次筛选排除在外。
+       */
+      let partialScopeNote: string | null = null;
+      if (scopeCount > 1 && hitSystemKeys.length > 0 && hitSystemKeys.length < scopeCount) {
+        const scopeNames = (recPart as { systemScopeNames?: string[] } | undefined)?.systemScopeNames ?? [];
+        const scopeIds = (recPart as { systemScope?: string[] } | undefined)?.systemScope ?? [];
+        const missing = scopeNames
+          .map((name, index) => ({ name, systemId: scopeIds[index] }))
+          .filter(item => !hitSystemKeys.includes(item.systemId ?? item.name));
+        const reasons: string[] = [];
+        for (const item of missing) {
+          if (!item.systemId) continue;
+          try {
+            const rows = await app.db.select({
+              thickness: thermalReferenceRows.thicknessMm,
+              k: thermalReferenceRows.kValue,
+              mode: thermalReferenceRows.calculationMode
+            }).from(thermalReferenceRows)
+              .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
+              .where(eq(constructionSchemes.systemId, item.systemId));
+            if (!rows.length) {
+              reasons.push(`${item.name}：知识库里还没有它的参考档位`);
+            }
+            else if (rows.every(row => row.mode == null)) {
+              reasons.push(`${item.name}：有 ${rows.length} 个档位，但都没标「当量/分层」口径，这次按${recPart?.calculationMode === "LAYERED" ? "分层" : "当量"}筛没纳入——需要核对来源口径`);
+            }
+            else {
+              const usable = rows
+                .filter(row => row.mode == null || row.mode === recPart?.calculationMode)
+                .sort((left, right) => Number(left.k) - Number(right.k))[0];
+              // 当量口径同样要换成保温板成品厚度，否则「最薄 25mm 达不到 K」会和标准表的 40 打架
+              const usablePlate = usable && recPart?.calculationMode === "EQUIVALENT"
+                ? plateThicknessFor(item.name, Number(usable.thickness)).plateMm
+                : Number(usable?.thickness ?? 0);
+              reasons.push(usable && Number(usable.k) > Number(recPart?.targetK ?? 0)
+                ? `${item.name}：最薄 ${usablePlate}mm 时 K=${Number(usable.k).toFixed(3)}，达不到 K≤${Number(recPart?.targetK ?? 0).toFixed(2)}`
+                : `${item.name}：这次没有符合口径的档位`);
+            }
+          }
+          catch { reasons.push(`${item.name}：这次没有查到可用档位`); }
+        }
+        partialScopeNote = `你选的 ${scopeCount} 套体系里，只有 ${hitSystemKeys.length} 套有达标的档位。`
+          + (reasons.length ? `\n- ${reasons.join("\n- ")}` : "");
+      }
+      // 该作用域拿不到 effectiveTargetK，从候选查询条件里取目标 K
+      const scopeTargetK = Number((selectionRecommend as { queryState?: { targetK?: number } }).queryState?.targetK ?? 0);
+      const recommendLines = [
+        `${changedNow ? "**按你刚改的条件重算了一遍**" : "**按你这几个条件筛下来**"}：${conditions}`,
+        /**
+         * 总数和展示条数经常对不上（一共 21 个，表格只放得下 12 条），
+         * 客户会以为系统在虚报。这里把两个数都说清楚。
+         */
+        `合格档位 **${selectionRecommend.matchedCount}** 个`
+          + (selectionRecommend.candidates?.length && selectionRecommend.candidates.length < selectionRecommend.matchedCount
+            ? `（下面列出最薄的 **${selectionRecommend.candidates.length}** 个，其余可按构造编号查）`
+            : "")
+          + (thinnest?.thicknessMm != null
+            ? (() => {
+              /**
+               * 无论当量还是分层，报的都是**保温板成品厚度**（芯材 + 包覆浆料等固定层）。
+               *
+               * 「分层计算」是计算方法（逐层累加热阻，浆料 λ 为「—」不参与），
+               * 不改变「保温板有多厚」这个实物事实。客户 2026-11-30 明确反馈：
+               * 薄抹灰分层时只说 10mm 是错的，保温板实际是 10 + 5 + 5 = 20mm。
+               * 以前这里限定了 isEquivalentMode，分层就退回报芯材，导致对话说 10mm、报告说 20mm。
+               */
+              const shownThickness = thinnest.systemName
+                ? displayThickness(thinnest.systemName, Number(thinnest.thicknessMm),
+                  (recPart as { calculationMode?: string | null } | undefined)?.calculationMode ?? null)
+                : Number(thinnest.thicknessMm);
+              /**
+               * 成品厚度后面带上组成（芯材 X + 固定层 Y）。
+               *
+               * 客户要看成品板厚（下单用），但图集表格里那一列是芯材，
+               * 只报 70mm 会和表里的 45mm 对不上，客户会以为算错了
+               * （实测 2026-12-01：分层 >40mm 时表格 45、文案 70，K 都是 0.159）。
+               * 加上组成就能两头对上，也不用客户自己减。
+               */
+              const plate = thinnest.systemName
+                ? plateThicknessFor(String(thinnest.systemName), Number(thinnest.thicknessMm))
+                : null;
+              const composition = plate?.verified && plate.fixedMm > 0 && plate.plateMm !== Number(thinnest.thicknessMm)
+                ? `，芯材 ${Number(thinnest.thicknessMm)} + 固定层 ${plate.fixedMm}`
+                : "";
+              return `，最薄 **${shownThickness}mm**${composition}（K=${Number(thinnest.kValue).toFixed(3)}${scopeCount > 1 && thinnest.systemName ? `，${thinnest.systemName}` : ""}）`;
+            })()
+            : ""),
+        ...(partialScopeNote ? [partialScopeNote] : []),
+        /**
+         * 客户确认了离谱的 K（如 2.1）就照算，但必须把风险摆在结果里，
+         * 否则客户可能拿「15mm 就达标」去做设计。不改客户的输入，只负责提醒。
+         */
+        ...(scopeTargetK > 1
+          ? [`**注意**：你给的 K=${scopeTargetK.toFixed(2)} 远超常规外墙范围（0.2~0.6），下面是按这个值算的结果，仅供参考；如果本意是 ${(scopeTargetK / 10).toFixed(2)}，说一声我重新算。`]
+          : []),
+        /**
+         * 以前写「或『全都』」，但「全都」实际只返回两套体系的默认构造，客户会以为在糊弄他。
+         * 改成引导客户说具体编号——指定编号是按构造精确重算的，这条本来就通。
+         */
+        /**
+         * 不写具体构造编号做示例：客户会以为 A1-2 也是推荐结果之一，
+         * 之前还专门问过「怎么推荐了两个构造」。
+         */
+        `具体数值见**上方表格**。想换别的基层构造，直接说构造编号（就在表格里），我按那个重算。`,
+        `要现在出方案报告吗？还是要先看和岩棉板、XPS 这些传统材料的对比？`
+      ];
       fullText = selectionRecommend.matchedCount
-        ? withRegionNote(`${changedNow ? "好的，已按你刚改的条件重新核对：" : "已按这些条件核对："}${conditions}。`
-          + `合格的档位有 ${selectionRecommend.matchedCount} 个`
-          + `${thinnest?.thicknessMm != null ? `，其中最薄的是 ${thinnest.thicknessMm}mm（K=${Number(thinnest.kValue).toFixed(3)}${scopeCount > 1 && thinnest.systemName ? `，属于${thinnest.systemName}` : ""}）` : ""}。`
-          + `具体数值见下方表格；想用哪套直接说${recCandidates[0]?.constructionCode ? `「${recCandidates[0].constructionCode}」` : "构造编号"}或「全都」。`
-          + `要现在出方案报告吗？想先看和岩棉板、XPS 这些传统材料的对比，也可以说一声。`)
+        ? withRegionNote(recommendLines.join("\n\n"))
         : withRegionNote(await (async () => {
           /**
            * 部位与系统不匹配是最常见的「查不到」原因：
@@ -1098,20 +1867,144 @@ export async function streamConversationReply(options: {
            * 以前一律说「没有X口径的数据」，客户明明看到图集有，会以为系统坏了。
            */
           if (currentCount > 0) {
-            return `按 ${conditions} 查过了，${modeName ? `${modeName}口径` : "这个口径"}下共 ${currentCount} 个档位，但没有满足目标的；`
-              + `可以放宽传热系数，或者换一套系统我再查。`;
+            /**
+             * 先分清「K 做不到」和「厚度做不到」。
+             *
+             * 客户提厚度下限时（「保温层厚度要大于 80mm」），档位被筛空的原因
+             * 往往是厚度不够，而不是 K 不够。以前一律输出「都达不到 K≤0.20」，
+             * 客户看到这套体系明明有 6 个档位达标、却被告知 K 做不到，
+             * 只会认为系统算错了，然后反复重说同一句要求。
+             */
+            const thicknessRequirement = (() => {
+              const minMm = Number((recPart as { minThicknessMm?: number | null } | undefined)?.minThicknessMm ?? NaN);
+              const maxMm = Number((recPart as { maxThicknessMm?: number | null } | undefined)?.maxThicknessMm ?? NaN);
+              if (!Number.isFinite(minMm) && !Number.isFinite(maxMm)) return "";
+              const minExclusive = Boolean((recPart as { minThicknessExclusive?: boolean } | undefined)?.minThicknessExclusive);
+              const maxExclusive = Boolean((recPart as { maxThicknessExclusive?: boolean } | undefined)?.maxThicknessExclusive);
+              return [
+                Number.isFinite(minMm) ? `厚度 ${minExclusive ? ">" : "≥"} ${minMm}mm` : "",
+                Number.isFinite(maxMm) ? `厚度 ${maxExclusive ? "<" : "≤"} ${maxMm}mm` : ""
+              ].filter(Boolean).join("，");
+            })();
+            const kTarget = Number((recPart as { targetK?: number | null } | undefined)?.targetK ?? 0);
+            const requiredMinMm = Number((recPart as { minThicknessMm?: number | null } | undefined)?.minThicknessMm ?? NaN);
+            if (thicknessRequirement && kTarget > 0 && systemIds.length && currentMode) {
+              try {
+                const kQualified = await app.db.select({
+                  thickness: thermalReferenceRows.thicknessMm,
+                  systemName: insulationSystems.name
+                })
+                  .from(thermalReferenceRows)
+                  .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
+                  .innerJoin(insulationSystems, eq(insulationSystems.id, constructionSchemes.systemId))
+                  .where(and(
+                    inArray(constructionSchemes.systemId, systemIds),
+                    eq(thermalReferenceRows.calculationMode, currentMode),
+                    lte(thermalReferenceRows.kValue, kTarget)
+                  ));
+                const thicknesses = kQualified.map(row => Number(row.thickness)).filter(Number.isFinite);
+                if (thicknesses.length) {
+                  const thickest = Math.max(...thicknesses);
+                  const thinnest = Math.min(...thicknesses);
+                  /**
+                   * 厚度直接报**档位厚度**（＝图集「分层厚度」那一列，就是保温芯材）。
+                   *
+                   * 图集Ⅱ型薄抹灰 A2-1 原文：分层厚度 15/18/20/…/50，λ=0.008、α=1.25，
+                   * R = 15/0.008/1.25 = 1.5 —— 参与热阻计算的就是这 15mm，
+                   * 所以这一列是芯材本身，不是"芯材+包覆浆料"的成品板厚。
+                   *
+                   * 以前这里加固定层报成品（Ⅱ型 50→80），客户要 >50mm 时会看到
+                   * 「最厚 80mm 却达不到 >50mm」这种自相矛盾的话；
+                   * 而筛选那边用的是档位厚度 50，两边口径对不上。
+                   * 现在统一用档位厚度，和筛选、和图集都一致。
+                   */
+                  const plateMmList = kQualified.map(row => Number(row.thickness)).filter(Number.isFinite);
+                  const plateMax = plateMmList.length ? Math.max(...plateMmList) : thickest;
+                  const plateMin = plateMmList.length ? Math.min(...plateMmList) : thinnest;
+                  const gap = Number.isFinite(requiredMinMm) && plateMax < requiredMinMm
+                    ? Math.round((requiredMinMm - plateMax) * 10) / 10
+                    : null;
+                  /**
+                   * 「最厚 80mm，你要 >80mm」这种情况差的不是距离，是严格性。
+                   * 只写「差 0mm」或干脆不解释，客户会以为 80 已经够了。
+                   */
+                  const exactlyOnBound = Number.isFinite(requiredMinMm) && plateMax === requiredMinMm
+                    && Boolean((recPart as { minThicknessExclusive?: boolean } | undefined)?.minThicknessExclusive);
+                  const shortfallNote = gap != null
+                    ? `，差 ${gap}mm`
+                    : exactlyOnBound
+                      ? "，正好等于这个数，但你要的是严格大于，不算满足"
+                      : "";
+                  return withRegionNote(`按你的条件查过了 —— ${conditions}
+
+K≤${kTarget.toFixed(2)} 这一条本来就过：这套体系有 ${thicknesses.length} 个档位满足，保温层厚度 ${plateMin}–${plateMax}mm（芯材 ${thinnest}–${thickest}mm）。
+
+但你要求「${thicknessRequirement}」，这套体系最厚只有 ${plateMax}mm${shortfallNote || "，达不到你的下限"}。
+
+要更厚的构造，得换复合构造的体系（例如 CB/G/Y 型，聚苯板叠 VICP 板可以做到 90mm 以上），或者按非标规格确认。想让我按「厚度优先」重选一套吗？`);
+                }
+              }
+              catch { /* 查不到就退回通用文案 */ }
+            }
+
+            /**
+             * 「这套做不到」要说清两件事：做到了多少、换哪套能做。
+             * 以前只说「可以放宽或换一套」，客户得自己一个个试；
+             * 现在直接给出同部位、同口径下真能达标的另一套，并给出厚度。
+             */
+            const targetK = Number((recPart as { targetK?: number | null } | undefined)?.targetK ?? 0);
+            const alternative = currentMode && targetK > 0
+              ? await findAlternativeSystem(app.db, {
+                part: partIsRoof ? "ROOF" : "EXTERNAL_WALL",
+                mode: currentMode,
+                targetK,
+                excludeSystemIds: systemIds,
+                currentSystemNames: (recPart as { systemScopeNames?: string[] } | undefined)?.systemScopeNames ?? []
+              })
+              : null;
+            // 条件串太长，单独一行；后面两段各说一件事，客户扫一眼就知道「差多少、换什么」
+            /**
+             * 有最小厚度标准时，要把「本来就低于标准、不给推荐」和「K 真的做不到」分开说，
+             * 否则客户看到「都达不到 K≤0.35」会以为数据错——实际是厚度不达标准。
+             */
+            const minStd = await (async () => {
+              try {
+                const rows = await app.db.select({ m: systemThicknessRules.minThicknessMm })
+                  .from(systemThicknessRules)
+                  .where(and(
+                    inArray(systemThicknessRules.systemId, systemIds.length ? systemIds : [""]),
+                    eq(systemThicknessRules.calculationMode, currentMode ?? "EQUIVALENT"),
+                    eq(systemThicknessRules.status, "PUBLISHED")
+                  ));
+                return rows.length ? Math.max(...rows.map(r => Number(r.m ?? 0))) : null;
+              }
+              catch { return null; }
+            })();
+            const minNote = minStd
+              ? `\n\n注：这套体系的标准最小保温板厚度是 **${minStd}mm**（热工汇总表），低于这个厚度的档位不作为推荐。`
+              : "";
+            const headline = `按你的条件查过了 —— ${conditions}\n\n这套${modeName ? `${modeName}口径` : "口径"}下 ${currentCount} 个档位，都达不到 K≤${targetK.toFixed(2)}。${minNote}`;
+            if (!alternative) {
+              return `${headline}\n\n要么把 K 放宽一点，要么换一套系统——你给个能接受的上限，我按上限重新筛。`;
+            }
+            /**
+             * 同族换型号（I 型做不到、II 型能做）是最省事的方案，
+             * 说「同族的」客户就知道构造没变、只是型号升一级，不用重新理解一遍系统。
+             */
+            const hint = alternative.sameFamily
+              ? `同族的「${alternative.systemName}」可以做到 **${alternative.thicknessMm}mm**（K=${alternative.kValue.toFixed(3)}），要我换过去重算吗？`
+              : `换成「${alternative.systemName}」可以做到 **${alternative.thicknessMm}mm**（K=${alternative.kValue.toFixed(3)}），要我换过去重算吗？`;
+            return `${headline}\n\n${hint}`;
           }
           if (otherCount > 0) {
-            return `这套系统${modeName ? `没有${modeName}口径的数据` : "这个口径没有数据"}，档位是按${otherName}口径标定的。`
-              + `要我按${otherName}算一遍吗？直接说「按${otherName}算」就行。`;
+            return `这套系统${modeName ? `没有${modeName}口径的数据` : "这个口径没有数据"}，档位是按${otherName}口径标的。\n\n要我按${otherName}算一遍吗？说「按${otherName}算」就行。`;
           }
-          return `${conditions ? `按 ${conditions} 查过了，` : "按你说的条件查过了，"}暂时没有能直接用的档位。`
-            + `这套系统在两个口径下都没有可用档位，建议换一套系统；也可以放宽传热系数我再查一遍。`;
+          return `${conditions ? `按你的条件查过了 —— ${conditions}` : "按你说的条件查过了"}，暂时没有能直接用的档位。\n\n这套系统两个口径下都没有可用档位，建议换一套；也可以放宽 K 我再查一遍。`;
         })());
       // 客户要的是对比，就把推荐语换成对比结论
       if (compareNarrative)
         fullText = compareNarrative;
-      writeSse(reply, "delta", { text: fullText });
+      await writeStreamedDelta(reply, fullText);
       return;
     }
     /**
@@ -1166,7 +2059,8 @@ export async function streamConversationReply(options: {
           request.log?.warn?.({ errorType: error instanceof Error ? error.name : "UNKNOWN" }, "查询解释模型不可用，保留后端查询结论");
         }
       }
-      fullText = referenceText;
+      // 参考回答是整段生成、一次性推送，可以在这里剔掉「请人工核对/已留空」这类内部备注
+      fullText = stripInternalReviewNotes(referenceText);
       referencePages = referenceQuery.referencePages;
       agentSources = referenceQuery.sources;
       if (referencePages.length) writeSse(reply, "reference_pages", { referencePages });
@@ -1223,6 +2117,9 @@ export async function streamConversationReply(options: {
       fullText += tail;
       if (tail) writeSse(reply, "delta", { text: tail });
       referencePages = citations.resolve(pageReferences!.pages, pageReferences!.citationOptionIds);
+      // 只保留默认构造：表格与推荐结论口径一致
+      referencePages = filterReferencePagesByConstructionCodes(referencePages,
+        await loadDefaultSchemeCodeSet(app.db, (selectionTaskForSse?.parts ?? []).flatMap(item => item.systemScope ?? [])));
       if (referencePages.length && !storedComparison) writeSse(reply, "reference_pages", { referencePages });
     }
     streamUsage = await result.usage;
@@ -1230,6 +2127,8 @@ export async function streamConversationReply(options: {
       fullText = validateAnswerFacts(text, referenceFacts).passed ? text : guideUnclearReply(referenceFacts.canonicalAnswers[0]!, selectionTurn?.followUp);
       writeSse(reply, "delta", { text: fullText });
       referencePages = referenceQuery?.referencePages ?? [];
+      referencePages = filterReferencePagesByConstructionCodes(referencePages,
+        await loadDefaultSchemeCodeSet(app.db, (selectionTaskForSse?.parts ?? []).flatMap(item => item.systemScope ?? [])));
       if (referencePages.length) writeSse(reply, "reference_pages", { referencePages });
       agentSources = referenceQuery?.sources ?? null;
     }
@@ -1317,14 +2216,52 @@ export async function streamConversationReply(options: {
       fullText = await prepareReadOnlyPlan() ?? await explainUnavailableReference() ?? solutionUnchangedAnswer(current ? { stage: current.stage, selectedCount: current.payload.selectedCandidateIds.length,
         finalCount: current.payload.finalCandidateIds.length, confirmedSnapshotId: current.confirmedSnapshotId } : null);
       writeSse(reply, "delta", { text: fullText });
-    } else if (domainDecision?.semantic?.calculationRead) {
+    } else if (domainDecision?.semantic?.calculationRead
+      /**
+       * 选型已经出了候选时，不能走「读取计算记录」这条——
+       * 它只会回一句「已按您选定的口径把这套体系的档位整理好了」，
+       * 既不写口径、也不写几个档位，客户对比当量和分层时看到的是同一句话，
+       * 会以为分层没生效（实测会话 cb5dbf2b / 口径对比 ①②）。
+       */
+      && (selectionRecommend?.candidates?.length ?? 0) === 0) {
       onToolRoute("backend:calculation_read");
       progress.start("calculation_read");
       const { readConversationCalculation } = await import("./conversation-calculation.service.js");
       fullText = (await readConversationCalculation({ ...solutionContext, userMessage: content, taskState: taskDecision.state })).answer;
       progress.complete("calculation_read");
       writeSse(reply, "delta", { text: fullText });
-    } else if (directCalculation) {
+    } else if (recalcIntent && (selectionRecommend?.candidates?.length ?? 0) === 0) {
+      /**
+       * 「把 D4-1 的岩棉改到 55mm，K 是多少」这类追问，图集里没有对应档位，
+       * 以前只能回「资料里没对应上」。这里按图集的分层数据重算：
+       * 芯材换成客户给的厚度，固定层（VICP 板、抗裂/粘结砂浆）保持原值。
+       * 只有选型查不到档位时才走这条路——查得到就用图集现成的值，比自算更有依据。
+       */
+      onToolRoute("backend:thickness_recalc");
+      progress.start("thickness_recalc");
+      const { recalculateConstructionWithThickness } = await import("../thermal/construction-thickness-recalc.service.js");
+      const recalc = await recalculateConstructionWithThickness(app, recalcIntent);
+      fullText = recalc.ok
+        ? [
+            `按构造 **${recalc.code}**（${recalc.systemName || "图集构造"}）重算：把 ${recalc.coreLayerName} 取 **${recalc.coreThicknessMm}mm**，其余层按图集原值不动。`,
+            "",
+            ...recalc.layers
+              .filter(layer => layer.resistance != null)
+              .map(layer => `- ${layer.name} ${layer.thicknessMm}mm，λ=${layer.lambda ?? "—"}${layer.correction && layer.correction !== 1 ? `，α=${layer.correction}` : ""} → R=${(layer.resistance ?? 0).toFixed(3)}`),
+            "",
+            `ΣR = ${recalc.sumResistance.toFixed(3)}，R0 = ${recalc.sumResistance.toFixed(3)} + 0.11 + 0.04 = ${recalc.totalResistance.toFixed(3)} (m²·K)/W`,
+            `**K = ${recalc.kValue.toFixed(3)} W/(m²·K)**`,
+            "",
+            `保温板成品厚度 = ${recalc.coreThicknessMm} + ${recalc.fixedLayerMm} = **${recalc.plateThicknessMm}mm**（固定层为 VICP 板与抗裂/粘结砂浆，不随芯材变）`,
+            "",
+            recalc.nearestTier
+              ? `图集里本来就有 ${recalc.nearestTier.thicknessMm}mm 这一档（标注 K=${recalc.nearestTier.kValue.toFixed(3)}），与上面的重算结果${Math.abs(recalc.nearestTier.kValue - recalc.kValue) < 0.005 ? "一致" : "基本一致"}，可选图集档或按重算值走。`
+              : `${recalc.coreThicknessMm}mm 这一档图集里没有，上面的数值是按该构造的层数据算出来的；需要出报告或复核某一层，直接说。`
+          ].join("\n")
+        : recalc.message;
+      progress.complete("thickness_recalc");
+      writeSse(reply, "delta", { text: fullText });
+    } else if (directCalculation && calcRequestActionable) {
       onToolRoute("backend:thermal_calculate");
       progress.start("calculation");
       const { calculateConversationModel } = await import("./conversation-calculation.service.js");
@@ -1332,6 +2269,9 @@ export async function streamConversationReply(options: {
         onEvent: (event, data) => writeSse(reply, event, data) });
       progress.complete("calculation");
       fullText = calculated.answer;
+      writeSse(reply, "delta", { text: fullText });
+    } else if (await thicknessFirstAnswer) {
+      fullText = (await thicknessFirstAnswer) ?? "";
       writeSse(reply, "delta", { text: fullText });
     } else if (priceAsk) {
       fullText = "您好，这边暂时没有可以核对的报价，没法给您单价。您可以说一下用在外墙还是屋面，以及材料、辅料和人工要不要算在一起。";
@@ -1423,6 +2363,14 @@ export async function streamConversationReply(options: {
           if (isAbortError(error)) throw error;
           request.log?.warn?.({ errorType: error instanceof Error ? error.name : "UNKNOWN" }, "选材建议表达暂不可用，保留事实介绍");
         }
+      }
+      /**
+       * 客户要「推荐个产品」但没给部位和指标时，补一句条件引导：
+       * 只给两张产品卡不算推荐，客户无法判断哪个适合自己。
+       * 模型已经问到部位或 K 的，不再追加，避免一轮里连问两遍。
+       */
+      if (productRead.facts.mode !== "TECHNICAL" && shouldAppendRecommendationAsk(fullText, content)) {
+        fullText = `${fullText.trim()}\n\n${productRecommendationAsk(content)!}`;
       }
       writeSse(reply,"delta",{text:fullText});
     } else if (directDomainRead) {
@@ -1827,8 +2775,25 @@ export async function streamConversationReply(options: {
     const carryReferenceReportRead = domainDecision?.mutation === "QUERY" || (domainDecision?.semantic?.relation === "CONTINUE"
       || domainDecision?.semantic?.reportSource && domainDecision.semantic.relation !== "SWITCH_TOPIC" && domainDecision.semantic.relation !== "CANCEL")
       && (domainDecision.semantic.intent === "REPORT_REQUEST" || domainDecision.semantic.intent === "SOLUTION_ACTION");
+    /**
+     * 这一轮是否停在「选系统」：停了就把总系统选项一起带出去（存库 + done 事件各一份）。
+     * App 靠它弹单选卡；不带的话客户端只能看到一句「用哪套保温系统？」。
+     * 只列总系统（族），具体型号由后端按 I 型优先默认，客户不需要看到型号。
+     */
+    /**
+     * 卡片只在「这一轮真的在问系统」时下发。
+     * 以前只看「有没有部位还没选系统」：客户一句话报了城市+K+口径、系统还没轮到问，
+     * 卡片就先弹出来了，客户点了系统却还在被问「居住还是公建」——看着就像选了没反应。
+     */
+    const systemAskNow = selectionTaskForSse?.progress?.nextAsk
+      ? (selectionTaskForSse.progress.nextAsk as { kind?: string }).kind === "system"
+      : selectionTaskForSse?.progress?.nextMissingFields?.[0]?.field === "systemScope";
+    const pendingSystemChoices = systemAskNow
+      && selectionTaskForSse?.parts?.some(part => !(part.systemScope?.length ?? 0))
+      ? systemFamilyOptions() : null;
     const metadata = {
       queryScope: { id: conversation.id, userId: user.id, projectId: conversation.projectId, clientApp: conversation.clientApp },
+      ...(pendingSystemChoices ? { systemChoices: pendingSystemChoices } : {}),
       ...(carryReferenceReportRead && taskDecision.state.referenceReportReadContext
         ? { referenceReportReadContext: taskDecision.state.referenceReportReadContext } : {}),
       ...(referenceCandidates ? { candidateQueryRevision: referenceCandidates.queryRevision } : {}),
@@ -2010,7 +2975,7 @@ export async function streamConversationReply(options: {
      * 落库时（storedReferences）本来就跳过了，只在实时推送里推会让「刚生成」和
      * 「从历史记录进来」看到两种画面——客户会以为历史记录丢了东西。
      */
-    if (referenceCandidates && shouldPushSelectionTables({ hasPayload: true, storedComparison, reportQueued })) {
+    if (referenceCandidates && !offTopicTurn && shouldPushSelectionTables({ hasPayload: true, storedComparison, reportQueued })) {
       writeSse(reply, "reference_candidates", referenceCandidates);
       // 选型结果也要能看原版参考页表格（含“查看参考页 / 全屏看表格”）
       // 把真实筛选过程写进思考链：客户能直接看到用了什么条件、筛掉多少、留下什么
@@ -2065,7 +3030,8 @@ export async function streamConversationReply(options: {
              * 而且下面回写 metadata 时本来就跳过了。以前只跳过回写、漏了这一句推送，
              * 于是「刚生成」能看到推荐表格、从历史记录进来就没了——同一个回答两种画面。
              */
-            if (!referencePages.length && shouldPushSelectionTables({ hasPayload: true, storedComparison, reportQueued })) {
+            // 偏题轮不推推荐表和对比：客户问「出个报价」时只该看到那句话，不该顺带甩一张选型表
+            if (!referencePages.length && !offTopicTurn && shouldPushSelectionTables({ hasPayload: true, storedComparison, reportQueued })) {
               referencePages = pages;
               writeSse(reply, "reference_pages", { referencePages: pages });
             }
@@ -2117,6 +3083,7 @@ export async function streamConversationReply(options: {
       promptVersion: { id: runtime.promptVersionId, version: runtime.promptVersionNumber },
       ...(solutionState ? { solutionState } : {}),
       ...(referenceCandidates ? { referenceCandidates } : {}),
+      ...(pendingSystemChoices ? { systemChoices: pendingSystemChoices } : {}),
       sources: doneSources,
       ...(referencePages.length > 0 ? { referencePages } : {}),
       latencyMs: Date.now() - startedAt

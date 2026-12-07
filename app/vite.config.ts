@@ -110,7 +110,7 @@ export default defineConfig(({ command, mode }) => {
       port: 8871,
       proxy: {
         '/api': {
-          target: (env.VITE_API_BASE_URL || 'https://lgapi.zblack.cn').replace(/\/+$/, ''),
+          target: (env.VITE_API_BASE_URL || 'https://api.lange.gf-cloud.cn').replace(/\/+$/, ''),
           changeOrigin: true,
         },
       },

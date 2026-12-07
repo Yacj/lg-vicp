@@ -34,21 +34,12 @@ const subtitle = computed(() => props.isAuthenticated
 <template>
   <view class="home-welcome flex items-center justify-between gap-3">
     <view class="min-w-0 flex-1">
-      <view class="home-welcome__title truncate font-bold">
+      <view class="home-welcome__title truncate text-[22px] font-bold leading-[30px]">
         {{ title }}
       </view>
-      <view class="app-muted mt-1 text-2.5">
+      <view class="app-muted mt-1 text-[14px] leading-[20px]">
         {{ subtitle }}
       </view>
-    </view>
-
-    <view
-      v-if="!isAuthenticated"
-      class="home-welcome__login app-pressable flex shrink-0 items-center gap-1"
-      @click="emit('login')"
-    >
-      <text>登录</text>
-      <wd-icon name="arrow-right" size="24rpx" />
     </view>
   </view>
 </template>
@@ -61,8 +52,6 @@ const subtitle = computed(() => props.isAuthenticated
 
 .home-welcome__title {
   color: var(--app-text-primary);
-  font-size: 34rpx;
-  line-height: 48rpx;
 }
 
 .home-welcome__login {

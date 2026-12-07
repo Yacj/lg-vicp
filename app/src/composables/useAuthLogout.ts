@@ -10,8 +10,8 @@ export function useAuthLogout() {
 
   function requestLogout() {
     globalDialog.confirm({
-      title: '退出登录',
-      msg: '退出后需要重新登录才能查看项目和对话记录。',
+      title: '提示',
+      msg: '您确定要退出登录吗？',
       confirmButtonText: '退出登录',
       cancelButtonText: '取消',
       success() {

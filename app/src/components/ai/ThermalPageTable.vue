@@ -8,7 +8,14 @@ import { thermalConstructionRows, thermalLayerValue, thermalSourceResistance } f
 import { constructionAttributes, constructionDiagramNotes, constructionLabel, hasSharedSourceResistance, sourceHeaderNotice, sourceTableHeader, thermalColumnHeader, thermalGroupHeader } from '@/utils/thermalSourceLabels'
 
 defineOptions({ options: { virtualHost: true } })
-const props = withDefaults(defineProps<{ constructions: KnowledgeRenderConstruction[], matches: ReferenceHighlight[], active?: ReferenceHighlight, highlightEnabled?: boolean, anchorPrefix?: string, viewportHeight?: number, pageNotes?: string[] }>(), { highlightEnabled: true, anchorPrefix: 'reference' })
+const props = withDefaults(defineProps<{ constructions: KnowledgeRenderConstruction[], matches: ReferenceHighlight[], active?: ReferenceHighlight, highlightEnabled?: boolean, anchorPrefix?: string, viewportHeight?: number, pageNotes?: string[], recommendedOptionIds?: string[] }>(), { highlightEnabled: true, anchorPrefix: 'reference' })
+
+/** 推荐档由上层（档位列表）算出来传进来：只有那一行是推荐，其他构造不要跟着高亮 */
+function isRecommended(row: ThermalTableRow) {
+  const id = row.option?.optionId
+  return Boolean(id && (props.recommendedOptionIds ?? []).includes(id))
+}
+
 const instance = getCurrentInstance()
 const headerHeight = ref(0)
 async function measureHeader() {
@@ -95,18 +102,7 @@ const value = (row: ThermalTableRow, field: ThermalFieldKey) => formatReferenceN
 
 <template>
   <view class="thermal-table-scroll" :style="[tableStyle, viewportHeight ? { height: `${viewportHeight}px` } : {}]" role="table" aria-label="完整构造热工表，可左右滑动">
-    <view v-if="!viewportHeight" class="thermal-table__attributes">
-      <text class="app-primary-text" @click="showAttributes = !showAttributes">
-        {{ showAttributes ? '收起构造属性' : '查看构造属性（型号、基层及屋面做法）' }}
-      </text>
-      <view v-for="group in showAttributes ? groups : []" :key="group.construction.constructionId" class="mt-2">
-        {{ group.label }} · {{ [group.system, ...group.attributes].filter(Boolean).join(' · ') || '暂无附加属性' }}
-      </view>
-    </view>
     <scroll-view scroll-x :scroll-left="scrollLeft" class="thermal-table__scroll thermal-table__head-scroll" @scroll="syncScroll">
-      <view v-if="headerNotice" class="thermal-table__attributes">
-        {{ headerNotice }}
-      </view>
       <view v-if="sourceNotes.length || pageNotes.length" class="thermal-table__attributes">
         <view class="font-semibold">资料说明</view>
         <view v-for="(note, index) in pageNotes" :key="`page-${index}`" class="mt-1">
@@ -176,7 +172,7 @@ const value = (row: ThermalTableRow, field: ThermalFieldKey) => formatReferenceN
           </text>
         </view>
         <template v-for="(row, rowIndex) in group.rows" :key="row.key">
-          <view class="thermal-table__row-marker" :class="{ 'thermal-table__row--hit': isHit(group.construction, row), 'thermal-table__row--active': highlightEnabled && active?.constructionId === group.construction.constructionId && active.optionId === row.option?.optionId }" :style="{ gridColumn: '1 / -1', gridRow: String(rowIndex + 1) }" />
+          <view class="thermal-table__row-marker" :class="{ 'thermal-table__row--recommended': isRecommended(row), 'thermal-table__row--hit': isHit(group.construction, row), 'thermal-table__row--active': highlightEnabled && active?.constructionId === group.construction.constructionId && active.optionId === row.option?.optionId }" :style="{ gridColumn: '1 / -1', gridRow: String(rowIndex + 1) }" />
           <template v-if="!row.option || rowIndex === row.groupStart">
             <view class="thermal-table__cell thermal-table__material" :style="cellPosition(layout.material, rowIndex, row.groupLength)">
               {{ row.layer?.sourceLayerLabel ? `${row.layer.sourceLayerLabel}. ` : row.order != null ? `${row.order}. ` : '' }}{{ row.layer?.sourceGroupLabel ? `${row.layer.sourceGroupLabel} · ` : '' }}{{ row.layer?.name || group.construction.material?.name || '厚度档位' }}
@@ -236,6 +232,8 @@ const value = (row: ThermalTableRow, field: ThermalFieldKey) => formatReferenceN
 .thermal-table__last { border-bottom-color: var(--app-border-strong); }
 .thermal-table__row-marker { pointer-events: none; z-index: 0; }
 .thermal-table__row--hit { background: var(--app-warning-soft); }
+/* 推荐行压过命中色：同一行既命中又是推荐时，蓝色说了算 */
+.thermal-table__row--recommended { background: rgba(47, 107, 255, 0.1); }
 .thermal-table__row--active { box-shadow: inset 0 -2px var(--app-warning); }
 .thermal-table__field--hit { font-weight: 700; color: var(--app-action-primary); background: var(--app-bg-surface); border-radius: var(--app-radius-xs); padding: 0 var(--app-space-1); }
 </style>

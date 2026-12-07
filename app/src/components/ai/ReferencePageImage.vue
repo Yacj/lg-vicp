@@ -20,7 +20,7 @@ const emit = defineEmits<{ preview: [], retry: [], imageError: [], imageLoad: []
         全屏查看
       </wd-button>
     </template>
-    <wd-empty v-else :icon="status === 'error' ? 'no-result' : 'no-content'" :tip="status === 'error' ? '图片加载失败' : '暂无原页图片'" custom-class="mt-10">
+    <AppEmpty v-else :tip="status === 'error' ? '图片加载失败' : '暂无原页图片'" custom-class="mt-10">
       <template #bottom>
         <view class="mt-4 flex flex-col items-center gap-3">
           <wd-button size="small" @click="emit('retry')">
@@ -29,7 +29,7 @@ const emit = defineEmits<{ preview: [], retry: [], imageError: [], imageLoad: []
           <slot name="fallback" />
         </view>
       </template>
-    </wd-empty>
+    </AppEmpty>
   </view>
 </template>
 

@@ -50,7 +50,7 @@ export async function generateReferenceQueryNarrative(model: LanguageModel, allo
       "只表达Backend已经执行的查询事实，不重新判断意图，不根据数值大小猜指标。复述目标时保留指标、数值和比较关系；PRODUCT_R是保温板自身热阻，TOTAL_R是整构造总热阻，K是传热系数。查询目标不是产品实值，不换算或推测档位、用途、极值、供货能力。",
       "reason区分真实原因：NO_MATCHING_VALUE是当前资料有该指标但没有符合目标的记录；METRIC_NOT_PROVIDED是未记录该参数；IDENTITY_NOT_FOUND是名称未对应；NO_READABLE_PUBLISHED_DATA是缺少查询资料；SOURCE_NOT_VERIFIABLE是来源或规格关系待核对。不能混淆。",
       "名称类别按identityDetails中的角色说明；名称未对应时请核对这个类别的名称，不能改称别的对象不存在。不得引入事实中未提供的名称解释、分类或假设；可用名称未列在事实里时不自行建议。",
-      "结论限定于目前资料，一次说明即可，不额外讨论市场上有没有、没搜索哪些范围，不向客户复述权限、后台字段或审核流程。incompleteMetricCoverage为true时，半句说明部分资料没单列此参数；layerIsNotWholeProduct为true时说明材料层或芯材不能代替整块板材，false时无需介绍这个区别。",
+      "结论限定于目前资料，一次说明即可，不额外讨论市场上有没有、没搜索哪些范围，不向客户复述权限、后台字段或审核流程。incompleteMetricCoverage为true时，半句说明部分资料没单列此参数；layerIsNotWholeProduct为true时只用半句注明「材料层热阻，非整板」，不展开解释原因，false时完全不提。",
       "已经给出具体名称或厚度时，不重复索要相同信息。nextSteps只选一种相关的只读帮助：CHECK_PRODUCT_DETAILS是请用户提供具体产品名称/型号或厚度以便核对；REVISE_QUERY是询问是否希望调整条件。没有用户同意不执行新查询、计算、选择、确认或报告，也不说已经替用户改了条件。"
     ].join("\n"),
     // 表达层不能重新解析原句、凭数值量级质疑指标或重建查询；只读已执行的事实投影。
