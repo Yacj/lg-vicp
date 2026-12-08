@@ -26,7 +26,7 @@ const NUMERAL: Array<[RegExp, string]> = [
 
 /** 归一化：罗马数字/中文数字/全角数字 → 阿拉伯数字，去掉空白 */
 export function normalizeSystemText(value: string) {
-  let text = value.replace(/\s+/g, "");
+  let text = value.replace(/\s+/g, "").replace(/夹心/g, "夹芯");
   for (const [pattern, replacement] of NUMERAL) text = text.replace(pattern, replacement);
   // 全角转半角 + 统一小写：客户输入「cb型」「ＣＢ型」时，系统名里的「CB型」原本对不上
   return normalizeLoose(text);
