@@ -1571,12 +1571,13 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
     const closest = suggestClosestSystems(message, systems);
     if (closest.length) {
       return {
+        acknowledged: ack,
         hold: `您说的名字我没有精确对上，最接近的是这几套：${closest.map((item, index) => `${index + 1}. ${item.name}`).join("、")}。是其中的哪一套？`,
         recommendNow: false,
         dto
       };
     }
-    return { hold: `这个名字我还没对上现有体系。目前可选的有：${systems.slice(0, 6).map(item => item.name).join("、")}。您说名称或序号都行。`, recommendNow: false, dto };
+    return { acknowledged: ack, hold: `这个名字我还没对上现有体系。目前可选的有：${systems.slice(0, 6).map(item => item.name).join("、")}。您说名称或序号都行。`, recommendNow: false, dto };
   }
   if (confirmed) return { acknowledged: ack, hold: familyPartNote
       ? cleanNextAsk(dto.progress.nextAsk?.text)
