@@ -742,9 +742,32 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
    * 客户会觉得这句话白说了。确认句必须落到上一句提议上。
    */
   const affirmOnly = /^(?:可以|好的|好|行|是的|是|对|嗯|要|没问题|ok|OK)[，。！!.、\s]*$/.test(String(message ?? "").trim());
-  if (affirmOnly && current.parts.length > 0) {
+  const switchToLayered = /(?:改成|改用|改按|换|用|按)\s*分层|分层(?:计算|算|出|吧)/.test(message);
+  const switchToEquivalent = /(?:改成|改用|改按|换|用|按)\s*当量|当量(?:计算|算|出|吧)/.test(message);
+  if ((affirmOnly || switchToLayered || switchToEquivalent) && current.parts.length > 0) {
     const lastAiText = await lastAssistantContent(ctx);
-    if (/厚度优先/.test(lastAiText)) {
+    const modeProposal = /要改按(分层计算|当量计算)并直接生成报告吗/.exec(lastAiText);
+    if (modeProposal) {
+      const proposedMode = modeProposal[1] === "分层计算" ? "LAYERED" : "EQUIVALENT";
+      const accepted = affirmOnly
+        || (proposedMode === "LAYERED" && switchToLayered)
+        || (proposedMode === "EQUIVALENT" && switchToEquivalent);
+      if (accepted) {
+        const switched = await applySelectionTaskPatch(ctx, {
+          parts: current.parts.map(part => ({
+            applicationPart: part.applicationPart,
+            calculationMode: proposedMode
+          }))
+        }, current.revision);
+        return {
+          acknowledged: `好，已改按${modeProposal[1]}。`,
+          hold: null,
+          recommendNow: false,
+          dto: switched
+        };
+      }
+    }
+    if (affirmOnly && /厚度优先/.test(lastAiText)) {
       /**
        * 「厚度优先」= 保留 K 和厚度要求，把体系范围放开到全部外墙体系，让厚度条件去筛。
        *

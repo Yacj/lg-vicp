@@ -348,7 +348,11 @@ export async function generateSolutionSchemeReport(input: {
      */
     const conversationTierRows = (await loadConversationTierRows(app, conversationId))
       .filter(row => row.systemId == null || systemIds.includes(row.systemId))
-    const tierRows: ConversationTierRow[] = conversationTierRows.length
+      .filter(row => !part.calculationMode || !row.mode || row.mode === part.calculationMode)
+    const hasQualifiedConversationRows = conversationTierRows.some(row =>
+      row.k != null && row.thickness != null && (targetK == null || Number(row.k) <= Number(targetK) + 1e-9)
+    )
+    const tierRows: ConversationTierRow[] = hasQualifiedConversationRows
       ? conversationTierRows
       : await app.db.select({
         code: constructionSchemes.schemeCode,
@@ -918,4 +922,71 @@ export async function generateSolutionSchemeReport(input: {
 
   await queueReportGeneration(app, { taskId: result.taskId, reportId: result.reportId })
   return { reportId: result.reportId, taskId: result.taskId, reused: false }
+}
+
+/**
+ * 报告返回 null 时的精准原因诊断：区分「条件未齐」与「条件已齐但当前口径无达标档位」，
+ * 并顺带探测另一计算口径（如当量无解 → 分层有解）以引导客户一键切换出报告。
+ */
+export async function diagnoseSolutionReportBlock(input: {
+  app: FastifyInstance
+  conversationId: string
+  userId: string
+}): Promise<{ reason: "MISSING_CONDITIONS" | "NO_QUALIFIED_TIER"; message: string; altMode?: "LAYERED" | "EQUIVALENT" }> {
+  const { app, conversationId, userId } = input
+  const task = await loadActiveTask(app.db, userId, conversationId)
+  const part = task?.parts.find(item => (item.systemScope?.length ?? 0) > 0)
+  if (!task || !part || part.targetK == null || !part.calculationMode) {
+    return {
+      reason: "MISSING_CONDITIONS",
+      message: "出报告还需要先把条件定齐：保温系统、目标传热系数、按当量还是分层算。补齐后我马上生成。"
+    }
+  }
+  const systemIds = (part.systemScope ?? []).filter(Boolean)
+  const systemNames = (part as { systemScopeNames?: string[] }).systemScopeNames ?? []
+  const sysLabel = systemNames.join("、") || "当前所选体系"
+  const curMode = part.calculationMode
+  const altMode: "LAYERED" | "EQUIVALENT" = curMode === "EQUIVALENT" ? "LAYERED" : "EQUIVALENT"
+  const curModeLabel = MODE_LABEL[curMode] ?? curMode
+  const altModeLabel = MODE_LABEL[altMode] ?? altMode
+  const targetK = Number(part.targetK)
+
+  const rows = await app.db.select({
+    thickness: thermalReferenceRows.thicknessMm,
+    k: thermalReferenceRows.kValue,
+    mode: thermalReferenceRows.calculationMode
+  }).from(thermalReferenceRows)
+    .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
+    .where(and(
+      inArray(constructionSchemes.systemId, systemIds),
+      or(
+        eq(constructionSchemes.isDefault, true),
+        sql`not exists (select 1 from construction_schemes c2 where c2.system_id = ${constructionSchemes.systemId} and c2.is_default)`
+      )
+    ))
+
+  const curRows = rows
+    .filter(r => r.k != null && r.thickness != null && r.mode === curMode)
+    .sort((a, b) => Number(a.k) - Number(b.k))
+  const altQualified = rows
+    .filter(r => r.k != null && r.thickness != null && r.mode === altMode && Number(r.k) <= targetK + 1e-9)
+    .sort((a, b) => Number(a.thickness) - Number(b.thickness))
+
+  const bestCur = curRows[0]
+  const curDesc = bestCur
+    ? `${sysLabel}在${curModeLabel}下最厚 ${Number(bestCur.thickness)}mm 档位的传热系数为 K=${Number(bestCur.k).toFixed(3)}，达不到 K≤${targetK}`
+    : `${sysLabel}在${curModeLabel}下没有满足 K≤${targetK} 的达标档位`
+
+  if (altQualified.length) {
+    const bestAlt = altQualified[0]!
+    return {
+      reason: "NO_QUALIFIED_TIER",
+      altMode,
+      message: `${curDesc}，暂时无法按${curModeLabel}生成达标报告。但改用${altModeLabel}可以满足（最低可做到 K=${Number(bestAlt.k).toFixed(3)}）。要改按${altModeLabel}并直接生成报告吗？`
+    }
+  }
+  return {
+    reason: "NO_QUALIFIED_TIER",
+    message: `${curDesc}，暂时无法生成达标报告。建议适当放宽传热系数要求，或换用超低能耗/CB型外模板后再生成报告。`
+  }
 }
