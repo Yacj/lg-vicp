@@ -100,7 +100,7 @@ import { createReport } from "../reports/report-generation.service.js";
 import { hasReportAuthorization, hasReferenceReportAuthorization, isSolutionReportRequest, isCurrentReportUiAction } from "./report-authorization.js";
 import { generateConfirmedSolutionReport } from "./solution-report.service.js";
 import { generateReferenceSchemeReport, preferCurrentReadingReport } from "./reference-scheme-report.service.js";
-import { generateSolutionSchemeReport } from "./solution-scheme-report.service.js";
+import { diagnoseSolutionReportBlock, generateSolutionSchemeReport } from "./solution-scheme-report.service.js";
 import { prepareReferenceSchemeAnswer } from "./reference-scheme-source.service.js";
 import { resolveProductConsultation } from "./product-read.service.js";
 import { pendingNeedForAnswer } from "./query-need.js";
@@ -1611,17 +1611,20 @@ export async function streamConversationReply(options: {
      */
     const explicitReport = isExplicitReportRequest(content);
     const confirmOnly = /^\s*(可以|好|好的|行|嗯|好呀|继续|继续吧|那就出吧|出吧|要|需要)[\s。！!]*$/.test(content.trim());
+    const switchModeReply = /(?:改成|改用|改按|换|用|按)\s*(?:分层|当量)|(?:分层|当量)(?:计算|算|出|吧)/.test(content);
     let askedReportLastTurn = false;
-    if (confirmOnly) {
+    if (confirmOnly || switchModeReply) {
       try {
         const recentAssistant = await app.db.select({ content: aiMessages.content }).from(aiMessages)
           .where(and(eq(aiMessages.conversationId, conversation.id), eq(aiMessages.role, "ASSISTANT")))
           .orderBy(desc(aiMessages.createdAt)).limit(3);
-        askedReportLastTurn = recentAssistant.some(item => /要现在出方案报告吗|要不要.*报告|出.*报告吗/.test(item.content ?? ""));
+        const lastAi = recentAssistant[0]?.content ?? "";
+        askedReportLastTurn = (confirmOnly && recentAssistant.some(item => /要现在出方案报告吗|要不要.*报告|出.*报告吗|并直接生成报告吗/.test(item.content ?? "")))
+          || (switchModeReply && /要改按(?:分层计算|当量计算)并直接生成报告吗/.test(lastAi));
       }
       catch { askedReportLastTurn = false; }
     }
-    if (explicitReport || (confirmOnly && askedReportLastTurn)) {
+    if (explicitReport || ((confirmOnly || switchModeReply) && askedReportLastTurn)) {
       try {
         const generated = await generateSolutionSchemeReport({
           app,
@@ -1638,7 +1641,12 @@ export async function streamConversationReply(options: {
           writeSse(reply, "delta", { text: fullText });
           return;
         }
-        fullText = "出报告还需要先把条件定齐：保温系统、目标传热系数、按当量还是分层算。补齐后我马上生成。";
+        const diagnosis = await diagnoseSolutionReportBlock({
+          app,
+          conversationId: conversation.id,
+          userId: user.id
+        });
+        fullText = diagnosis.message;
         writeSse(reply, "delta", { text: fullText });
         return;
       }
