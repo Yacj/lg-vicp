@@ -9,7 +9,7 @@ import { getConversationTaskState } from "./ai-conversation-state.service.js"
 import { buildSolutionReportTitle, normalizeSolutionReportTitle } from "../reports/solution-report-title.js"
 import { compareSchemeCode } from "../../shared/scheme-code-order.js"
 import { describeThicknessBound, type ParsedThicknessBound } from "../selection/selection-thickness-parse.js"
-import { plateThicknessFor } from "../../shared/insulation-plate.js"
+import { displayThickness, plateThicknessFor } from "../../shared/insulation-plate.js"
 
 type Section = {
   heading: string
@@ -76,35 +76,110 @@ function hasExpandedOptionLayers(layers: Array<Record<string, unknown>>): boolea
 }
 
 /**
- * 分层构造的层数据。
- *
- * 当量页里 VICP 被解析成一整层（没有包覆浆料），分层页才拆成
- * 「包覆浆料 / 真空绝热板 / 包覆浆料」。所以分层计算要单独取分层页的层数据，
- * 并按「体系全名 + 构造编号」双条件匹配——构造编号会跨体系重名（A1-1 好几个体系都有）。
+ * 归一化体系名称与构造编号：
+ * 知识库页里有「Ⅰ/Ⅱ/Ⅲ」全角罗马数字、OCR 误识别「VIPC」、以及不带「外墙/屋面」前缀的构造编号（A1-1 vs 外墙A1-1）。
  */
-async function loadConstructionLayers(
+export function normalizeReportSystemKey(value: unknown): string {
+  return String(value ?? "")
+    .replace(/Ⅰ/g, "I")
+    .replace(/Ⅱ/g, "II")
+    .replace(/Ⅲ/g, "III")
+    .replace(/Ⅳ/g, "IV")
+    .replace(/VIPC/gi, "VICP")
+    .replace(/\s+/g, "")
+    .toUpperCase()
+}
+
+export function normalizeReportCodeKey(value: unknown): string {
+  return String(value ?? "")
+    .trim()
+    .replace(/^(?:外墙|屋面|屋顶)\s*/g, "")
+    .replace(/\s+/g, "")
+    .toUpperCase()
+}
+
+export function extractSystemFromPageTitle(pageTitle: unknown): string {
+  const raw = String(pageTitle ?? "").trim()
+  if (!raw) return ""
+  const match = raw.match(/[（(]([^（）()]+)[）)]\s*$/)
+  return (match?.[1] ?? raw).trim()
+}
+
+function pageMatchesTargetSystem(pageTitle: unknown, itemSystemName: unknown, targetSystemName: string): boolean {
+  const targetKey = normalizeReportSystemKey(targetSystemName)
+  if (!targetKey) return true
+  const titleKey = normalizeReportSystemKey(extractSystemFromPageTitle(pageTitle))
+  if (titleKey && titleKey === targetKey) return true
+  const itemKey = normalizeReportSystemKey(itemSystemName)
+  if (itemKey && !/^(?:外墙|屋面|屋顶)?[A-Z]\d+-\d+$/.test(itemKey) && itemKey === targetKey) return true
+  return false
+}
+
+function needsModeLayersReload(layers: Array<Record<string, unknown>>, calculationMode?: string | null): boolean {
+  if (!layers.length || hasExpandedOptionLayers(layers)) return true
+  const hasSlurry = layers.some(layer => isSlurryLayerName(layer.name))
+  if (calculationMode === "EQUIVALENT") return hasSlurry
+  if (calculationMode === "LAYERED") return !hasSlurry
+  return false
+}
+
+function normalizeLayerName(layer: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...layer,
+    name: typeof layer.name === "string" ? layer.name.replace(/VIPC/gi, "VICP") : layer.name
+  }
+}
+
+export function selectKnowledgePageLayers(
+  rows: Array<{ metadata: unknown }>,
+  systemName: string,
+  code: string,
+  calculationMode?: string | null
+): Array<Record<string, unknown>> | null {
+  const codeKey = normalizeReportCodeKey(code)
+  if (!codeKey) return null
+  const hits: Array<Array<Record<string, unknown>>> = []
+  for (const row of rows) {
+    const meta = (row.metadata ?? {}) as { confirmedStructuredData?: unknown, structuredData?: unknown }
+    const structured = (meta.confirmedStructuredData ?? meta.structuredData ?? {}) as {
+      pageTitle?: unknown
+      systems?: Array<Record<string, unknown>>
+    }
+    for (const system of structured.systems ?? []) {
+      const itemCodeKey = normalizeReportCodeKey(system.constructionCode || system.systemName)
+      if (itemCodeKey !== codeKey) continue
+      if (!pageMatchesTargetSystem(structured.pageTitle, system.systemName, systemName)) continue
+      const rawLayers = (system.layers ?? []) as Array<Record<string, unknown>>
+      if (!rawLayers.length || hasExpandedOptionLayers(rawLayers)) continue
+      hits.push(rawLayers.map(normalizeLayerName))
+    }
+  }
+  if (!hits.length) return null
+  if (calculationMode === "EQUIVALENT") {
+    return hits.find(layers => !layers.some(layer => isSlurryLayerName(layer.name))) ?? hits[0]!
+  }
+  return hits.find(layers => layers.some(layer => isSlurryLayerName(layer.name))) ?? hits[0]!
+}
+
+/**
+ * 图集构造层数据：按计算口径取当量页或分层页。
+ * 当量页里 VICP 是一整层产品（如「I型VICP复合保温板」），分层页才拆成
+ * 「包覆浆料 / 真空绝热板 / 包覆浆料」。
+ */
+export async function loadConstructionLayers(
   app: FastifyInstance,
   systemName: string,
-  code: string
+  code: string,
+  calculationMode?: string | null
 ): Promise<Array<Record<string, unknown>> | null> {
-  if (!systemName || !code) return null
+  const strippedCode = normalizeReportCodeKey(code)
+  if (!systemName || !strippedCode) return null
   try {
     const rows = await app.db.select({ metadata: knowledgePages.metadata })
       .from(knowledgePages)
-      .where(sql`${knowledgePages.metadata}::text like ${`%${systemName}%`} and ${knowledgePages.metadata}::text like ${`%${code}%`}`)
-      .limit(8)
-    const hits: Array<Array<Record<string, unknown>>> = []
-    for (const row of rows) {
-      const meta = (row.metadata ?? {}) as { confirmedStructuredData?: unknown, structuredData?: unknown }
-      const structured = (meta.confirmedStructuredData ?? meta.structuredData ?? {}) as { systems?: Array<Record<string, unknown>> }
-      for (const system of structured.systems ?? []) {
-        if (String(system.constructionCode ?? "").trim() !== code) continue
-        hits.push((system.layers ?? []) as Array<Record<string, unknown>>)
-      }
-    }
-    if (!hits.length) return null
-    // 分层页那版带包覆浆料，信息最全，优先用；没有就用第一版（当量页 / 夹芯板页）
-    return hits.find(layers => layers.some(layer => String(layer.name ?? "").includes("包覆浆料"))) ?? hits[0]!
+      .where(sql`${knowledgePages.metadata}::text like ${`%${strippedCode}%`}`)
+      .limit(60)
+    return selectKnowledgePageLayers(rows, systemName, code, calculationMode)
   }
   catch { return null }
 }
@@ -283,45 +358,6 @@ export async function generateSolutionSchemeReport(input: {
   }> = []
   /** 全部达标档位数量（参数表只列每套体系最薄的那一档） */
   let qualifiedTotal = 0
-  /** 构造 → 保温层总厚（含包覆浆料/岩棉），避免同一构造重复查库 */
-  const insulationTotalCache = new Map<string, number>()
-  const insulationTotalFor = async (code: string, systemName: string, coreThickness: number): Promise<number> => {
-    const cached = insulationTotalCache.get(code)
-    if (cached != null) return cached
-    /**
-     * 当量口径的 thickness 本身就是成品板厚（图集当量页 5.Ⅱ型VICP复合保温板 15mm，
-     * λ=0.008、α=1.25，R=1.5 对得上），**不能再加固定层**。
-     * 2026-11-30 中午修：之前这里加了浆料，薄抹灰 18mm 被报成 28mm。
-     */
-    if (part.calculationMode === "EQUIVALENT") {
-      insulationTotalCache.set(code, coreThickness)
-      return coreThickness
-    }
-    // 同一构造直接复用已取好的层数据，避免两处查询结果不一致
-    let layers = applied && applied.code === code ? applied.layers : (layersByCode.get(code) ?? [])
-    /**
-     * renderModel 会把「变厚度列」的每一档摊成独立一层，还会跨体系串页：
-     * E1-1（CB 型）里同时出现 石墨聚苯板 40/50/60 三层，外加超低能耗 G 型的
-     * 「VICP复包覆浆料 15 / 合外模真空绝热板 20 / 包覆浆料 15」，
-     * 直接累加会把保温层总厚算成 220mm（实际 40 + 50 = 90mm）。
-     * 一旦发现同名列有多个不同厚度，就改用精确匹配的结构化层数据。
-     */
-    if (!layers.some(layer => String(layer.name ?? "").includes("包覆浆料")) || hasExpandedOptionLayers(layers)) {
-      const found = await loadConstructionLayers(app, systemName, code)
-      if (found?.length) layers = found
-    }
-    const extra = layers
-      .filter(layer => INSULATION_LAYER_RE.test(String(layer.name ?? "")) && !isCoreLayerName(layer.name))
-      .reduce((sum, layer) => sum + (Number(layer.thicknessMm) || 0), 0)
-    /**
-     * 层数据里找不到包覆浆料（该类知识页没导入浆料层）时用定值兜底，
-     * 否则同族体系会出现「A1-1 20mm、A2-1 10mm」这种自相矛盾的参数表。
-     */
-    const fixed = plateThicknessFor(systemName, coreThickness)
-    const total = extra > 0 || !fixed.verified ? coreThickness + extra : fixed.plateMm
-    insulationTotalCache.set(code, total)
-    return total
-  }
 
   // 取当前条件下最先达标的档位，作为方案的推荐档
   let applied: { code: string, systemId?: string, systemName: string, thickness: number, k: number, rTotal: number | null, layers: Array<Record<string, unknown>> } | null = null
@@ -346,14 +382,19 @@ export async function generateSolutionSchemeReport(input: {
      * 只有在任务状态里确实没有候选（老会话 / 任务状态被清理）时，
      * 才退回按图集参考行重查一遍。
      */
+    const systemNameOf = (systemId: string, fallback?: string | null) => {
+      if (fallback) return fallback
+      const index = (part.systemScope ?? []).indexOf(systemId)
+      return (index >= 0 ? systemNames[index] : systemNames[0]) ?? ""
+    }
     const conversationTierRows = (await loadConversationTierRows(app, conversationId))
       .filter(row => row.systemId == null || systemIds.includes(row.systemId))
       .filter(row => !part.calculationMode || !row.mode || row.mode === part.calculationMode)
     const hasQualifiedConversationRows = conversationTierRows.some(row =>
       row.k != null && row.thickness != null && (targetK == null || Number(row.k) <= Number(targetK) + 1e-9)
     )
-    const tierRows: ConversationTierRow[] = hasQualifiedConversationRows
-      ? conversationTierRows
+    const rawDbRows = hasQualifiedConversationRows
+      ? []
       : await app.db.select({
         code: constructionSchemes.schemeCode,
         systemId: constructionSchemes.systemId,
@@ -377,6 +418,15 @@ export async function generateSolutionSchemeReport(input: {
           )
         ))
         .orderBy(asc(thermalReferenceRows.thicknessMm))
+    const tierRows: ConversationTierRow[] = hasQualifiedConversationRows
+      ? conversationTierRows
+      : rawDbRows.map(row => {
+        const rowSysName = systemNameOf(String(row.systemId ?? ""), row.systemName)
+        return {
+          ...row,
+          thickness: row.thickness == null ? null : displayThickness(rowSysName, Number(row.thickness), row.mode ?? part.calculationMode)
+        }
+      })
     const modeWanted = part.calculationMode ?? null
     const qualified = tierRows
       .filter(row => row.k != null && row.thickness != null)
@@ -389,21 +439,22 @@ export async function generateSolutionSchemeReport(input: {
        */
       .sort((a, b) => Number(a.thickness) - Number(b.thickness) || compareSchemeCode(a.code, b.code))
     if (qualified.length) {
-      const systemNameOf = (systemId: string, fallback?: string | null) => {
-        if (fallback) return fallback
-        const index = (part.systemScope ?? []).indexOf(systemId)
-        return (index >= 0 ? systemNames[index] : systemNames[0]) ?? ""
-      }
       const best = qualified[0]!
       const bestCode = String(best.code ?? "").trim()
+      const bestSystemName = systemNameOf(String(best.systemId ?? ""), best.systemName) || systemNames[0] || ""
+      let bestLayers = await loadConstructionLayers(app, bestSystemName, bestCode, part.calculationMode)
+      if (!bestLayers?.length) {
+        const fallback = layersByCode.get(bestCode) ?? layersByCode.get(bestCode.replace(/^(外墙|屋面|屋顶)/, "")) ?? []
+        bestLayers = needsModeLayersReload(fallback, part.calculationMode) ? [] : fallback.map(normalizeLayerName)
+      }
       applied = {
         code: bestCode || "按图集构造",
         systemId: String(best.systemId ?? ""),
-        systemName: systemNameOf(String(best.systemId ?? ""), best.systemName) || systemNames[0] || "",
+        systemName: bestSystemName,
         thickness: Number(best.thickness),
         k: Number(best.k),
         rTotal: best.rTotal == null ? 1 / Number(best.k) : Number(best.rTotal),
-        layers: layersByCode.get(bestCode) ?? layersByCode.get(bestCode.replace(/^(外墙|屋面|屋顶)/, "")) ?? []
+        layers: bestLayers
       }
       /**
        * 参数表只列「每套体系的最薄达标档」。
@@ -416,28 +467,12 @@ export async function generateSolutionSchemeReport(input: {
         if (seenSystem.has(systemId)) continue
         seenSystem.add(systemId)
         const systemName = systemNameOf(String(row.systemId ?? ""), row.systemName)
-        const totalMm = await insulationTotalFor(
-          String(row.code ?? ""), systemName, Number(row.thickness)
-        )
-        /**
-         * 一律报**保温板成品厚度**（芯材 + 包覆浆料），两种计算口径都如此。
-         *
-         * 「分层计算」指的是一种**计算方法**（逐层累加热阻，包覆浆料 λ 为「—」不参与），
-         * 不是「只报芯材」。客户 2026-11-30 明确反馈：薄抹灰分层时报告写 10mm 是错的，
-         * 保温板是实物，浆料在板内就要算进去（薄抹灰 10 + 5 + 5 = 20mm）。
-         * 昨晚按「分层报芯材」改过一次，方向错了，这里改回来。
-         */
-        const displayMm = totalMm
-        /**
-         * 同一构造编号（如 外墙A1-1）在多个体系下都存在，layersByCode 是「后写覆盖先写」，
-         * 直接取可能拿到别的体系的层，芯材层找不到 → 参数表 λ 变成空。
-         * 这里按 (体系名, 构造编号) 精确补一次，参数表和推导章节取的是同一份层数据。
-         */
+        const displayMm = Number(row.thickness)
         const entryCode = String(row.code ?? "")
-        let rowLayers = layersByCode.get(entryCode) ?? layersByCode.get(entryCode.replace(/^(外墙|屋面|屋顶)/, "")) ?? []
-        if (!rowLayers.some(layer => isCoreLayerName(layer.name) && num(layer.lambda) != null)) {
-          const precise = await loadConstructionLayers(app, systemName, entryCode)
-          if (precise?.length) rowLayers = precise
+        let rowLayers = await loadConstructionLayers(app, systemName, entryCode, part.calculationMode)
+        if (!rowLayers?.length) {
+          const fallback = layersByCode.get(entryCode) ?? layersByCode.get(entryCode.replace(/^(外墙|屋面|屋顶)/, "")) ?? []
+          rowLayers = fallback.map(normalizeLayerName)
         }
         /**
          * 参数表要能看出「I 型板和 Ⅱ 型板不是同一种板」：图集对 I 型标 λ=0.005、
@@ -521,11 +556,10 @@ export async function generateSolutionSchemeReport(input: {
    * 不看口径也补一次：当量构造里本来就没有浆料层，查不到就保持原样；
    * 分层构造则必须换成带浆料的那一版，否则推导表和结论会对不上。
    */
-  if (!applied.layers.some(layer => String(layer.name ?? "").includes("包覆浆料")) || hasExpandedOptionLayers(applied.layers)) {
-    const layeredLayers = await loadConstructionLayers(app, applied.systemName || systemNames[0] || "", applied.code)
-    if (layeredLayers?.length) {
-      applied = { ...applied, layers: layeredLayers }
-      // 分层页的芯材厚度也是空，仍用档位给的厚度
+  if (needsModeLayersReload(applied.layers, part.calculationMode)) {
+    const modeLayers = await loadConstructionLayers(app, applied.systemName || systemNames[0] || "", applied.code, part.calculationMode)
+    if (modeLayers?.length) {
+      applied = { ...applied, layers: modeLayers }
     }
   }
   /**
@@ -553,8 +587,9 @@ export async function generateSolutionSchemeReport(input: {
    */
   const appliedSystemName = applied.systemName || systemNames[0] || ""
   const coreTerm = /Y型.*外模板/.test(appliedSystemName) ? "岩棉条"
-    : /CB型|G型.*外模板|超低能耗/.test(appliedSystemName) ? "聚苯板"
-      : "真空绝热板"
+    : /外贴热固|复合保温板外贴/.test(appliedSystemName) ? "热固复合聚苯板（G型）"
+      : /CB型|G型.*外模板|超低能耗/.test(appliedSystemName) ? "聚苯板"
+        : "真空绝热板"
   /**
    * 分层口径优先用层数据实算（要展示「浆料 + 芯材 + 浆料」的实际构成），
    * 但层数据缺失时必须用定值兜底：薄抹灰 Ⅱ 型（A2-1）在知识库里只有一版层，
@@ -583,15 +618,21 @@ export async function generateSolutionSchemeReport(input: {
     if (!isInsulationLayer(layer) || isSlurryLayerName(layer.name)) return false
     return hasExplicitVariableLayer(layers) ? !num(layer.thicknessMm) : isCoreLayerName(layer.name)
   }
-  const variableLayerThicknessFor = (systemName: string, totalPlateMm: number, layers: Array<Record<string, unknown>>) => {
+  const variableLayerThicknessFor = (
+    systemName: string,
+    totalPlateMm: number,
+    layers: Array<Record<string, unknown>>,
+    calculationMode?: string | null
+  ) => {
     const fixedMm = plateThicknessFor(systemName, 0).fixedMm
     const hasFixedInsulation = layers.some(layer => isInsulationLayer(layer) && !isVariableInsulationLayer(layer, layers) && num(layer.thicknessMm) != null)
-    if (hasFixedInsulation && fixedMm > 0 && totalPlateMm > fixedMm) {
+    const shouldSubtractFixed = calculationMode === "LAYERED" || hasFixedInsulation
+    if (shouldSubtractFixed && fixedMm > 0 && totalPlateMm > fixedMm) {
       return Math.round((totalPlateMm - fixedMm) * 10) / 10
     }
     return totalPlateMm
   }
-  const appliedVariableMm = variableLayerThicknessFor(appliedSystemName, applied.thickness, applied.layers)
+  const appliedVariableMm = variableLayerThicknessFor(appliedSystemName, applied.thickness, applied.layers, part.calculationMode)
   const insulationComposition = applied.layers
     .filter(layer => INSULATION_LAYER_RE.test(String(layer.name ?? "")))
     .map(layer => {
@@ -656,7 +697,9 @@ export async function generateSolutionSchemeReport(input: {
   const alphaOf = (layer: Record<string, unknown>) => Number(layer.alpha) > 0 ? Number(layer.alpha) : 1
   /** 报告正文指代芯板时用图集自己的叫法：Y 型是岩棉条，CB/G/超低能耗是聚苯板，其余是真空绝热板 */
   const coreTermFor = (systemName: string) => /Y型.*外模板/.test(systemName) ? "岩棉条"
-    : /CB型|G型.*外模板|超低能耗/.test(systemName) ? "聚苯板" : "真空绝热板"
+    : /外贴热固|复合保温板外贴/.test(systemName) ? "热固复合聚苯板（G型）"
+      : /CB型|G型.*外模板|超低能耗/.test(systemName) ? "聚苯板"
+        : "真空绝热板"
 
   /** 没有候选条目（老会话）时，退回第一套体系单份推导 */
   const thermalEntries = insulationEntries.length ? insulationEntries : [{
@@ -673,15 +716,19 @@ export async function generateSolutionSchemeReport(input: {
     const entrySystemName = entry.systemName || systemNames[0] || ""
     const entryCoreTerm = coreTermFor(entrySystemName)
     let entryLayers = entry.layers
-    /** 分层页那版带包覆浆料，信息最全，优先用 */
-    if (!entryLayers.some(layer => String(layer.name ?? "").includes("包覆浆料")) || hasExpandedOptionLayers(entryLayers)) {
-      const layeredLayers = await loadConstructionLayers(app, entrySystemName, entry.code)
-      if (layeredLayers?.length) entryLayers = layeredLayers
+    if (needsModeLayersReload(entryLayers, part.calculationMode)) {
+      const modeLayers = await loadConstructionLayers(app, entrySystemName, entry.code, part.calculationMode)
+      if (modeLayers?.length) entryLayers = modeLayers
     }
     // 回写给条目本身：对比章节要用基准体系的芯材 λ，从同一份层数据取，避免两处不一致
     entry.layers = entryLayers
     const entryDerivations: string[] = []
-    const entryVariableMm = variableLayerThicknessFor(entrySystemName, entry.thickness, entryLayers)
+    const entryVariableMm = variableLayerThicknessFor(entrySystemName, entry.thickness, entryLayers, part.calculationMode)
+    const showInnerCore = part.calculationMode === "LAYERED" || entryVariableMm < entry.thickness
+    const variableLayerName = String(entryLayers.find(layer => isVariableInsulationLayer(layer, entryLayers))?.name ?? "").trim()
+    const variableDisplayLabel = showInnerCore
+      ? entryCoreTerm
+      : (variableLayerName || entrySystemName.replace(/外保温系统|保温系统|系统$/, ""))
     const baseLayers = entryLayers.filter(layer => !isInsulationLayer(layer))
     const otherInsulationLayers = entryLayers.filter(layer => isInsulationLayer(layer) && !isVariableInsulationLayer(layer, entryLayers))
     const sumBaseR = baseLayers.reduce((sum, layer) => sum + (layerR(layer) ?? 0), 0)
@@ -695,7 +742,7 @@ export async function generateSolutionSchemeReport(input: {
       `第一步，明确计算目标。按客户条件，${partName}部位采用${entrySystemName}（构造 ${entry.code}），需要满足 ${targetText}，按${modeName || "客户确认口径"}核算。下面从构造层参数出发逐层推算。`
     )
     entryDerivations.push(
-      `第二步，确定构造层参数。选用构造 ${entry.code}，逐层厚度、导热系数与热阻如下（保温板总厚 ${entry.thickness}mm，其中${entryCoreTerm}厚度 ${entryVariableMm}mm）：`
+      `第二步，确定构造层参数。选用构造 ${entry.code}，逐层厚度、导热系数与热阻如下（${showInnerCore ? `保温板总厚 ${entry.thickness}mm，其中${entryCoreTerm}厚度 ${entryVariableMm}mm` : `保温板厚度 ${entry.thickness}mm`}）：`
     )
     const layerRows: string[][] = []
     let coreUsedAtlasParams = false
@@ -711,7 +758,7 @@ export async function generateSolutionSchemeReport(input: {
       if (rValue == null) continue
       if (isCore && coreAtlasR != null) coreUsedAtlasParams = true
       const lambdaText = isCore && coreAtlasR == null ? fixed(lambdaVip, 4) : `${lambda}`
-      layerRows.push([name, `${thicknessMm}`, lambdaText, fixed(rValue)])
+      layerRows.push([name, `${thicknessMm}`, lambdaText, `${alphaOf(layer)}`, fixed(rValue)])
       entryDerivations.push(isCore && coreAtlasR == null
         ? `　· ${name}：δ = ${thicknessMm}mm，R = ${fixed(rValue)} (m²·K)/W（图集未给该层 λ，按整墙 K 反算的等效值）`
         : `　· ${name}：δ = ${thicknessMm}mm，λ = ${lambdaText}${isCore ? `，修正系数 α = ${alphaOf(layer)}` : ""}，R = ${fixed(rValue)} (m²·K)/W`)
@@ -719,7 +766,7 @@ export async function generateSolutionSchemeReport(input: {
     const slurryNote = entryLayers.some(layer => isSlurryLayerName(layer.name) && num(layer.lambda) == null)
       ? `包覆浆料层按图集标注取 λ=${SLURRY_LAMBDA}、修正系数 ${SLURRY_ALPHA}（知识库该层未解析出这两列）。` : ""
     entryDerivations.push(coreUsedAtlasParams
-      ? `　· 注：${entryCoreTerm}（${entrySystemName}）的 λ 与修正系数 α 均取自图集该层标注，热阻按 R = δ/(λ·α) 计算；厚度为保温板成品厚度（含板内包覆浆料）。${slurryNote}`
+      ? `　· 注：${variableDisplayLabel}（${entrySystemName}）的 λ 与修正系数 α 均取自图集该层标注，热阻按 R = δ/(λ·α) 计算；${showInnerCore ? "保温板总厚包含板内固定包覆/复合层。" : "按图集当量整板参数计。"}${slurryNote}`
       : `　· 注：图集未给该层 λ，上表 λ 为按整墙 K 反算的等效值，仅供参考；产品标称值与修正系数以产品参数表和对比表为准。${slurryNote}`)
     entryDerivations.push(
       `第三步，累加基础构造层热阻。ΣR基础 = ${baseLayers.map(layer => fixed(layerR(layer) ?? 0)).join(" + ")} = ${fixed(sumBaseR)} (m²·K)/W（保温层不计入基础层）。`
@@ -741,7 +788,7 @@ export async function generateSolutionSchemeReport(input: {
       const computedK = 1 / totalR
       const matchesAtlas = Math.abs(computedK - entry.k) <= 0.002
       entryDerivations.push(
-        `第四步，累加保温层热阻。保温层按各层 δ/(λ·α) 累加，其中 ${entryCoreTerm} ${entryVariableMm}mm 按图集 λ 与修正系数计算，合计 R保温 = ${fixed(insulationLayerR)} (m²·K)/W。`
+        `第四步，累加保温层热阻。保温层按各层 δ/(λ·α) 累加，其中 ${variableDisplayLabel} ${entryVariableMm}mm 按图集 λ 与修正系数计算，合计 R保温 = ${fixed(insulationLayerR)} (m²·K)/W。`
       )
       entryDerivations.push(
         `第五步，复核总热阻与传热系数。R0 = Ri + ΣR基础 + R保温 + Re = ${fixed(R_INNER, 2)} + ${fixed(sumBaseR)} + ${fixed(insulationLayerR)} + ${fixed(R_OUTER, 2)} = ${fixed(totalR)} (m²·K)/W；K = 1 / R0 = ${fixed(computedK)} W/(m²·K)，${matchesAtlas ? `与图集标注的 K = ${entry.k} 一致` : `图集标注为 K = ${entry.k}，两者存在差异，达标判定以图集值为准`}。`
@@ -759,24 +806,25 @@ export async function generateSolutionSchemeReport(input: {
     }
     entryDerivations.push(
       targetK == null
-        ? `第六步，结论。在上述构造与 ${entryVariableMm}mm ${entryCoreTerm}条件下（保温层合计 ${entry.thickness}mm），传热系数 K = ${entry.k} W/(m²·K)。`
+        ? `第六步，结论。在上述构造与 ${variableDisplayLabel} ${entryVariableMm}mm 条件下（保温层合计 ${entry.thickness}mm），传热系数 K = ${entry.k} W/(m²·K)。`
         : `第六步，达标判定。K = ${fixed(entry.k)} W/(m²·K) ${entry.k <= Number(targetK) + 1e-9 ? "≤" : ">"} ${Number(targetK).toFixed(2)} W/(m²·K)，${entry.k <= Number(targetK) + 1e-9 ? "满足客户提出的传热系数要求，可以采用该档位。" : "不满足客户要求，需加厚保温层或改用其他系统。"}`
     )
     // 保温层单独成行，仅当层表里没有可变保温层时补（当量页把 VICP 整体当一层的情况）
     if (!layerRows.some(row => entryLayers.some(layer => String(layer.name ?? "") === row[0] && isVariableInsulationLayer(layer, entryLayers)))) {
       const fallbackLambda = coreUsedAtlasParams ? "见产品参数表" : fixed(lambdaVip, 4)
-      layerRows.push([`保温层（${entryCoreTerm}）`, `${entryVariableMm}`, fallbackLambda, `${fixed(rVip)}`])
+      const fallbackName = showInnerCore ? `保温层（${entryCoreTerm}）` : variableDisplayLabel
+      layerRows.push([fallbackName, `${entryVariableMm}`, fallbackLambda, "—", `${fixed(rVip)}`])
     }
 
     derivationBlocks.push({
       type: "subheading",
-      text: `${entryIndex + 1}. ${entrySystemName}（构造 ${entry.code}，保温板 ${entry.thickness}mm，${entryCoreTerm} ${entryVariableMm}mm）`
+      text: `${entryIndex + 1}. ${entrySystemName}（构造 ${entry.code}，保温板 ${entry.thickness}mm${showInnerCore ? `，${entryCoreTerm} ${entryVariableMm}mm` : ""}）`
     })
     for (const paragraph of entryDerivations) derivationBlocks.push({ type: "paragraph", text: paragraph })
     if (layerRows.length) {
       derivationBlocks.push({
         type: "table",
-        headers: ["构造层", "厚度 (mm)", "导热系数 λ [W/(m·K)]", "热阻 R [(m²·K)/W]"],
+        headers: ["构造层", "厚度 (mm)", "导热系数 λ [W/(m·K)]", "修正系数 α", "热阻 R [(m²·K)/W]"],
         rows: layerRows
       })
     }
@@ -796,10 +844,7 @@ export async function generateSolutionSchemeReport(input: {
   sections.push({
     heading: `${cnNumber(sections.length + 1)}、产品参数表`,
     paragraphs: [
-      `本次条件下共查得 ${qualifiedTotal || parameterRows.length} 个达标档位。下表只列每套体系的最薄达标档——做选型判断时看这一行就够，完整档位可在对话里展开表格查看。`
-        + (part.calculationMode === "LAYERED"
-          ? "厚度列是真空绝热板厚度，与标准表「分层计算」一列同口径。"
-          : "厚度列是保温板成品厚度（含包覆浆料等定值层），与标准表「当量计算」一列同口径。")
+      `本次条件下共查得 ${qualifiedTotal || parameterRows.length} 个达标档位。下表只列每套体系的最薄达标档——做选型判断时看这一行就够，完整档位可在对话里展开表格查看。厚度列为保温板成品厚度（含包覆浆料等固定层）。`
     ],
     table: { headers: ["构造编号", "保温系统", "保温层总厚", "导热系数 λ [W/(m·K)]", "修正系数 α", "总热阻", "传热系数 K", "应用部位"], rows: parameterRows }
   })
@@ -863,10 +908,11 @@ export async function generateSolutionSchemeReport(input: {
    * 推荐结论放最后：客户读报告的顺序是「条件 → 依据 → 推导 → 参数 → 对比 → 结论」，
    * 结论夹在推导和参数表之间，读到一半就被打断；放在末尾才收得住。
    */
+  const showAppliedInnerCore = part.calculationMode === "LAYERED" || appliedVariableMm < insulationTotalMm
   sections.push({
     heading: `${cnNumber(sections.length + 1)}、推荐结论`,
     paragraphs: [
-      `在满足 ${targetText} 的档位中，按主墙体构造（${wallConstructionText}）计算，推荐 ${applied.systemName || applied.code}（构造 ${applied.code}），保温板 ${insulationTotalMm}mm${insulationComposition ? `（${insulationComposition}）` : ""}，其中${coreTerm} ${appliedVariableMm}mm，K=${Number(applied.k).toFixed(3)}，是当前条件下的最薄达标档；本次共查到 ${qualifiedTotal || parameterRows.length} 个达标档位。`,
+      `在满足 ${targetText} 的档位中，按主墙体构造（${wallConstructionText}）计算，推荐 ${applied.systemName || applied.code}（构造 ${applied.code}），保温板 ${insulationTotalMm}mm${insulationComposition ? `（${insulationComposition}）` : ""}${showAppliedInnerCore ? `，其中${coreTerm} ${appliedVariableMm}mm` : ""}，K=${Number(applied.k).toFixed(3)}，是当前条件下的最薄达标档；本次共查到 ${qualifiedTotal || parameterRows.length} 个达标档位。`,
       "选最薄达标档的理由：热工达标是硬性要求，厚度每多 5mm，外墙总厚度、锚固件长度、抹面与找平工作量、窗台与女儿墙节点的可用尺寸都会跟着变。满足 K 值的前提下取最薄档，材料与工序成本最低。",
       "若项目对防火、抗风压、耐久另有要求，可在上一节参数表所列档位中选更厚的构造，热工性能只会更宽裕；勾选后我可以按新档位重新出报告。"
     ]
