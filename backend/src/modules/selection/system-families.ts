@@ -13,6 +13,7 @@
  */
 
 export type SystemFamilyKey =
+  | "composite-eps-thin-plaster"
   | "thin-plaster"
   | "ultra-thin-plaster"
   | "decor-board"
@@ -39,16 +40,25 @@ export interface SystemFamilyDefinition {
 }
 
 const isUltraThinPlaster = (name: string) => name.includes("超低能耗") && name.includes("薄抹灰");
+const isCompositeEpsThinPlaster = (name: string) =>
+  name.includes("复合保温板外贴") || (name.includes("外贴") && name.includes("热固") && name.includes("薄抹灰"));
 
 export const SYSTEM_FAMILIES: readonly SystemFamilyDefinition[] = [
+  {
+    key: "composite-eps-thin-plaster",
+    label: "VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统",
+    keywords: ["外贴热固复合聚苯板", "复合保温板外贴", "外贴热固", "外贴聚苯板", "热固复合聚苯板薄抹灰"],
+    part: "EXTERNAL_WALL",
+    hint: "15mm VICP复合保温板外贴热固复合聚苯板",
+    match: isCompositeEpsThinPlaster
+  },
   {
     key: "thin-plaster",
     label: "VICP薄抹灰外保温系统",
     keywords: ["薄抹灰", "抹灰"],
     part: "EXTERNAL_WALL",
     hint: "最常用，涂料饰面",
-    // 「复合保温板外贴热固复合聚苯板薄抹灰」在系统表里挂在薄抹灰族下，算成员
-    match: name => name.includes("薄抹灰") && !isUltraThinPlaster(name)
+    match: name => name.includes("薄抹灰") && !isUltraThinPlaster(name) && !isCompositeEpsThinPlaster(name)
   },
   {
     key: "ultra-thin-plaster",

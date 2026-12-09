@@ -55,7 +55,7 @@ const FIXED_LAYER_RULES: FixedLayerRule[] = [
    * 它名字里也带「薄抹灰」，但构造是 VICP复合保温板 15mm（定值）叠聚苯板，
    * 不是 5+芯材+5 的浆料构造。标准表 55 = 聚苯板 40 + VICP 板 15 印证了这一点。
    */
-  { match: /复合保温板外贴/, fixedMm: 15, composition: "VICP复合保温板 15mm（定值）" },
+  { match: /复合保温板外贴/, fixedMm: 15, composition: "VICP复合保温板 15mm（定值）", equivalentStoresCore: true },
   /** 装饰板 C1-1：包覆浆料 5 + 真空板 + 浆料 5，与薄抹灰同为 10mm 固定层 */
   { match: /装饰板/, fixedMm: 10, composition: "包覆浆料 5mm×2" },
   /**

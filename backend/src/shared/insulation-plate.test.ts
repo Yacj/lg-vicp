@@ -71,6 +71,7 @@ describe("保温板成品厚度换算", () => {
     expect(displayThickness("超低能耗用Y型VICP复合外模板保温系统", 40, "EQUIVALENT")).toBe(93);
     expect(displayThickness("超低能耗用G型VICP复合外模板保温系统", 40, "EQUIVALENT")).toBe(90);
     expect(displayThickness("CB型VICP复合外模板保温系统", 40, "EQUIVALENT")).toBe(93);
+    expect(displayThickness("I型VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统", 40, "EQUIVALENT")).toBe(55);
     expect(displayThickness("I型VICP复合外模板保温系统", 25, "EQUIVALENT")).toBe(25);
     expect(displayThickness("I型VICP薄抹灰外保温系统", 15, "EQUIVALENT")).toBe(15);
   });

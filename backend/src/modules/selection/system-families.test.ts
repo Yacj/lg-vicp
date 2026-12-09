@@ -4,6 +4,7 @@ import {
   groupSystemsByFamily,
   matchFamilyByText,
   pickDefaultSystemInFamily,
+  pickRecommendedSystemsInFamily,
   resolveFamilyChoice,
   systemFamilyOptions,
   unassignedSystems
@@ -54,10 +55,10 @@ describe("总系统归并", () => {
     expect(unassignedSystems(PUBLISHED)).toEqual([]);
   });
 
-  it("十二个总系统都能列出选项，ID 不重复（含 AA 板 Y/G 型、AB 板 CB 型）", () => {
+  it("十三个总系统都能列出选项，ID 不重复（含外贴热固、AA 板 Y/G 型、AB 板 CB 型）", () => {
     const options = systemFamilyOptions();
-    expect(options.length).toBe(12);
-    expect(new Set(options.map(item => item.key)).size).toBe(12);
+    expect(options.length).toBe(13);
+    expect(new Set(options.map(item => item.key)).size).toBe(13);
     expect(options.every(item => item.label && item.hint)).toBe(true);
   });
 
@@ -88,11 +89,20 @@ describe("默认型号：I 型优先，III 型不推荐", () => {
 });
 
 describe("客户说了什么总系统", () => {
-  it("卡片点选的完整名称能精确认到对应族（超低能耗薄抹灰不能被普通薄抹灰抢走）", () => {
+  it("卡片点选的完整名称能精确认到对应族（超低能耗薄抹灰与外贴热固不能被普通薄抹灰抢走）", () => {
     expect(matchFamilyByText("VICP薄抹灰外保温系统")?.key).toBe("thin-plaster");
+    expect(matchFamilyByText("VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统")?.key).toBe("composite-eps-thin-plaster");
     expect(matchFamilyByText("超低能耗建筑用VICP薄抹灰外保温系统")?.key).toBe("ultra-thin-plaster");
     expect(matchFamilyByText("VICP复合外模板保温系统")?.key).toBe("formwork");
     expect(matchFamilyByText("VICP屋面保温系统")?.key).toBe("roof");
+  });
+
+  it("外贴热固复合聚苯板独立成族，推荐返回外贴 I/II 型而非普通薄抹灰", () => {
+    const recs = pickRecommendedSystemsInFamily("composite-eps-thin-plaster", systems).map(item => item.name);
+    expect(recs).toEqual([
+      "I型VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统",
+      "Ⅱ型VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统"
+    ]);
   });
 
   it("口语说法也能认（薄抹灰 / 装饰板 / 外模板 / 加气块）", () => {
