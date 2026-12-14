@@ -171,5 +171,58 @@ describe("报告构造层归一化匹配", () => {
     expect(layLayers).not.toBeNull()
     expect(layLayers!.filter(l => String(l.name).includes("包覆浆料"))).toHaveLength(2)
     expect(layLayers!.some(l => l.name === "真空绝热板")).toBe(true)
+    expect(layLayers!.filter(l => String(l.name).includes("包覆浆料")).map(l => l.thicknessMm)).toEqual([5, 5])
+  })
+
+  it("屋面Ⅰ/Ⅱ/Ⅲ型分层推导的包覆浆料按型号取 5/10/12.5mm", () => {
+    const roof2 = selectKnowledgePageLayers(
+      [
+        {
+          metadata: {
+            structuredData: {
+              pageTitle: "屋面热工计算参考选用表（Ⅱ型VICP屋面保温系统）",
+              systems: [
+                {
+                  systemName: "屋面Ⅱ-P1（平屋面正置）",
+                  layers: [
+                    { name: "结构层", thicknessMm: 120, lambda: 1.74, alpha: 1 },
+                    { name: "Ⅱ型VICP复合保温板", thicknessMm: null, lambda: 0.008, alpha: 1.25 }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "Ⅱ型VICP屋面保温系统",
+      "屋面Ⅱ-P1",
+      "LAYERED"
+    )
+    expect(roof2?.filter(l => String(l.name).includes("包覆浆料")).map(l => l.thicknessMm)).toEqual([10, 10])
+
+    const roof3 = selectKnowledgePageLayers(
+      [
+        {
+          metadata: {
+            structuredData: {
+              pageTitle: "屋面热工计算参考选用表（Ⅲ型VICP屋面保温系统）",
+              systems: [
+                {
+                  systemName: "屋面Ⅲ-P1（平屋面正置）",
+                  layers: [
+                    { name: "结构层", thicknessMm: 120, lambda: 1.74, alpha: 1 },
+                    { name: "Ⅲ型VICP复合保温板", thicknessMm: null, lambda: 0.011, alpha: 1.25 }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "Ⅲ型VICP屋面保温系统",
+      "屋面Ⅲ-P1",
+      "LAYERED"
+    )
+    expect(roof3?.filter(l => String(l.name).includes("包覆浆料")).map(l => l.thicknessMm)).toEqual([12.5, 12.5])
   })
 })

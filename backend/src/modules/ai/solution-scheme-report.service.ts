@@ -139,27 +139,40 @@ function roofMatchTerms(code: string): string[] | null {
   return null
 }
 
-function sanitizeRoofLayeredHit(layers: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+function roofSlurrySideMm(systemName: string): number {
+  const fixed = plateThicknessFor(systemName, 0).fixedMm
+  return fixed > 0 ? fixed / 2 : 5
+}
+
+function sanitizeRoofLayeredHit(
+  layers: Array<Record<string, unknown>>,
+  systemName: string
+): Array<Record<string, unknown>> {
+  const fallbackSideMm = roofSlurrySideMm(systemName)
   return layers.map(layer => {
     if (!isSlurryLayerName(layer.name)) return layer
     const mm = num(layer.thicknessMm)
     return {
       ...layer,
-      thicknessMm: mm != null && mm <= 20 ? mm : 5,
+      thicknessMm: mm != null && mm <= 20 ? mm : fallbackSideMm,
       lambda: num(layer.lambda) ?? SLURRY_LAMBDA,
       alpha: Number(layer.alpha) > 0 ? Number(layer.alpha) : SLURRY_ALPHA
     }
   })
 }
 
-function deriveRoofLayeredFromEquivalent(layers: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+function deriveRoofLayeredFromEquivalent(
+  layers: Array<Record<string, unknown>>,
+  systemName: string
+): Array<Record<string, unknown>> {
+  const sideMm = roofSlurrySideMm(systemName)
   const result: Array<Record<string, unknown>> = []
   for (const layer of layers) {
     if (isCoreLayerName(layer.name) && !isSlurryLayerName(layer.name)) {
       result.push(
-        { name: "包覆浆料", thicknessMm: 5, lambda: SLURRY_LAMBDA, alpha: SLURRY_ALPHA },
+        { name: "包覆浆料", thicknessMm: sideMm, lambda: SLURRY_LAMBDA, alpha: SLURRY_ALPHA },
         { name: "真空绝热板", thicknessMm: null, lambda: 0.0025, alpha: 1.25 },
-        { name: "包覆浆料", thicknessMm: 5, lambda: SLURRY_LAMBDA, alpha: SLURRY_ALPHA }
+        { name: "包覆浆料", thicknessMm: sideMm, lambda: SLURRY_LAMBDA, alpha: SLURRY_ALPHA }
       )
     } else {
       result.push(layer)
@@ -206,8 +219,8 @@ export function selectKnowledgePageLayers(
   }
   if (calculationMode === "LAYERED") {
     const layeredHit = sorted.find(layers => layers.some(layer => isSlurryLayerName(layer.name)))
-    if (layeredHit) return isRoof ? sanitizeRoofLayeredHit(layeredHit) : layeredHit
-    if (isRoof) return deriveRoofLayeredFromEquivalent(sorted[0]!)
+    if (layeredHit) return isRoof ? sanitizeRoofLayeredHit(layeredHit, systemName) : layeredHit
+    if (isRoof) return deriveRoofLayeredFromEquivalent(sorted[0]!, systemName)
     return sorted[0]!
   }
   return sorted.find(layers => layers.some(layer => isSlurryLayerName(layer.name))) ?? sorted[0]!
