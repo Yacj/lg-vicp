@@ -647,7 +647,7 @@ export async function generateSolutionSchemeReport(input: {
    *   金属面夹心板层名对不上     → 75mm（标准表 65mm）
    * 分层口径保持按层数据算：那条路径要展示的是「芯材（真空绝热板）+ 浆料」的实际构成。
    */
-  const plateFixed = plateThicknessFor(applied.systemName || systemNames[0] || "", applied.thickness)
+  const plateFixed = plateThicknessFor(applied.systemName || systemNames[0] || "", applied.thickness, part.calculationMode)
   /**
    * 报告正文里指代「参与热工计算的那块芯板」时用图集自己的叫法，
    * 不写「芯材」这类内部术语：客户拿报告对图集，看到的名字应该和图集层名一致。
@@ -697,7 +697,7 @@ export async function generateSolutionSchemeReport(input: {
     layers: Array<Record<string, unknown>>,
     calculationMode?: string | null
   ) => {
-    const fixedMm = plateThicknessFor(systemName, 0).fixedMm
+    const fixedMm = plateThicknessFor(systemName, 0, calculationMode).fixedMm
     const hasFixedInsulation = layers.some(layer => isInsulationLayer(layer) && !isVariableInsulationLayer(layer, layers) && num(layer.thicknessMm) != null)
     const shouldSubtractFixed = calculationMode === "LAYERED" || hasFixedInsulation
     if (shouldSubtractFixed && fixedMm > 0 && totalPlateMm > fixedMm) {

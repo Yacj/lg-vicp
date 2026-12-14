@@ -143,7 +143,7 @@ async function querySelectionAwareCandidates(
          */
         const effectiveMode = (mode ?? requested) as "EQUIVALENT" | "LAYERED" | null | undefined;
         const mmOf = (row: (typeof kEligible)[number]) => effectiveMode === "EQUIVALENT"
-          ? plateThicknessFor(String(row.system.name ?? ""), row.result.thicknessMm).plateMm
+          ? plateThicknessFor(String(row.system.name ?? ""), row.result.thicknessMm, effectiveMode).plateMm
           : row.result.thicknessMm;
         const maxThickness = Math.max(...kEligible.map(mmOf));
         const minThickness = Math.min(...kEligible.map(mmOf));

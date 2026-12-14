@@ -37,6 +37,9 @@ type FixedLayerRule = {
   fixedMm: number;
   /** 固定层的构成，写进报告里供客户核对 */
   composition: string;
+  /** 分层口径下的固定层（Y/G型当量页按15mm外模板，分层页按5+8+5=18mm外模板，差3mm） */
+  layeredFixedMm?: number;
+  layeredComposition?: string;
   /** 当量页原表/库里存的也是可变芯材厚度（复合外模板 CB/Y/G/超低能耗Y/G） */
   equivalentStoresCore?: boolean;
 };
@@ -45,8 +48,22 @@ const FIXED_LAYER_RULES: FixedLayerRule[] = [
   { match: /超低能耗.*Y型.*外模板/, fixedMm: 53, composition: "VICP复合外模板 40mm + 抗裂与粘结砂浆 13mm", equivalentStoresCore: true },
   { match: /超低能耗.*G型.*外模板/, fixedMm: 50, composition: "VICP复合外模板 40mm + 抗裂与粘结砂浆 10mm", equivalentStoresCore: true },
   { match: /CB型.*外模板/, fixedMm: 53, composition: "VICP复合外模板 50mm + 抗裂砂浆 3mm", equivalentStoresCore: true },
-  { match: /Y型.*外模板/, fixedMm: 28, composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 13mm", equivalentStoresCore: true },
-  { match: /G型.*外模板/, fixedMm: 25, composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 10mm", equivalentStoresCore: true },
+  {
+    match: /Y型.*外模板/,
+    fixedMm: 28,
+    composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 13mm",
+    layeredFixedMm: 31,
+    layeredComposition: "VICP复合外模板 18mm（包覆浆料 5mm×2 + 真空板 8mm） + 抗裂与粘结砂浆 13mm",
+    equivalentStoresCore: true
+  },
+  {
+    match: /G型.*外模板/,
+    fixedMm: 25,
+    composition: "VICP复合外模板 15mm + 抗裂与粘结砂浆 10mm",
+    layeredFixedMm: 28,
+    layeredComposition: "VICP复合外模板 18mm（包覆浆料 5mm×2 + 真空板 8mm） + 抗裂与粘结砂浆 10mm",
+    equivalentStoresCore: true
+  },
   { match: /Ⅲ型.*外模板/, fixedMm: 35, composition: "包覆浆料 17.5mm×2" },
   { match: /Ⅱ型.*外模板/, fixedMm: 30, composition: "包覆浆料 15mm×2" },
   { match: /[IⅠ]型.*外模板/, fixedMm: 25, composition: "包覆浆料 12.5mm×2" },
@@ -98,7 +115,11 @@ export type PlateThickness = {
  * 查不到对应体系时**不猜**：原样返回芯材厚度并标 verified=false，
  * 让上层决定是显示「芯材 Xmm」还是提示待核验，绝不悄悄套一个固定层。
  */
-export function plateThicknessFor(systemName: string, coreThicknessMm: number): PlateThickness {
+export function plateThicknessFor(
+  systemName: string,
+  coreThicknessMm: number,
+  mode?: string | null
+): PlateThickness {
   const name = String(systemName ?? "");
   const coreMm = Number(coreThicknessMm);
   const safeCore = Number.isFinite(coreMm) ? coreMm : 0;
@@ -106,11 +127,14 @@ export function plateThicknessFor(systemName: string, coreThicknessMm: number): 
   if (!rule) {
     return { plateMm: safeCore, coreMm: safeCore, fixedMm: 0, composition: "", verified: false };
   }
+  const useLayered = mode === "LAYERED" && rule.layeredFixedMm != null;
+  const fixedMm = useLayered ? rule.layeredFixedMm! : rule.fixedMm;
+  const composition = useLayered ? (rule.layeredComposition ?? rule.composition) : rule.composition;
   return {
-    plateMm: round1(safeCore + rule.fixedMm),
+    plateMm: round1(safeCore + fixedMm),
     coreMm: safeCore,
-    fixedMm: rule.fixedMm,
-    composition: rule.composition,
+    fixedMm,
+    composition,
     verified: true
   };
 }
@@ -143,6 +167,6 @@ export function displayThickness(
 ): number {
   const rule = FIXED_LAYER_RULES.find(item => item.match.test(String(systemName ?? "")));
   if (mode !== "LAYERED" && !rule?.equivalentStoresCore) return thicknessMm;
-  const plate = plateThicknessFor(systemName, thicknessMm);
+  const plate = plateThicknessFor(systemName, thicknessMm, mode);
   return plate.verified ? plate.plateMm : thicknessMm;
 }

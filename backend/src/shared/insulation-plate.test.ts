@@ -88,4 +88,19 @@ describe("保温板成品厚度换算", () => {
     expect(displayThickness("Ⅱ型VICP屋面保温系统", 25, "EQUIVALENT")).toBe(25);
     expect(displayThickness("Ⅲ型VICP屋面保温系统", 10, "LAYERED")).toBe(35);
   });
+
+  it("Y型/G型外模板按口径区分固定层：当量 28/25mm，分层 31/28mm（VICP外模板 18mm）", () => {
+    expect(plateThicknessFor("Y型VICP复合外模板保温系统", 50, "LAYERED")).toMatchObject({
+      fixedMm: 31,
+      plateMm: 81
+    });
+    expect(plateThicknessFor("G型VICP复合外模板保温系统", 50, "LAYERED")).toMatchObject({
+      fixedMm: 28,
+      plateMm: 78
+    });
+    expect(displayThickness("Y型VICP复合外模板保温系统", 50, "LAYERED")).toBe(81);
+    expect(displayThickness("G型VICP复合外模板保温系统", 50, "LAYERED")).toBe(78);
+    expect(displayThickness("Y型VICP复合外模板保温系统", 30, "EQUIVALENT")).toBe(58);
+    expect(displayThickness("G型VICP复合外模板保温系统", 40, "EQUIVALENT")).toBe(65);
+  });
 });
