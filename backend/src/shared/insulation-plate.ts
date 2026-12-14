@@ -67,6 +67,7 @@ const FIXED_LAYER_RULES: FixedLayerRule[] = [
   { match: /Ⅱ型.*加气|II型.*加气|2型.*加气/, fixedMm: 20, composition: "包覆浆料 10mm×2" },
   { match: /加气/, fixedMm: 10, composition: "包覆浆料 5mm×2" },
   { match: /金属面/, fixedMm: 50, composition: "VICP 板与金属面板（标准表 65 − 芯材 15）" },
+  { match: /屋面/, fixedMm: 10, composition: "包覆浆料 5mm×2" },
   { match: /薄抹灰/, fixedMm: 10, composition: "包覆浆料 5mm×2" }
 ];
 

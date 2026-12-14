@@ -1279,14 +1279,16 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
       ? effectivePartCodes
       : current.parts.map((part: { applicationPart: "EXTERNAL_WALL" | "ROOF" }) => part.applicationPart);
     const chosen = targets.length ? targets : ["EXTERNAL_WALL" as const];
-    if (
-      partCodes.length === 0
-      && inferredFinalParts.length === 1
-      && current.parts.length === 1
-      && current.parts[0]!.applicationPart !== inferredFinalParts[0]
-      && !/也做|加上|再加|同时/.test(message)
-    ) {
-      patch.removeParts = [current.parts[0]!.applicationPart];
+    const targetPartForSwitch = partCodes.length === 1
+      ? partCodes[0]!
+      : (partCodes.length === 0 && inferredFinalParts.length === 1 ? inferredFinalParts[0]! : null);
+    if (targetPartForSwitch && !/也做|加上|再加|同时/.test(message)) {
+      const staleParts = [...new Set(
+        current.parts
+          .map((part: { applicationPart: "EXTERNAL_WALL" | "ROOF" }) => part.applicationPart)
+          .filter((part: "EXTERNAL_WALL" | "ROOF") => part !== targetPartForSwitch)
+      )];
+      if (staleParts.length) patch.removeParts = staleParts;
     }
     /**
      * 客户说的是一类（「薄抹灰」命中 I 型/II 型/超低能耗三套）时，把这一类全部作为范围。

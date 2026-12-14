@@ -21,6 +21,9 @@ const STANDARD_TABLE = [
   { system: "I型VICP薄抹灰外保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
   { system: "I型VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统", eqMinPlate: 55, thinnestTier: 40, fixed: 15 },
   { system: "I型VICP复合保温装饰板保温系统", eqMinPlate: 25, thinnestTier: 15, fixed: 10 },
+  { system: "Ⅰ型VICP屋面保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
+  { system: "Ⅱ型VICP屋面保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
+  { system: "Ⅲ型VICP屋面保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
   { system: "VICP金属面夹心板系统", eqMinPlate: 65, thinnestTier: 15, fixed: 50 }
 ];
 
@@ -74,5 +77,7 @@ describe("保温板成品厚度换算", () => {
     expect(displayThickness("I型VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统", 40, "EQUIVALENT")).toBe(55);
     expect(displayThickness("I型VICP复合外模板保温系统", 25, "EQUIVALENT")).toBe(25);
     expect(displayThickness("I型VICP薄抹灰外保温系统", 15, "EQUIVALENT")).toBe(15);
+    expect(displayThickness("Ⅰ型VICP屋面保温系统", 15, "EQUIVALENT")).toBe(15);
+    expect(displayThickness("Ⅰ型VICP屋面保温系统", 5, "LAYERED")).toBe(15);
   });
 });
