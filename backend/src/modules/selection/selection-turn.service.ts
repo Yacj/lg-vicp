@@ -634,7 +634,13 @@ export function expandBusinessAliases(text: string): string {
 }
 
 /** 系统名/族名关键词：用来判断这句话（或历史里）有没有明确点过系统 */
-const SYSTEM_WORD_RE = /VICP|薄抹灰|外模板|装饰板|加气|夹芯|夹心|屋面/i;
+const SYSTEM_WORD_RE = /VICP|薄抹灰|外模板|装饰板|加气|夹芯|夹心|屋面|现浇混凝土|结构一体化|大模内置|免拆模板|外贴热固|AA板|AB板|预制|复合保温板|超低能耗/i;
+const SCHEME_CODE_RE = /(?:外墙|屋面)?(?:[A-Ea-e]\d-\d|(?:[ⅠⅡⅢI]|III|II|1|2|3)-?[PSps][12])/;
+
+export function messageMentionsAnySystem(text: string): boolean {
+  const raw = String(text ?? "");
+  return SYSTEM_WORD_RE.test(raw) || Boolean(matchFamilyByText(raw)) || SCHEME_CODE_RE.test(raw);
+}
 
 /**
  * 客户在这次会话里**是否曾经明确说过系统**（不含本轮）。
@@ -653,7 +659,7 @@ export async function customerPreviouslyNamedSystem(ctx: SelectionTaskContext, c
     return rows.some(row => {
       const content = String(row.content ?? "").trim();
       if (content === text) return false;
-      return SYSTEM_WORD_RE.test(content);
+      return messageMentionsAnySystem(content);
     });
   } catch { return false; }
 }
@@ -803,7 +809,7 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
    * 客户明确要求「系统是必须要选的」——清空后进度会回到「请选系统」，前端出选择卡片。
    */
   {
-    const mentionsSystem = Boolean(matchFamilyByText(message)) || SYSTEM_WORD_RE.test(message);
+    const mentionsSystem = messageMentionsAnySystem(message);
     const hasParallel = /都|全部|所有|、|和|与/.test(message);
     const wantsDefaultPick = /看着推荐|你推荐|你定|随便|都行|听你的|你看着办/.test(message);
     const hasAutoScope = current.parts.some(part => (part.systemScope?.length ?? 0) > 0);

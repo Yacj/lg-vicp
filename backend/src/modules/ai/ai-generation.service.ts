@@ -7,7 +7,7 @@ import { filterTraditionalMaterialsByMessage, TRADITIONAL_MATERIALS, VICP_BASELI
 import { parseThicknessRecalcIntent, parseThicknessRecalcLoose } from "../thermal/parse-thickness-recalc.js";
 import { resolveDomainTurn } from "./ai-domain-turn-decision.service.js";
 import { expandBusinessAliases } from "../selection/selection-turn.service.js";
-import { absorbCustomerSelection, applySelectionDeltaTurn, customerPreviouslyNamedSystem, type AbsorbSelectionResult } from "../selection/selection-turn.service.js";
+import { absorbCustomerSelection, applySelectionDeltaTurn, customerPreviouslyNamedSystem, messageMentionsAnySystem, type AbsorbSelectionResult } from "../selection/selection-turn.service.js";
 import { parseExplicitTargetK } from "../selection/selection-target-k-parse.js";
 import { describeThicknessBound } from "../selection/selection-thickness-parse.js";
 import { applySelectionTaskPatch, loadActiveTask } from "../selection/selection-task.service.js";
@@ -700,7 +700,7 @@ export async function streamConversationReply(options: {
    */
   const absorbedDto = absorbed?.dto ?? null;
   if (absorbed && absorbedDto && absorbedDto.parts.length > 0) {
-    const mentionsSystem = /VICP|薄抹灰|外模板|装饰板|加气|夹芯|夹心|屋面/i.test(content);
+    const mentionsSystem = messageMentionsAnySystem(content);
     const wantsDefaultPick = /看着推荐|你推荐|你定|随便|都行|听你的|你看着办/.test(content);
     const hasAutoScope = absorbedDto.parts.some(part => (part.systemScope?.length ?? 0) > 0);
     // 客户本轮只是答 K 或口径、但前面已经选过系统时不能清，否则会退回「请选系统」死循环
