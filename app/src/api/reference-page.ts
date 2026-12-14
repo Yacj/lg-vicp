@@ -63,6 +63,7 @@ export interface ReferenceHighlight {
   fieldKeys?: string[]
   /** Backend 给出的可见回答字符位置，只用于段落关联。 */
   answerOffset?: number
+  summary?: ReferencePageSummary
 }
 export interface ReferencePageSummary {
   systemType?: string
