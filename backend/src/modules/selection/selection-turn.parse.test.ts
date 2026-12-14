@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { describe, expect, it } from "vitest";
-import { formatChoiceList, matchSystemsByPickedNames, ordinalsInMessage, systemNamesInList } from "./selection-turn.service.js";
+import { formatChoiceList, matchSystemsByPickedNames, messageMentionsAnySystem, ordinalsInMessage, systemNamesInList } from "./selection-turn.service.js";
 
 /**
  * 客户按上一轮清单报序号。真实翻车案例：
@@ -109,5 +109,15 @@ describe("按序号选的体系不能带上「基础型号」", () => {
   it("名字里的 VIPC/VICP 错字与全角罗马数字不影响同名判断", () => {
     expect(matchSystemsByPickedNames(["超低能耗用G型VIPC复合外模板保温系统"], SYSTEMS).map(item => item.id)).toEqual(["s8"]);
     expect(matchSystemsByPickedNames(["III型VICP复合外模板保温系统"], SYSTEMS).map(item => item.id)).toEqual(["s3"]);
+  });
+});
+
+describe("系统词/别名/构造编号跨轮防误清", () => {
+  it("现浇混凝土、构造编号等能识别为已点名系统，纯城市或纯部位条件不误认", () => {
+    expect(messageMentionsAnySystem("山东、民用建筑、K0.28、现浇混凝土保温系统，保温层厚度大于70mm")).toBe(true);
+    expect(messageMentionsAnySystem("D4-1")).toBe(true);
+    expect(messageMentionsAnySystem("选外墙D4-1")).toBe(true);
+    expect(messageMentionsAnySystem("青岛")).toBe(false);
+    expect(messageMentionsAnySystem("芜湖 民用 外墙 k0.5 当量")).toBe(false);
   });
 });
