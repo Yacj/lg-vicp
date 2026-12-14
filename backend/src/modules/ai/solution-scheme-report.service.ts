@@ -130,6 +130,44 @@ function normalizeLayerName(layer: Record<string, unknown>): Record<string, unkn
   }
 }
 
+function roofMatchTerms(code: string): string[] | null {
+  const upper = String(code ?? "").trim().toUpperCase()
+  if (/P1$/.test(upper)) return ["平屋面", "正置"]
+  if (/P2$/.test(upper)) return ["平屋面", "倒置"]
+  if (/S1$/.test(upper)) return ["坡屋面", "正置"]
+  if (/S2$/.test(upper)) return ["坡屋面", "倒置"]
+  return null
+}
+
+function sanitizeRoofLayeredHit(layers: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return layers.map(layer => {
+    if (!isSlurryLayerName(layer.name)) return layer
+    const mm = num(layer.thicknessMm)
+    return {
+      ...layer,
+      thicknessMm: mm != null && mm <= 20 ? mm : 5,
+      lambda: num(layer.lambda) ?? SLURRY_LAMBDA,
+      alpha: Number(layer.alpha) > 0 ? Number(layer.alpha) : SLURRY_ALPHA
+    }
+  })
+}
+
+function deriveRoofLayeredFromEquivalent(layers: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const result: Array<Record<string, unknown>> = []
+  for (const layer of layers) {
+    if (isCoreLayerName(layer.name) && !isSlurryLayerName(layer.name)) {
+      result.push(
+        { name: "包覆浆料", thicknessMm: 5, lambda: SLURRY_LAMBDA, alpha: SLURRY_ALPHA },
+        { name: "真空绝热板", thicknessMm: null, lambda: 0.0025, alpha: 1.25 },
+        { name: "包覆浆料", thicknessMm: 5, lambda: SLURRY_LAMBDA, alpha: SLURRY_ALPHA }
+      )
+    } else {
+      result.push(layer)
+    }
+  }
+  return result
+}
+
 export function selectKnowledgePageLayers(
   rows: Array<{ metadata: unknown }>,
   systemName: string,
@@ -137,7 +175,9 @@ export function selectKnowledgePageLayers(
   calculationMode?: string | null
 ): Array<Record<string, unknown>> | null {
   const codeKey = normalizeReportCodeKey(code)
-  if (!codeKey) return null
+  const roofTerms = roofMatchTerms(code)
+  const isRoof = systemName.includes("屋面") || Boolean(roofTerms)
+  if (!codeKey && !roofTerms) return null
   const hits: Array<Array<Record<string, unknown>>> = []
   for (const row of rows) {
     const meta = (row.metadata ?? {}) as { confirmedStructuredData?: unknown, structuredData?: unknown }
@@ -146,8 +186,11 @@ export function selectKnowledgePageLayers(
       systems?: Array<Record<string, unknown>>
     }
     for (const system of structured.systems ?? []) {
-      const itemCodeKey = normalizeReportCodeKey(system.constructionCode || system.systemName)
-      if (itemCodeKey !== codeKey) continue
+      const sysItemName = String(system.systemName ?? "")
+      const itemCodeKey = normalizeReportCodeKey(system.constructionCode || sysItemName)
+      const matchedByCode = Boolean(codeKey) && itemCodeKey === codeKey
+      const matchedByRoof = Boolean(roofTerms) && roofTerms!.every(term => sysItemName.includes(term))
+      if (!matchedByCode && !matchedByRoof) continue
       if (!pageMatchesTargetSystem(structured.pageTitle, system.systemName, systemName)) continue
       const rawLayers = (system.layers ?? []) as Array<Record<string, unknown>>
       if (!rawLayers.length || hasExpandedOptionLayers(rawLayers)) continue
@@ -155,10 +198,19 @@ export function selectKnowledgePageLayers(
     }
   }
   if (!hits.length) return null
+  const hasCoreLambda = (layers: Array<Record<string, unknown>>) =>
+    layers.some(layer => isCoreLayerName(layer.name) && Number(layer.lambda) > 0)
+  const sorted = [...hits].sort((a, b) => Number(hasCoreLambda(b)) - Number(hasCoreLambda(a)))
   if (calculationMode === "EQUIVALENT") {
-    return hits.find(layers => !layers.some(layer => isSlurryLayerName(layer.name))) ?? hits[0]!
+    return sorted.find(layers => !layers.some(layer => isSlurryLayerName(layer.name))) ?? sorted[0]!
   }
-  return hits.find(layers => layers.some(layer => isSlurryLayerName(layer.name))) ?? hits[0]!
+  if (calculationMode === "LAYERED") {
+    const layeredHit = sorted.find(layers => layers.some(layer => isSlurryLayerName(layer.name)))
+    if (layeredHit) return isRoof ? sanitizeRoofLayeredHit(layeredHit) : layeredHit
+    if (isRoof) return deriveRoofLayeredFromEquivalent(sorted[0]!)
+    return sorted[0]!
+  }
+  return sorted.find(layers => layers.some(layer => isSlurryLayerName(layer.name))) ?? sorted[0]!
 }
 
 /**
@@ -173,12 +225,16 @@ export async function loadConstructionLayers(
   calculationMode?: string | null
 ): Promise<Array<Record<string, unknown>> | null> {
   const strippedCode = normalizeReportCodeKey(code)
-  if (!systemName || !strippedCode) return null
+  const roofTerms = roofMatchTerms(code)
+  const isRoof = systemName.includes("屋面") || Boolean(roofTerms)
+  if (!systemName || (!strippedCode && !roofTerms)) return null
   try {
     const rows = await app.db.select({ metadata: knowledgePages.metadata })
       .from(knowledgePages)
-      .where(sql`${knowledgePages.metadata}::text like ${`%${strippedCode}%`}`)
-      .limit(60)
+      .where(isRoof
+        ? sql`${knowledgePages.metadata}::text like '%屋面%'`
+        : sql`${knowledgePages.metadata}::text like ${`%${strippedCode}%`}`)
+      .limit(isRoof ? 80 : 60)
     return selectKnowledgePageLayers(rows, systemName, code, calculationMode)
   }
   catch { return null }
@@ -607,10 +663,14 @@ export async function generateSolutionSchemeReport(input: {
    * 主墙体口径：客户要的是「按主墙体构造（A1-1 剪力墙）计算」这种说法。
    * 钢筋混凝土基层在薄抹灰体系里就是剪力墙，直接按这个叫法给客户看。
    */
+  const isRoofPart = part.applicationPart === "ROOF"
+  const roofTypeLabel = roofMatchTerms(applied.code)?.join("") ?? ""
   const wallLayerName = applied.layers
     .map(layer => String(layer.name ?? ""))
     .find(name => /钢筋混凝土|混凝土|砌块|加气混凝土/.test(name)) ?? ""
-  const wallConstructionText = `${applied.code}${wallLayerName ? ` ${/钢筋混凝土/.test(wallLayerName) ? "剪力墙" : wallLayerName}` : ""}`
+  const wallConstructionText = isRoofPart
+    ? `${applied.code}${roofTypeLabel ? ` ${roofTypeLabel}` : ""}`
+    : `${applied.code}${wallLayerName ? ` ${/钢筋混凝土/.test(wallLayerName) ? "剪力墙" : wallLayerName}` : ""}`
   const isInsulationLayer = (layer: Record<string, unknown>) => INSULATION_LAYER_RE.test(String(layer.name ?? ""))
   const hasExplicitVariableLayer = (layers: Array<Record<string, unknown>>) =>
     layers.some(layer => isInsulationLayer(layer) && !isSlurryLayerName(layer.name) && !num(layer.thicknessMm))
@@ -912,8 +972,10 @@ export async function generateSolutionSchemeReport(input: {
   sections.push({
     heading: `${cnNumber(sections.length + 1)}、推荐结论`,
     paragraphs: [
-      `在满足 ${targetText} 的档位中，按主墙体构造（${wallConstructionText}）计算，推荐 ${applied.systemName || applied.code}（构造 ${applied.code}），保温板 ${insulationTotalMm}mm${insulationComposition ? `（${insulationComposition}）` : ""}${showAppliedInnerCore ? `，其中${coreTerm} ${appliedVariableMm}mm` : ""}，K=${Number(applied.k).toFixed(3)}，是当前条件下的最薄达标档；本次共查到 ${qualifiedTotal || parameterRows.length} 个达标档位。`,
-      "选最薄达标档的理由：热工达标是硬性要求，厚度每多 5mm，外墙总厚度、锚固件长度、抹面与找平工作量、窗台与女儿墙节点的可用尺寸都会跟着变。满足 K 值的前提下取最薄档，材料与工序成本最低。",
+      `在满足 ${targetText} 的档位中，按${isRoofPart ? "屋面" : "主墙体"}构造（${wallConstructionText}）计算，推荐 ${applied.systemName || applied.code}（构造 ${applied.code}），保温板 ${insulationTotalMm}mm${insulationComposition ? `（${insulationComposition}）` : ""}${showAppliedInnerCore ? `，其中${coreTerm} ${appliedVariableMm}mm` : ""}，K=${Number(applied.k).toFixed(3)}，是当前条件下的最薄达标档；本次共查到 ${qualifiedTotal || parameterRows.length} 个达标档位。`,
+      isRoofPart
+        ? "选最薄达标档的理由：热工达标是硬性要求，厚度每多 5mm，屋面总厚度、找坡找平构造以及女儿墙、泛水节点高度都会跟着变。满足 K 值的前提下取最薄档，材料与工序成本最低。"
+        : "选最薄达标档的理由：热工达标是硬性要求，厚度每多 5mm，外墙总厚度、锚固件长度、抹面与找平工作量、窗台与女儿墙节点的可用尺寸都会跟着变。满足 K 值的前提下取最薄档，材料与工序成本最低。",
       "若项目对防火、抗风压、耐久另有要求，可在上一节参数表所列档位中选更厚的构造，热工性能只会更宽裕；勾选后我可以按新档位重新出报告。"
     ]
   })

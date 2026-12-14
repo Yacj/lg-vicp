@@ -93,6 +93,41 @@ const MOCK_ROWS = [
         ]
       }
     }
+  },
+  {
+    metadata: {
+      confirmedStructuredData: {
+        pageTitle: "建筑屋面热工计算参考选用表（I型VICP屋面保温系统）",
+        systems: [
+          {
+            constructionCode: null,
+            systemName: "平屋面（正置，级防水）",
+            layers: [
+              { name: "钢筋混凝土楼板", thicknessMm: 120, lambda: 1.74, alpha: 1 },
+              { name: "I型VICP复合保温板", thicknessMm: null, lambda: null, alpha: null }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    metadata: {
+      confirmedStructuredData: {
+        pageTitle: "建筑屋面热工计算参考选用表（I型VICP屋面保温系统）",
+        systems: [
+          {
+            constructionCode: null,
+            systemName: "平屋面（正置，Ⅰ级防水）",
+            layers: [
+              { name: "钢筋混凝土楼板", thicknessMm: 120, lambda: 1.74, alpha: 1 },
+              { name: "水泥砂浆找平层", thicknessMm: 20, lambda: 0.93, alpha: 1 },
+              { name: "保温层：Ⅰ型VICP复合保温板", thicknessMm: null, lambda: 0.005, alpha: 1.25 }
+            ]
+          }
+        ]
+      }
+    }
   }
 ]
 
@@ -125,5 +160,16 @@ describe("报告构造层归一化匹配", () => {
     )
     expect(layers).not.toBeNull()
     expect(layers!.some(l => l.name === "热固复合聚苯板（G型）")).toBe(true)
+  })
+
+  it("屋面按平屋面正置匹配并优先取带 λ 的页，分层可由当量底板衍生包覆浆料", () => {
+    const eqLayers = selectKnowledgePageLayers(MOCK_ROWS, "Ⅰ型VICP屋面保温系统", "屋面Ⅰ-P1", "EQUIVALENT")
+    expect(eqLayers).not.toBeNull()
+    expect(eqLayers!.find(l => String(l.name).includes("复合保温板"))?.lambda).toBe(0.005)
+
+    const layLayers = selectKnowledgePageLayers(MOCK_ROWS, "Ⅰ型VICP屋面保温系统", "屋面Ⅰ-P1", "LAYERED")
+    expect(layLayers).not.toBeNull()
+    expect(layLayers!.filter(l => String(l.name).includes("包覆浆料"))).toHaveLength(2)
+    expect(layLayers!.some(l => l.name === "真空绝热板")).toBe(true)
   })
 })
