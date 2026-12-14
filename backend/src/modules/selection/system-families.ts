@@ -101,7 +101,7 @@ export const SYSTEM_FAMILIES: readonly SystemFamilyDefinition[] = [
   {
     key: "formwork",
     label: "VICP复合外模板保温系统",
-    keywords: ["复合外模板", "外模板", "免拆模板"],
+    keywords: ["复合外模板", "外模板", "免拆模板", "现浇混凝土", "结构一体化", "保温结构一体化", "大模内置"],
     part: "EXTERNAL_WALL",
     hint: "浇筑时当模板，免拆",
     match: name => name.includes("外模板")
@@ -399,4 +399,12 @@ export function systemFamilyOptions(): SystemFamilyOption[] {
     part: family.part,
     hint: family.hint
   }));
+}
+
+/** 标准术语 2.0.17–2.0.19：现浇混凝土/结构一体化保温在图集中简称 VICP复合外模板保温系统 */
+export function formworkAliasNote(message: string): string | null {
+  if (/现浇混凝土|保温结构一体化|结构一体化|大模内置/.test(message) && !/外模板/.test(message)) {
+    return "您说的现浇混凝土/结构一体化保温系统在图集中简称「VICP复合外模板保温系统」，已按该体系为您记录。";
+  }
+  return null;
 }
