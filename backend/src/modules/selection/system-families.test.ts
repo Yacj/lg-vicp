@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   explicitSpecClassIn,
+  formworkAliasNote,
   groupSystemsByFamily,
   matchFamilyByText,
   pickDefaultSystemInFamily,
@@ -9,6 +10,7 @@ import {
   systemFamilyOptions,
   unassignedSystems
 } from "./system-families.js";
+import { matchPublishedSystems } from "./selection-system-match.js";
 
 /** 线上真实发布的 34 条体系名（2026-11 快照），用来守住“每条都归得进某个总系统” */
 const PUBLISHED = [
@@ -142,5 +144,19 @@ describe("族 + 型号收敛成一套", () => {
     const gMessage = "超低能耗用G型复合外模板";
     expect(resolveFamilyChoice(matchFamilyByText(gMessage)!, systems, explicitSpecClassIn(gMessage)).chosen?.name)
       .toBe("超低能耗用G型VICP复合外模板保温系统");
+  });
+});
+
+describe("现浇混凝土等标准术语映射与未收录系统防串味", () => {
+  it("现浇混凝土/结构一体化/大模内置映射到复合外模板族，并给出标准术语提示", () => {
+    const msg = "山东、民用建筑、K0.28、现浇混凝土保温系统，保温层厚度大于70mm";
+    expect(matchFamilyByText(msg)?.key).toBe("formwork");
+    expect(formworkAliasNote(msg)).toContain("VICP复合外模板保温系统");
+    expect(formworkAliasNote("I型VICP复合外模板保温系统")).toBeNull();
+  });
+
+  it("未收录的 XX保温系统 不能因公共后缀「保温系统」或「混凝土保温」误匹配到现有体系", () => {
+    expect(matchPublishedSystems("山东、民用建筑、K0.28、聚氨酯保温系统，保温层厚度大于70mm", systems)).toEqual([]);
+    expect(matchPublishedSystems("现浇混凝土保温系统", systems)).toEqual([]);
   });
 });

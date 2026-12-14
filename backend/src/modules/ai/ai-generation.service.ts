@@ -352,90 +352,6 @@ export async function enforceAiRateLimit(app: FastifyInstance, userId: string) {
   }
 }
 
-/**
- * 客户只给了 K 值时的参考厚度：用最常见的构造算一遍。
- * 选 I型薄抹灰 + 外墙A1-1 + 当量口径，因为这是图集里默认组合，
- * 客户拿去和当地要求比对时不会离谱。查不到就返回 null（宁可不说，也不编）。
- */
-async function buildReferenceThicknessHint(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  db: any,
-  targetK: number,
-  message = ""
-): Promise<string | null> {
-  /**
-   * 客户说「外模板」就该按外模板算，不能一律拿薄抹灰套。
-   * 这里按关键词挑体系，认不出来才退回薄抹灰（最常见的那个）。
-   */
-  const FAMILY_KEYWORD: Array<[RegExp, string, string]> = [
-    [/超低能耗/, "I型超低能耗建筑用VICP薄抹灰外保温系统", "超低能耗薄抹灰"],
-    [/外模板/, "I型VICP复合外模板保温系统", "I型复合外模板"],
-    [/装饰板/, "I型VICP复合保温装饰板保温系统", "I型复合保温装饰板"],
-    [/加气混凝土/, "I型VICP复合加气混凝土板墙体系统", "I型复合加气混凝土板"],
-    [/夹芯板|夹心板/, "VICP金属面夹芯板系统", "金属面夹芯板"],
-    [/屋面/, "Ⅰ型VICP屋面保温系统", "I型屋面"],
-    [/薄抹灰/, "I型VICP薄抹灰外保温系统", "I型薄抹灰"]
-  ];
-  const picked = FAMILY_KEYWORD.find(([pattern]) => pattern.test(message));
-  const systemName = picked?.[1] ?? "I型VICP薄抹灰外保温系统";
-  const label = picked?.[2] ?? "I型薄抹灰";
-  try {
-    const rows: Array<{ thickness: unknown, kValue: unknown, schemeCode: string }> = await db.select({
-        thickness: thermalReferenceRows.thicknessMm,
-        kValue: thermalReferenceRows.kValue,
-        schemeCode: constructionSchemes.schemeCode
-      })
-      .from(thermalReferenceRows)
-      .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
-      .innerJoin(insulationSystems, eq(insulationSystems.id, constructionSchemes.systemId))
-      .where(and(
-        eq(insulationSystems.name, systemName),
-        eq(constructionSchemes.isDefault, true),
-        eq(thermalReferenceRows.calculationMode, "EQUIVALENT"),
-        lte(thermalReferenceRows.kValue, targetK)
-      ))
-      .orderBy(asc(thermalReferenceRows.thicknessMm))
-      .limit(1);
-    const hit = rows[0];
-    if (!hit) return null;
-    const thickness = Number(hit.thickness);
-    const kValue = Number(hit.kValue);
-    /**
-     * 横向对比必须走客户《VICP板与传统保温材料对比表》，不能凭经验写死。
-     * 原先这里的「XPS 105 / EPS 145 / 岩棉 160」是手写的，和对比表的 5.2× / 7× 对不上，
-     * 而且 EPS 压根不在客户的五种材料里——客户拿文档一对就发现数字是假的。
-     */
-    const compareLines = TRADITIONAL_MATERIALS.map(material => {
-      const ratio = material.ratioH05;
-      const mm = Math.ceil(thickness * ratio.max);
-      const ratioText = Math.abs(ratio.min - ratio.max) < 0.01
-        ? `${ratio.max}×`
-        : `${ratio.min}∽${ratio.max}×`;
-      return `- ${material.name}　${mm}mm（${ratioText}VICP）`;
-    });
-    const woolRatio = TRADITIONAL_MATERIALS.find(item => /岩棉/.test(item.name))?.ratioH05.max;
-    return [
-      `先给个参考（当量口径）：按 **${/屋面/.test(message) ? "120mm 钢筋混凝土楼板" : "200mm 钢筋混凝土"} + ${label}（${hit.schemeCode}）** 算，`,
-      `K≤${targetK} 大概需要 **${thickness}mm**（K=${kValue.toFixed(3)}）。`,
-      `—— 通用构造参考值，分层口径会更薄。`,
-      "",
-      `**同样 K≤${targetK}，各家要多厚**（按客户对比表的厚度比值换算）`,
-      "",
-      `- **VICP 板**　${thickness}mm ← 基线`,
-      ...compareLines,
-      "",
-      woolRatio
-        ? `**VICP 的优势**：同样保温效果，厚度约为岩棉的 1/${woolRatio}，外墙面层荷载小、不占室内空间；芯材为无机材料，A 级不燃。`
-        : "**VICP 的优势**：同样保温效果所需厚度远小于传统材料，外墙面层荷载小、不占室内空间；芯材为无机材料，A 级不燃。",
-      "",
-      "（倍数取自对比表「同一节能标准下所用材料厚度比值」，未计构造层；正式方案以表格数值为准。）"
-    ].join("\n");
-  }
-  catch {
-    return null;
-  }
-}
-
 export async function streamConversationReply(options: {
   app: FastifyInstance;
   request: FastifyRequest;
@@ -871,36 +787,6 @@ export async function streamConversationReply(options: {
       : formatCustomResult(result);
   })();
   /**
-   * 客户先说 K 值、还没说城市时，不要只反问一句。
-   * 用最常用的构造（I型薄抹灰 外墙A1-1、200mm 钢筋混凝土）先算个参考厚度摆在前面，
-   * 追问就从「问了白问」变成「补充信息让结果更准」。
-   * 只挂在「问城市/建筑类型」这一种追问上，其他追问不动。
-   */
-  const thicknessHint = (() => {
-    const holdText = String(absorbed?.hold ?? "");
-    if (!/城市|建筑类型/.test(holdText)) return null;
-    /**
-     * 只在 parts 里找不够：客户「只说了 K，没说城市」时 step1 就阻塞，
-     * parts 可能还没建出来，targetK 是空的。要退回到从原句里解析 K。
-     */
-    const parts = (absorbed?.dto as { progress?: { parts?: Array<{ targetK?: number | null }> } } | undefined)?.progress?.parts ?? [];
-    const fromParts = parts.map(part => part.targetK).find((value): value is number => typeof value === "number" && value > 0);
-    const fromText = (() => {
-      /**
-       * 客户两种写法都有：「K 0.3」和「0.3 的 k 值」。
-       * 只匹配前一种会漏掉后一种，而后者在真实对话里非常常见。
-       */
-      const text = String(content);
-      const forward = text.match(/(?:K|k|传热系数)[^0-9]{0,6}(\d?\.\d{1,3})/);
-      const backward = text.match(/(\d?\.\d{1,3})\s*(?:的)?\s*(?:K|k)\s*值/);
-      const value = forward?.[1] ?? backward?.[1];
-      return value == null ? null : Number(value);
-    })();
-    const targetK = fromParts ?? (fromText != null && fromText > 0 ? fromText : null);
-    return targetK == null ? null : buildReferenceThicknessHint(app.db, targetK, String(content));
-  })();
-  const thicknessHintText = thicknessHint ? await thicknessHint.catch(() => null) : null;
-  /**
    * 客户对「想让我按厚度优先重选一套吗」的确认（「可以」「好的」）。
    * 这句以前被澄清层当成「想听建议」拦下，回一句「想看哪类做法」，
    * 客户明明答应了却什么都没发生。这里直接捞能满足厚度的体系给他。
@@ -1053,7 +939,7 @@ export async function streamConversationReply(options: {
 
   const selectionHold = offTopicTurn
     ? null
-    : (customCalcHold ?? (absorbed?.hold ? `${absorbed.acknowledged ?? ""}${thicknessHintText ? `${thicknessHintText}\n\n` : ""}${absorbed.hold}` : null));
+    : (customCalcHold ?? (absorbed?.hold ? `${absorbed.acknowledged ?? ""}${absorbed.hold}` : null));
   const recommendNow = absorbed?.recommendNow === true;
 
 

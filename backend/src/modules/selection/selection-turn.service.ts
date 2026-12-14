@@ -4,7 +4,7 @@ import { aiMessages, insulationSystems, regions } from "../../db/schema.js";
 import { confirmsHeatTransferCoefficient } from "../ai/domain-clarification.js";
 import { isThermalComplianceIntent } from "../../shared/ai-answer-contract.js";
 import { isSystemDifferenceQuestion, matchPublishedSystems, suggestClosestSystems, wantsMultipleSystems } from "./selection-system-match.js";
-import { explicitSpecClassIn, familyOfSystemName, matchFamilyByText, pickRecommendedSystemsInFamily, resolveFamilyChoice } from "./system-families.js";
+import { explicitSpecClassIn, familyOfSystemName, formworkAliasNote, matchFamilyByText, pickRecommendedSystemsInFamily, resolveFamilyChoice } from "./system-families.js";
 import { rememberSystemNames } from "./selection-task-progress.js";
 import { parseExplicitTargetK } from "./selection-target-k-parse.js";
 import { calculateCustomConstruction, formatCustomResult, missingHint, parseCustomLayers } from "../thermal/custom-construction-calculation.js";
@@ -940,6 +940,20 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
       fullNameHits.size, named.length, partCodes.length, String(message).slice(0, 36));
     if (fullNameHits.size) fullNameHitList = [...fullNameHits.values()];
     if (!named.length) named = matchPublishedSystems(message, systems, partForMatch);
+    if (!named.length) {
+      const aliasFamily = matchFamilyByText(message);
+      if (aliasFamily) {
+        const specClass = explicitSpecClassIn(message);
+        if (specClass) {
+          const resolved = resolveFamilyChoice(aliasFamily, systems, specClass);
+          if (resolved.chosen) named = [resolved.chosen];
+          else if (resolved.candidates.length) named = resolved.candidates;
+        } else {
+          const recommended = pickRecommendedSystemsInFamily(aliasFamily.key, systems);
+          named = recommended.length ? recommended : systems.filter(s => aliasFamily.match(s.name));
+        }
+      }
+    }
     /**
      * 「你们看着推荐吧」「你定就行」「随便来一套」——客户把选择权交回来了。
      * 以前这种话匹配不到系统，系统会一直追问「想用哪种系统」，
@@ -1504,7 +1518,8 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
    * 城市 / K / 口径的确认由下一问自带的「好的，…记下了」完成，
    * 两处都写会出现「好的，传热系数 0.3记下了。好的，传热系数记下了。」
    */
-  const ack = `${regionNote}${familyPartNote}${thicknessAck}`;
+  const aliasNote = named.length > 0 ? (formworkAliasNote(message) ?? "") : "";
+  const ack = `${regionNote}${familyPartNote}${aliasNote}${thicknessAck}`;
   const dto = changed ? await applySelectionTaskPatch(ctx, patch, current.revision) : current;
   /**
    * 客户说的是族名（「要 AA 板」）时，族里可能刚好两套（Y型 + G型）——
@@ -1596,22 +1611,33 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
     // 客户连说三遍都被当成废话，回答原地重复。
     || parseThicknessBound(message) != null
     || parseExplicitTargetK(message).length > 0 || equivalent || layered || partCodes.length > 0;
-  // 首轮对话时上一条是欢迎语，没有「哪套系统」字样，不能因此跳过追问与兜底
-  // 只在客户确实在说体系（带“系统/体系/板/型”）时才追问或兜底；
-  // 只说「外墙做保温」是描述部位，不能被当成体系没对上
+  const hasExistingSystem = dto.parts.some((p: { systemScope?: string[] }) => (p.systemScope?.length ?? 0) > 0);
+  const explicitUnknownSystem = message.match(/[\u4e00-\u9fa5A-Za-z0-9]{2,18}(?:外保温系统|保温系统|保温体系|外保温)/)?.[0] ?? null;
   const mentionsSystemWord = /系统|体系|板|[123]型|一型|二型|三型/.test(message);
-  const askingSystem = named.length === 0 && (mentionsSystemWord || (ask?.kind === "system" && /不知道|不清楚|有哪些|有什么|哪个好|推荐/.test(message)));
+  const askingSystem = named.length === 0 && (
+    Boolean(explicitUnknownSystem)
+    || (!hasExistingSystem && mentionsSystemWord && !/保温层?厚度/.test(message))
+    || (ask?.kind === "system" && /不知道|不清楚|有哪些|有什么|哪个好|推荐/.test(message))
+  );
   if (askingSystem && named.length === 0) {
     const closest = suggestClosestSystems(message, systems);
+    const extraNextAsk = dto.progress.nextAsk?.text && /城市|建筑类型/.test(dto.progress.nextAsk.text)
+      ? `\n\n另外，${cleanNextAsk(dto.progress.nextAsk.text)}`
+      : "";
     if (closest.length) {
       return {
         acknowledged: ack,
-        hold: `您说的名字我没有精确对上，最接近的是这几套：${closest.map((item, index) => `${index + 1}. ${item.name}`).join("、")}。是其中的哪一套？`,
+        hold: `您说的${explicitUnknownSystem ? `「${explicitUnknownSystem}」` : "名字"}我没有精确对上，最接近的是这几套：${closest.map((item, index) => `${index + 1}. ${item.name}`).join("、")}。是其中的哪一套？${extraNextAsk}`,
         recommendNow: false,
         dto
       };
     }
-    return { acknowledged: ack, hold: `这个名字我还没对上现有体系。目前可选的有：${systems.slice(0, 6).map(item => item.name).join("、")}。您说名称或序号都行。`, recommendNow: false, dto };
+    return {
+      acknowledged: ack,
+      hold: `您提到的${explicitUnknownSystem ? `「${explicitUnknownSystem}」` : "保温系统"}暂未收录在当前 VICP 图集体系中。目前可选的体系类别有：薄抹灰外保温、复合外模板、复合保温装饰板、复合加气混凝土板、金属面夹芯板、屋面保温、超低能耗薄抹灰。您可以选择其中一类，或直接说系统全名。${extraNextAsk}`,
+      recommendNow: false,
+      dto
+    };
   }
   if (confirmed) return { acknowledged: ack, hold: familyPartNote
       ? cleanNextAsk(dto.progress.nextAsk?.text)

@@ -121,9 +121,12 @@ export function matchPublishedSystems(
   //    但没进关键词表时，按最长公共子串归到同一族，不再靠逐个补词。
   if (!pool.length) {
     const text = normalizeSystemText(message);
+    const GENERIC_COMMON_SUBSTRING = /^(外墙|屋面|外)?(保温|墙体)?(系统|体系|外保温)$/;
     const scored = systems.map(item => {
       const name = normalizeSystemText(item.name ?? "");
       const common = longestCommonSubstring(text, name);
+      if (GENERIC_COMMON_SUBSTRING.test(common)) return { item, length: 0, ratio: 0 };
+      if (/现浇混凝土/.test(text) && /^混凝土(?:保温)?$/.test(common)) return { item, length: 0, ratio: 0 };
       return { item, length: common.length, ratio: name ? common.length / name.length : 0 };
     }).filter(entry => entry.length >= 4);
     const maxLength = scored.reduce((max, entry) => Math.max(max, entry.length), 0);
@@ -138,7 +141,7 @@ export function matchPublishedSystems(
     }
   }
 
-  const traits = systemTraitsIn(message);
+  const traits = systemTraitsIn(message).filter(trait => !(trait === "预制混凝土" && /现浇混凝土/.test(message)));
   // 只说型号（「一型」「三型」）也要认：先收该型号全部，再用特征词收窄
   if (!pool.length && mentionedTypes.size) {
     const sameType = systems.filter(item => mentionedTypes.has(prefixOf(item.name)));
