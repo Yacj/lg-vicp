@@ -11,7 +11,7 @@
 import { and, eq, lte } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { constructionSchemes, insulationSystems, thermalReferenceRows } from "../../db/schema.js";
-import { plateThicknessFor } from "../../shared/insulation-plate.js";
+import { displayThickness } from "../../shared/insulation-plate.js";
 
 export type ThicknessFirstPick = {
   systemName: string;
@@ -20,23 +20,32 @@ export type ThicknessFirstPick = {
   plateThicknessMm: number;
   kValue: number;
   fixedLayerMm: number;
+  isDefault?: boolean;
 };
 
 export async function pickThicknessFirstOptions(
   app: FastifyInstance,
-  input: { targetK: number; minThicknessMm: number; minExclusive: boolean }
+  input: {
+    targetK: number;
+    minThicknessMm: number;
+    minExclusive: boolean;
+    calculationMode?: "EQUIVALENT" | "LAYERED" | null;
+    preferSystemKeyword?: string | null;
+  }
 ): Promise<ThicknessFirstPick[]> {
+  const mode = input.calculationMode ?? "EQUIVALENT";
   const rows = await app.db.select({
     thicknessMm: thermalReferenceRows.thicknessMm,
     kValue: thermalReferenceRows.kValue,
     schemeCode: constructionSchemes.schemeCode,
+    isDefault: constructionSchemes.isDefault,
     systemName: insulationSystems.name
   })
     .from(thermalReferenceRows)
     .innerJoin(constructionSchemes, eq(constructionSchemes.id, thermalReferenceRows.schemeId))
     .innerJoin(insulationSystems, eq(insulationSystems.id, constructionSchemes.systemId))
     .where(and(
-      eq(thermalReferenceRows.calculationMode, "EQUIVALENT"),
+      eq(thermalReferenceRows.calculationMode, mode),
       lte(thermalReferenceRows.kValue, input.targetK),
       eq(insulationSystems.status, "PUBLISHED")
     ));
@@ -58,20 +67,25 @@ export async function pickThicknessFirstOptions(
      * 图集里根本没有这么厚的保温板，客户一眼就知道是错的。
      */
     if (!Number.isFinite(core) || core <= 0 || core > 300) continue;
-    const plate = plateThicknessFor(systemName, core);
-    const plateMm = plate.verified ? plate.plateMm : core;
+    const plateMm = displayThickness(systemName, core, mode);
+    const fixedLayerMm = Math.max(0, Math.round((plateMm - core) * 10) / 10);
     const meetsMin = input.minExclusive ? plateMm > input.minThicknessMm : plateMm >= input.minThicknessMm;
     if (!meetsMin) continue;
+    const rowIsDefault = Boolean(row.isDefault);
     const existing = bySystem.get(systemName);
-    // 同一体系只留最薄那档：客户要的是「能不能做到」，不是全表
-    if (!existing || plateMm < existing.plateThicknessMm) {
+    // 同一体系优先默认构造、同优先级取最薄那档
+    const better = !existing
+      || (rowIsDefault && !existing.isDefault)
+      || (rowIsDefault === Boolean(existing.isDefault) && plateMm < existing.plateThicknessMm);
+    if (better) {
       bySystem.set(systemName, {
         systemName,
         schemeCode: String(row.schemeCode ?? ""),
         coreThicknessMm: core,
         plateThicknessMm: plateMm,
         kValue: Number(row.kValue),
-        fixedLayerMm: plate.verified ? plate.fixedMm : 0
+        fixedLayerMm,
+        isDefault: rowIsDefault
       });
     }
   }
@@ -81,7 +95,12 @@ export async function pickThicknessFirstOptions(
    * 同组内仍按厚度从薄到厚。
    */
   const isSpecial = (name: string) => (/超低能耗/.test(name) ? 1 : 0);
-  return [...bySystem.values()].sort((left, right) =>
+  const sorted = [...bySystem.values()].sort((left, right) =>
     isSpecial(left.systemName) - isSpecial(right.systemName)
     || left.plateThicknessMm - right.plateThicknessMm);
+  if (input.preferSystemKeyword) {
+    const preferred = sorted.filter(item => item.systemName.includes(input.preferSystemKeyword!));
+    if (preferred.length) return preferred;
+  }
+  return sorted;
 }

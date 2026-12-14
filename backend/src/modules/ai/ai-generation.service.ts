@@ -906,22 +906,28 @@ export async function streamConversationReply(options: {
    * 客户明明答应了却什么都没发生。这里直接捞能满足厚度的体系给他。
    */
   const thicknessFirstAnswer = (async (): Promise<string | null> => {
-    if (!/^(?:可以|好的|行|是的|好|要|没问题|OK|ok)$/.test(String(content ?? "").trim())) return null;
+    const trimmedContent = String(content ?? "").trim();
+    const isAck = /^(?:可以|好的|行|是的|好|要|没问题|OK|ok)[。！!]?$/.test(trimmedContent);
+    const isExplicitThicknessFirst = /厚度优先|按厚度(?:来|选|重选)|重选一套/.test(trimmedContent);
+    if (!isAck && !isExplicitThicknessFirst) return null;
     try {
       const recent = await app.db.select({ content: aiMessages.content }).from(aiMessages)
         .where(and(eq(aiMessages.conversationId, conversation.id), eq(aiMessages.role, "ASSISTANT")))
         .orderBy(desc(aiMessages.createdAt)).limit(4);
       const lastAi = recent.find(item => (item.content ?? "").trim().length > 0)?.content ?? "";
-      if (!/厚度优先/.test(lastAi)) return null;
+      if (!isExplicitThicknessFirst && !/厚度优先/.test(lastAi)) return null;
 
       const task = await loadActiveTask(app.db, user.id, conversation.id);
       const part = task?.parts?.find(item => item.targetK != null && item.minThicknessMm != null);
       if (!part || part.targetK == null || part.minThicknessMm == null) return null;
 
+      const preferSystemKeyword = (["薄抹灰", "外模板", "装饰板", "加气", "预制"].find(k => trimmedContent.includes(k))) ?? null;
       const options = await pickThicknessFirstOptions(app, {
         targetK: Number(part.targetK),
         minThicknessMm: Number(part.minThicknessMm),
-        minExclusive: Boolean(part.minThicknessExclusive)
+        minExclusive: Boolean(part.minThicknessExclusive),
+        calculationMode: part.calculationMode,
+        preferSystemKeyword
       });
       const bound = `${part.minThicknessExclusive ? ">" : "≥"}${part.minThicknessMm}mm`;
       /**
@@ -1036,9 +1042,9 @@ export async function streamConversationReply(options: {
         `好，那就按厚度优先来——保留 K≤${Number(part.targetK).toFixed(2)} 和厚度 ${bound}，把体系范围放开后，能满足的是这几套：`,
         "",
         ...options.slice(0, 5).map(item =>
-          `- **${item.systemName}**（${item.schemeCode}）：保温板 **${item.plateThicknessMm}mm**（芯材 ${item.coreThicknessMm} + 固定层 ${item.fixedLayerMm}），K=${item.kValue.toFixed(3)}`),
+          `- **${item.systemName}**（${item.schemeCode}）：保温板 **${item.plateThicknessMm}mm**${item.fixedLayerMm > 0 ? `（芯材 ${item.coreThicknessMm} + 固定层 ${item.fixedLayerMm}）` : ""}，K=${item.kValue.toFixed(3)}`),
         "",
-        `其中最薄的是 ${options[0]!.plateThicknessMm}mm。要按哪一套出方案报告，直接说构造编号就行。`
+        `其中最薄的是 ${Math.min(...options.slice(0, 5).map(item => item.plateThicknessMm))}mm。要按哪一套出方案报告，直接说构造编号就行。`
       ].join("\n");
     } catch {
       return null;
@@ -1930,7 +1936,7 @@ export async function streamConversationReply(options: {
                       : "";
                   return withRegionNote(`按你的条件查过了 —— ${conditions}
 
-K≤${kTarget.toFixed(2)} 这一条本来就过：这套体系有 ${thicknesses.length} 个档位满足，保温层厚度 ${plateMin}–${plateMax}mm（芯材 ${thinnest}–${thickest}mm）。
+K≤${kTarget.toFixed(2)} 这一条本来就过：这套体系有 ${thicknesses.length} 个档位满足，保温层厚度 ${plateMin}–${plateMax}mm${plateMin !== thinnest || plateMax !== thickest ? `（芯材 ${thinnest}–${thickest}mm）` : ""}。
 
 但你要求「${thicknessRequirement}」，这套体系最厚只有 ${plateMax}mm${shortfallNote || "，达不到你的下限"}。
 
