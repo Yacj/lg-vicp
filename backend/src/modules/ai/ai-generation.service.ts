@@ -1677,14 +1677,14 @@ export async function streamConversationReply(options: {
                */
               const sourceCoreMm = (thinnest as { sourceThicknessMm?: number | null }).sourceThicknessMm;
               const rawCoreMm = sourceCoreMm != null ? Number(sourceCoreMm) : Number(thinnest.thicknessMm);
+              const recCalcMode = (recPart as { calculationMode?: string | null } | undefined)?.calculationMode ?? null;
               const shownThickness = sourceCoreMm != null
                 ? Number(thinnest.thicknessMm)
                 : (thinnest.systemName
-                  ? displayThickness(thinnest.systemName, Number(thinnest.thicknessMm),
-                    (recPart as { calculationMode?: string | null } | undefined)?.calculationMode ?? null)
+                  ? displayThickness(thinnest.systemName, Number(thinnest.thicknessMm), recCalcMode)
                   : Number(thinnest.thicknessMm));
               const plate = thinnest.systemName
-                ? plateThicknessFor(String(thinnest.systemName), rawCoreMm)
+                ? plateThicknessFor(String(thinnest.systemName), rawCoreMm, recCalcMode)
                 : null;
               const composition = plate?.verified && plate.fixedMm > 0 && shownThickness !== rawCoreMm
                 ? `，芯材 ${rawCoreMm} + 固定层 ${plate.fixedMm}`
@@ -2095,7 +2095,7 @@ K≤${kTarget.toFixed(2)} 这一条本来就过：这套体系有 ${thicknesses.
         }
       }
       writeSse(reply, "delta", { text: fullText });
-    } else if (domainDecision?.intent === "SOLUTION_ACTION") {
+    } else if (domainDecision?.intent === "SOLUTION_ACTION" && !selectionRecommend) {
       // Parser的NONE/无动作不能回落自由回答，亦不能把当前候选推断为Final。
       const current = activeSolution?.projectId === conversation.projectId ? activeSolution : null;
       fullText = await prepareReadOnlyPlan() ?? await explainUnavailableReference() ?? solutionUnchangedAnswer(current ? { stage: current.stage, selectedCount: current.payload.selectedCandidateIds.length,

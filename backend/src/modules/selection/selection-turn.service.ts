@@ -1,6 +1,6 @@
 import { isIdentityOrCapabilityQuestion } from "../../shared/identity-question.js";
-import { and, desc, eq } from "drizzle-orm";
-import { aiMessages, insulationSystems, regions } from "../../db/schema.js";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { aiMessages, constructionSchemes, insulationSystems, regions } from "../../db/schema.js";
 import { confirmsHeatTransferCoefficient } from "../ai/domain-clarification.js";
 import { isThermalComplianceIntent } from "../../shared/ai-answer-contract.js";
 import { isSystemDifferenceQuestion, matchPublishedSystems, suggestClosestSystems, wantsMultipleSystems } from "./selection-system-match.js";
@@ -952,6 +952,21 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
           const recommended = pickRecommendedSystemsInFamily(aliasFamily.key, systems);
           named = recommended.length ? recommended : systems.filter(s => aliasFamily.match(s.name));
         }
+      }
+    }
+    if (!named.length) {
+      const schemeCodeMatch = /(?:外墙|屋面)?([A-Ea-e]\d-\d|(?:[ⅠⅡⅢI]|III|II|1|2|3)-?[PSps][12])/.exec(message);
+      if (schemeCodeMatch) {
+        const suffix = (schemeCodeMatch[1] ?? "").toUpperCase();
+        const candidates = [...new Set([schemeCodeMatch[0], `外墙${suffix}`, `屋面${suffix}`, suffix])];
+        try {
+          const matchedSchemes = await ctx.app.db.select({ systemId: constructionSchemes.systemId, schemeCode: constructionSchemes.schemeCode })
+            .from(constructionSchemes)
+            .where(inArray(constructionSchemes.schemeCode, candidates));
+          const sysIds = new Set(matchedSchemes.map(row => row.systemId));
+          const byScheme = systems.filter(s => sysIds.has(s.id));
+          if (byScheme.length === 1) named = byScheme;
+        } catch { /* ignore scheme lookup error */ }
       }
     }
     /**

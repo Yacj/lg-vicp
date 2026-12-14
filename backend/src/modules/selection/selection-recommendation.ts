@@ -78,7 +78,7 @@ export function keepThinnestCompliant(rows: readonly CandidateResult[], input: S
        * 规则值按口径给出的对象换算后再比：
        * 当量规则管的是保温板成品厚度，分层规则管的是真空绝热板厚度。
        */
-      const plate = plateThicknessFor(String(row.system.name ?? ""), thickness);
+      const plate = plateThicknessFor(String(row.system.name ?? ""), thickness, input.mode);
       const compareMm = input.mode === "LAYERED" ? thickness : (plate.verified ? plate.plateMm : thickness);
       if (compareMm + 0.01 < floor) return false;
     }
