@@ -19,11 +19,15 @@ const STANDARD_TABLE = [
   { system: "超低能耗用Y型VICP复合外模板保温系统", eqMinPlate: 93, thinnestTier: 40, fixed: 53 },
   { system: "超低能耗用G型VICP复合外模板保温系统", eqMinPlate: 90, thinnestTier: 40, fixed: 50 },
   { system: "I型VICP薄抹灰外保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
+  { system: "Ⅱ型VICP薄抹灰外保温系统", eqMinPlate: 25, thinnestTier: 5, fixed: 20 },
+  { system: "Ⅲ型VICP薄抹灰外保温系统", eqMinPlate: 35, thinnestTier: 10, fixed: 25 },
   { system: "I型VICP复合保温板外贴热固复合聚苯板薄抹灰外保温系统", eqMinPlate: 55, thinnestTier: 40, fixed: 15 },
   { system: "I型VICP复合保温装饰板保温系统", eqMinPlate: 25, thinnestTier: 15, fixed: 10 },
+  { system: "Ⅱ型VICP复合保温装饰板保温系统", eqMinPlate: 25, thinnestTier: 5, fixed: 20 },
+  { system: "Ⅲ型VICP复合保温装饰板保温系统", eqMinPlate: 35, thinnestTier: 10, fixed: 25 },
   { system: "Ⅰ型VICP屋面保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
-  { system: "Ⅱ型VICP屋面保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
-  { system: "Ⅲ型VICP屋面保温系统", eqMinPlate: 15, thinnestTier: 5, fixed: 10 },
+  { system: "Ⅱ型VICP屋面保温系统", eqMinPlate: 25, thinnestTier: 5, fixed: 20 },
+  { system: "Ⅲ型VICP屋面保温系统", eqMinPlate: 35, thinnestTier: 10, fixed: 25 },
   { system: "VICP金属面夹心板系统", eqMinPlate: 65, thinnestTier: 15, fixed: 50 }
 ];
 
@@ -79,5 +83,9 @@ describe("保温板成品厚度换算", () => {
     expect(displayThickness("I型VICP薄抹灰外保温系统", 15, "EQUIVALENT")).toBe(15);
     expect(displayThickness("Ⅰ型VICP屋面保温系统", 15, "EQUIVALENT")).toBe(15);
     expect(displayThickness("Ⅰ型VICP屋面保温系统", 5, "LAYERED")).toBe(15);
+    expect(displayThickness("Ⅱ型VICP屋面保温系统", 5, "LAYERED")).toBe(25);
+    expect(displayThickness("Ⅱ型VICP屋面保温系统", 10, "LAYERED")).toBe(30);
+    expect(displayThickness("Ⅱ型VICP屋面保温系统", 25, "EQUIVALENT")).toBe(25);
+    expect(displayThickness("Ⅲ型VICP屋面保温系统", 10, "LAYERED")).toBe(35);
   });
 });

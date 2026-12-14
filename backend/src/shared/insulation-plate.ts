@@ -56,7 +56,9 @@ const FIXED_LAYER_RULES: FixedLayerRule[] = [
    * 不是 5+芯材+5 的浆料构造。标准表 55 = 聚苯板 40 + VICP 板 15 印证了这一点。
    */
   { match: /复合保温板外贴/, fixedMm: 15, composition: "VICP复合保温板 15mm（定值）", equivalentStoresCore: true },
-  /** 装饰板 C1-1：包覆浆料 5 + 真空板 + 浆料 5，与薄抹灰同为 10mm 固定层 */
+  /** 装饰板：按型号区分包覆浆料 5/10/12.5mm×2 */
+  { match: /(?:Ⅲ|III|3)型.*装饰板/, fixedMm: 25, composition: "包覆浆料 12.5mm×2" },
+  { match: /(?:Ⅱ|II|2)型.*装饰板/, fixedMm: 20, composition: "包覆浆料 10mm×2" },
   { match: /装饰板/, fixedMm: 10, composition: "包覆浆料 5mm×2" },
   /**
    * 加气混凝土板：图集 94/95/96 页，包覆浆料按型号 5/10/12.5（两侧各一倍）。
@@ -67,7 +69,13 @@ const FIXED_LAYER_RULES: FixedLayerRule[] = [
   { match: /Ⅱ型.*加气|II型.*加气|2型.*加气/, fixedMm: 20, composition: "包覆浆料 10mm×2" },
   { match: /加气/, fixedMm: 10, composition: "包覆浆料 5mm×2" },
   { match: /金属面/, fixedMm: 50, composition: "VICP 板与金属面板（标准表 65 − 芯材 15）" },
+  /** 屋面：按型号区分包覆浆料 5/10/12.5mm×2（图集分层页及客户核对） */
+  { match: /(?:Ⅲ|III|3)型.*屋面/, fixedMm: 25, composition: "包覆浆料 12.5mm×2" },
+  { match: /(?:Ⅱ|II|2)型.*屋面/, fixedMm: 20, composition: "包覆浆料 10mm×2" },
   { match: /屋面/, fixedMm: 10, composition: "包覆浆料 5mm×2" },
+  /** 薄抹灰：按型号区分包覆浆料 5/10/12.5mm×2（图集 P48/P50/P52） */
+  { match: /(?:Ⅲ|III|3)型.*薄抹灰/, fixedMm: 25, composition: "包覆浆料 12.5mm×2" },
+  { match: /(?:Ⅱ|II|2)型.*薄抹灰/, fixedMm: 20, composition: "包覆浆料 10mm×2" },
   { match: /薄抹灰/, fixedMm: 10, composition: "包覆浆料 5mm×2" }
 ];
 
