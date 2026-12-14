@@ -61,6 +61,11 @@ const visibleSolutions = computed(() => {
   if (!collapsible.value) return solutions.value
   return expanded.value ? [...recommendedSolutions.value, ...otherSolutions.value] : recommendedSolutions.value
 })
+const summaryPlateMm = (solution: typeof solutions.value[number]) => {
+  const plate = Number(solution.match?.summary?.thicknessMm)
+  const core = Number(solution.option.thicknessMm)
+  return Number.isFinite(plate) && Number.isFinite(core) && Math.abs(plate - core) > 0.1 ? plate : null
+}
 watch(() => props.page.page.imageUrl, () => {
   imageFailed.value = false
 })
@@ -80,9 +85,11 @@ watch(() => props.page.page.imageUrl, () => {
             <text v-if="collapsible && recommendedKeys.includes(solution.key)" class="answer-reference__badge">推荐</text>
             <text class="font-semibold">
               {{ solution.title }}
-            </text>：保温厚度 <text class="font-semibold">
+            </text><template v-if="summaryPlateMm(solution) != null">：保温板 <text class="font-semibold">
+              {{ formatReferenceNumber(summaryPlateMm(solution)) }}mm
+            </text>（{{ solution.match?.summary?.productName || '芯材' }} {{ formatReferenceNumber(solution.option.thicknessMm) }}mm）</template><template v-else>：保温厚度 <text class="font-semibold">
               {{ formatReferenceNumber(solution.option.thicknessMm) }}mm
-            </text>，{{ sourceColumn(solution, 'kValue').label }} <text class="app-primary-text font-semibold">
+            </text></template>，{{ sourceColumn(solution, 'kValue').label }} <text class="app-primary-text font-semibold">
               {{ formatReferenceNumber(solution.option.kValue, 3) }}
             </text> {{ sourceColumn(solution, 'kValue').unit }}。
           </view>

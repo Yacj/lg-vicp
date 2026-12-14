@@ -518,11 +518,22 @@ export async function referencePagesByConstructionCodes(
       const { construction, option } = found;
       if (!construction || !option)
         return [];
+      const plateMm = candidate.thicknessMm != null ? Number(candidate.thicknessMm) : null;
+      const coreMm = option.thicknessMm != null ? Number(option.thicknessMm) : null;
+      const sysName = String(candidate.systemName ?? construction.systemName ?? "");
+      const coreLabel = /Y型.*外模板/.test(sysName) ? "岩棉条"
+        : /外贴热固|复合保温板外贴/.test(sysName) ? "热固复合聚苯板（G型）"
+          : /CB型|G型.*外模板|超低能耗/.test(sysName) ? "聚苯板"
+            : "真空绝热板";
+      const summary = plateMm != null && coreMm != null && Number.isFinite(plateMm) && Number.isFinite(coreMm) && Math.abs(plateMm - coreMm) > 0.1
+        ? { thicknessMm: plateMm, productName: coreLabel }
+        : undefined;
       return [{
         pageId: block.page.pageId,
         constructionId: construction.constructionId,
         optionId: option.optionId,
-        fieldKeys: ['kValue', 'totalThermalResistance']
+        fieldKeys: ['kValue', 'totalThermalResistance'],
+        ...(summary ? { summary } : {})
       }];
     });
     /**
