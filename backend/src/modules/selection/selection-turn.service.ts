@@ -1147,8 +1147,13 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
    * 不能挂在「同族多选收敛」里——客户点选项卡时 matchPublishedSystems 往往只命中一套，
    * 那时收敛块不执行，提示就永远不出现。
    */
+  const inferredNamedParts = [...new Set(
+    (named.length ? named : fullNameHitList)
+      .map(item => familyOfSystemName(item.name)?.part)
+      .filter((p): p is "EXTERNAL_WALL" | "ROOF" => Boolean(p))
+  )];
   {
-    const part = partCodes[0] ?? current.parts[0]?.applicationPart ?? "EXTERNAL_WALL";
+    const part = partCodes[0] ?? (inferredNamedParts.length === 1 ? inferredNamedParts[0]! : (current.parts[0]?.applicationPart ?? "EXTERNAL_WALL"));
     const partLabel = part === "ROOF" ? "屋面" : "外墙";
     const otherLabel = part === "ROOF" ? "外墙" : "屋面";
     /**
@@ -1156,10 +1161,13 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
      * 不能把它塞进当前部位——那会让屋面/外墙的条件互相污染，
      * 顺手勾错的那套单独剔出来，当面告诉客户这次按哪个部位算。
      */
-    const mismatched = named.filter(item => {
-      const family = familyOfSystemName(item.name);
-      return Boolean(family && family.part !== part);
-    });
+    const shouldCheckMismatch = partCodes.length > 0 || inferredNamedParts.length > 1;
+    const mismatched = shouldCheckMismatch
+      ? named.filter(item => {
+        const family = familyOfSystemName(item.name);
+        return Boolean(family && family.part !== part);
+      })
+      : [];
     if (mismatched.length) {
       named = named.filter(item => !mismatched.some(bad => bad.id === item.id));
       familyPartNote = `「${mismatched.map(item => item.name).join("、")}」是${otherLabel}用的系统，这次先按${partLabel}算。`
@@ -1209,7 +1217,8 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
   const categoryWhole = named.length > 1 && !mentionsSpecificType
     && (named.length <= 4 || categoryPronoun);
   let multiRequested = named.length > 1 && (wantsMultipleSystems(message) || ordinalsInMessage(message).length > 1 || categoryWhole);
-  if (fullNameHitList.length) {
+  const explicitSpecNow = explicitSpecClassIn(message);
+  if (fullNameHitList.length && !(explicitSpecNow && named.length === 1)) {
     /**
      * 命中的体系按族收敛到 I 型 + II 型：III 型只有客户点名才出现（产品口径）。
      * 直接拿命中结果当 named 会把 III 型一起带出来。
@@ -1257,9 +1266,28 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
     ? `保温层${describeThicknessBound(messageThickness)}，`
     : (messageThicknessCleared ? "已去掉保温层厚度要求，" : "");
   if (process.env.SEL_DEBUG) console.warn("SEL_DEBUG", JSON.stringify({ named: named.map(n => n.name), multiRequested, msg: message }));
-  if (partCodes.length || named.length === 1 || multiRequested) {
-    const targets = partCodes.length ? partCodes : current.parts.map((part: { applicationPart: "EXTERNAL_WALL" | "ROOF" }) => part.applicationPart);
+  const smallFamilyEarly = Boolean(matchFamilyByText(message) && named.length >= 1 && named.length <= 2);
+  if (partCodes.length || named.length === 1 || multiRequested || smallFamilyEarly) {
+    const inferredFinalParts = [...new Set(
+      named.map(item => familyOfSystemName(item.name)?.part)
+        .filter((p): p is "EXTERNAL_WALL" | "ROOF" => Boolean(p))
+    )];
+    const effectivePartCodes = partCodes.length
+      ? partCodes
+      : (inferredFinalParts.length === 1 ? inferredFinalParts : []);
+    const targets = effectivePartCodes.length
+      ? effectivePartCodes
+      : current.parts.map((part: { applicationPart: "EXTERNAL_WALL" | "ROOF" }) => part.applicationPart);
     const chosen = targets.length ? targets : ["EXTERNAL_WALL" as const];
+    if (
+      partCodes.length === 0
+      && inferredFinalParts.length === 1
+      && current.parts.length === 1
+      && current.parts[0]!.applicationPart !== inferredFinalParts[0]
+      && !/也做|加上|再加|同时/.test(message)
+    ) {
+      patch.removeParts = [current.parts[0]!.applicationPart];
+    }
     /**
      * 客户说的是一类（「薄抹灰」命中 I 型/II 型/超低能耗三套）时，把这一类全部作为范围。
      * 以前这里给 null，范围被清空 → 查询按全库跑 → 零命中 → 客户只收到一句「要不要出对比」。
@@ -1321,9 +1349,13 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
   const ask = current.progress.nextAsk;
   // 首轮一句话里同时给了体系+K+口径时，部位还没建出来，这里必须兜底到默认部位，
   // 否则 K 和口径会被静默丢掉，客户反而被追问"传热系数是多少"。
-  const fallbackPart = { applicationPart: partCodes[0] ?? "EXTERNAL_WALL" as const };
-  const missingK = current.parts.find((part: { targetK: number | null }) => part.targetK == null) ?? current.parts[0] ?? fallbackPart;
-  const missingMode = current.parts.find((part: { calculationMode: string | null }) => part.calculationMode == null) ?? current.parts[0] ?? fallbackPart;
+  const removedParts = new Set(patch.removeParts ?? []);
+  const activeCurrentParts = current.parts.filter(
+    (part: { applicationPart: "EXTERNAL_WALL" | "ROOF" }) => !removedParts.has(part.applicationPart)
+  );
+  const fallbackPart = { applicationPart: patch.parts?.[0]?.applicationPart ?? partCodes[0] ?? "EXTERNAL_WALL" as const };
+  const missingK = activeCurrentParts.find((part: { targetK: number | null }) => part.targetK == null) ?? activeCurrentParts[0] ?? fallbackPart;
+  const missingMode = activeCurrentParts.find((part: { calculationMode: string | null }) => part.calculationMode == null) ?? activeCurrentParts[0] ?? fallbackPart;
   const lastAssistant = await lastAssistantText(ctx);
   /**
    * 上一条给了体系清单，客户回「第2个 / 2 / 第二套」时直接按序号选中，
@@ -1454,7 +1486,7 @@ export async function absorbCustomerSelection(ctx: SelectionTaskContext, message
   if (!denied && (ask?.kind === "calculationMode" || /当量|分层/.test(message)) && missingMode && equivalent !== layered) {
     mergePartPatch(patch, { applicationPart: missingMode.applicationPart, calculationMode: equivalent ? "EQUIVALENT" : "LAYERED" });
   }
-  const changed = patch.regionCode !== undefined || patch.buildingType !== undefined || (patch.parts?.length ?? 0) > 0;
+  const changed = patch.regionCode !== undefined || patch.buildingType !== undefined || (patch.parts?.length ?? 0) > 0 || (patch.removeParts?.length ?? 0) > 0;
   /**
    * 客户乱序报条件时（先给 K、后选体系），数据其实都记下了，
    * 但回复还在问「你要做什么系统」，客户会以为白说了。这里把本轮收到的说清楚。
